@@ -1,0 +1,56 @@
+{
+  "name": "codex-local-builder",
+  "interface": {
+    "displayName": "Codex Plugin Builder Marketplace"
+  },
+  "plugins": [
+    {
+      "name": "codex-plugin-builder",
+      "source": {
+        "source": "local",
+        "path": "./.agents/plugins/codex-plugin-builder"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "colab-cli",
+      "source": {
+        "source": "local",
+        "path": "./colab-cli"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "openplc-factoryio",
+      "source": {
+        "source": "local",
+        "path": "./openplc-factoryio"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "colab-web",
+      "source": {
+        "source": "local",
+        "path": "./colab-web"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

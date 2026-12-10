@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "openplc-factoryio",
+  "version": "0.1.0",
+  "description": "Inspect local OpenPLC projects and verify Factory I/O simulations.",
+  "author": {
+    "name": "Plugin Agent Team"
+  },
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "OpenPLC & Factory I/O",
+        "shortDescription": "Verify PLC simulations",
+        "developerName": "Plugin Agent Team",
+        "category": "Developer Tools"
+      }
+    }
+  }
+}

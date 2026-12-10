@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mcp": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/run-mcp.sh",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

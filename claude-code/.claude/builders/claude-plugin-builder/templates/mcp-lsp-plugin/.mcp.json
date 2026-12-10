@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "{{MCP_KEY}}": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/server.py",
+        "--data-dir",
+        "${CLAUDE_PLUGIN_DATA}"
+      ]
+    }
+  }
+}

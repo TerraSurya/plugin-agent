@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Claude Code Hooks (hooks/hooks.json)",
+  "type": "object",
+  "required": ["hooks"],
+  "properties": {
+    "hooks": {
+      "type": "object",
+      "properties": {
+        "SessionStart": { "$ref": "#/$defs/matcherGroups" },
+        "SessionEnd": { "$ref": "#/$defs/matcherGroups" },
+        "UserPromptSubmit": { "$ref": "#/$defs/matcherGroups" },
+        "PreToolUse": { "$ref": "#/$defs/matcherGroups" },
+        "PostToolUse": { "$ref": "#/$defs/matcherGroups" },
+        "Stop": { "$ref": "#/$defs/matcherGroups" },
+        "StopFailure": { "$ref": "#/$defs/matcherGroups" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "matcherGroups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["hooks"],
+        "properties": {
+          "matcher": { "type": "string" },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type"],
+              "properties": {
+                "type": { "type": "string", "enum": ["command", "http", "mcp_tool", "prompt", "agent"] },
+                "command": { "type": "string" },
+                "url": { "type": "string" },
+                "prompt": { "type": "string" },
+                "timeout": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

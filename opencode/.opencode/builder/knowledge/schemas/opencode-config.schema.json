@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/config.json",
+  "title": "OpenCode v2 Project Config (Local Subset Mirror)",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "plugins": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "mcp": { "type": "object" },
+    "permission": { "type": "object" },
+    "commands": { "type": "object" },
+    "agents": { "type": "object" }
+  }
+}

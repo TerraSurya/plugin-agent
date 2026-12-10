@@ -1,0 +1,13 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Full-featured Antigravity plugin bundle with skills, subagent, rules, lifecycle hooks, and Stdio MCP server.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Run the primary {{DISPLAY_NAME}} workflow",
+    "Audit workspace using the {{PLUGIN_NAME}} subagent",
+    "Inspect available {{PLUGIN_NAME}} MCP tools"
+  ]
+}

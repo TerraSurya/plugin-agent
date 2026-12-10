@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Codex Local Marketplace (.agents/plugins/marketplace.json)",
+  "type": "object",
+  "required": ["name", "plugins"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "interface": {
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "source"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "source": {
+            "type": "object",
+            "required": ["source", "path"],
+            "properties": {
+              "source": { "type": "string", "enum": ["local", "git"] },
+              "path": { "type": "string" }
+            }
+          },
+          "policy": {
+            "type": "object",
+            "properties": {
+              "installation": { "type": "string", "enum": ["AVAILABLE", "REQUIRED", "DISABLED"] },
+              "authentication": { "type": "string", "enum": ["ON_INSTALL", "ON_USE"] }
+            }
+          },
+          "category": { "type": "string" }
+        }
+      }
+    }
+  }
+}

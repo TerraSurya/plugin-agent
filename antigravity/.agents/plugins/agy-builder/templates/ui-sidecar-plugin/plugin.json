@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Antigravity plugin with a managed Aux Pane UI sidecar for {{DISPLAY_NAME}}.",
+  "suggestedPrompts": [
+    "Open the {{DISPLAY_NAME}} sidecar panel"
+  ]
+}

@@ -1,0 +1,2944 @@
+{
+  "generatedAt": "2026-12-08T03:30:18.298Z",
+  "count": 67,
+  "prefabs": [
+    {
+      "prefabName": "Aligner2",
+      "sampleCount": 6,
+      "sampleScene": "Palletizer.factoryio",
+      "defaultPositionY": 21,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Aligner2\" Key=\"4dc8aef4-364c-433a-871c-b26edac68f10\">\n      <Position X=\"264\" Y=\"21\" Z=\"135\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"1\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"-1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Aligner3",
+      "sampleCount": 7,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 8,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Aligner3\" Key=\"6f2ecaae-fab5-40e6-8e8e-b3b3dd988bc4\">\n      <Position X=\"271\" Y=\"8\" Z=\"132\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "BeltConveyor2M",
+      "sampleCount": 14,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 3,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_BeltConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids conveyor 1",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"BeltConveyor2M\" Key=\"4ba61f81-892e-448f-81bc-334dfa717d38\">\n      <Position X=\"268\" Y=\"3\" Z=\"147\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_BeltConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Lids conveyor 1\" Address=\"1\" Key=\"208c7662-ed7a-479f-b56d-f938e4e15ad7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "BeltConveyor4M",
+      "sampleCount": 16,
+      "sampleScene": "Assembler.factoryio",
+      "defaultPositionY": 3,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_BeltConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids conveyor",
+              "address": "11"
+            }
+          ]
+        },
+        {
+          "description": "$C_BeltConveyor_OM_Analogue_NAME",
+          "pins": [
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "Buffer conveyor",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"BeltConveyor4M\" Key=\"d5fa562e-9717-465c-9327-8e6988858225\">\n      <Position X=\"268\" Y=\"3\" Z=\"140\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_BeltConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Lids conveyor\" Address=\"11\" Key=\"9fd4941f-8f3d-4c2b-a66c-2d7195cce6d3\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "BeltConveyor6M",
+      "sampleCount": 2,
+      "sampleScene": "Separating Station.factoryio",
+      "defaultPositionY": 3,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_BeltConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Conveyor 1",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"BeltConveyor6M\" Key=\"ca0e204d-9696-4434-9c00-8a81b377b3f2\">\n      <Position X=\"276\" Y=\"3\" Z=\"136\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_BeltConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Conveyor 1\" Address=\"1\" Key=\"118bcd39-fe98-4d4c-ae81-fb3923dbfac7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Bracket",
+      "sampleCount": 2,
+      "sampleScene": "Sorting Station.factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Bracket\" Key=\"6eae7701-4a78-42fb-8bcd-63718408ca15\">\n      <Position X=\"264\" Y=\"10\" Z=\"144\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "CapacitiveSensor",
+      "sampleCount": 5,
+      "sampleScene": "Converge Station.factoryio",
+      "defaultPositionY": 5,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_DefaultSensor_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At transfer 1",
+              "address": "2"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"CapacitiveSensor\" Key=\"aca6f648-b1ac-4375-bdf8-b3dd8bb5b503\">\n      <Position X=\"249\" Y=\"5\" Z=\"115\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_DefaultSensor_OM_Binary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"At transfer 1\" Address=\"2\" Key=\"d31ab583-f144-4a8b-a175-ca6f3823b68e\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Sensor Range=\"0.09926605\" />\n  </Object>"
+    },
+    {
+      "prefabName": "ChainTransfer",
+      "sampleCount": 3,
+      "sampleScene": "Converge Station.factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load 2",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Unload 2",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Transfer right 2",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Transfer left 2",
+              "address": "5"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"ChainTransfer\" Key=\"5172afc1-167c-4ce0-95fb-854472c9ac88\">\n      <Position X=\"262\" Y=\"2\" Z=\"116\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"group_roll\">\n        <BinaryOutput Name=\"Load 2\" Address=\"2\" Key=\"3242211d-0a1f-44da-9bc6-96407e6a4cf9\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"group1_reverse\">\n        <BinaryOutput Name=\"Unload 2\" Address=\"3\" Key=\"f5cce633-d4d8-474a-a6ce-7f3a13c3c242\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"group2_divertleft\">\n        <BinaryOutput Name=\"Transfer right 2\" Address=\"4\" Key=\"6b4866b3-b828-4b40-bdd1-f5c19c018870\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"group3_divertright\">\n        <BinaryOutput Name=\"Transfer left 2\" Address=\"5\" Key=\"03e624ec-046f-4ea3-9ae1-b41cda18c96b\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "ChuteConveyor",
+      "sampleCount": 15,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 4,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"ChuteConveyor\" Key=\"c63c0a9d-2b4e-4397-a6bb-0debdfa58ee5\">\n      <Position X=\"275\" Y=\"4\" Z=\"114\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"-1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "ChuteConveyorLow",
+      "sampleCount": 3,
+      "sampleScene": "4 - Queue of Items (Counters).factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"ChuteConveyorLow\" Key=\"312f8555-fca6-4064-8a93-13b5d426bdb7\">\n      <Position X=\"268\" Y=\"2\" Z=\"111\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Column",
+      "sampleCount": 17,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 8,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Column\" Key=\"eec91cae-55ac-4054-ae6c-4efe09a133e2\">\n      <Position X=\"282\" Y=\"8\" Z=\"154\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "ConveyorScale",
+      "sampleCount": 1,
+      "sampleScene": "Sorting by Weight.factoryio",
+      "defaultPositionY": 1,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [
+        {
+          "description": "$C_ConveyorScale_OM_Default20_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load scale",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "1"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Weight",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"ConveyorScale\" Key=\"c2a8886c-45b7-4efe-b85e-bc2dade99191\">\n      <Position X=\"285\" Y=\"1\" Z=\"141\" />\n      <Rotation X=\"0\" Y=\"0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_ConveyorScale_OM_Default20_NAME\">\n      <GroupIO Description=\"Rotate\">\n        <BinaryOutput Name=\"Load scale\" Address=\"0\" Key=\"253a96fd-a203-4b9b-a2e8-fbf7156a3de9\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Reverse\">\n        <BinaryOutput Name=\"-\" Address=\"1\" Key=\"0ceba7b9-b7d1-46d8-8cbe-acde898b8894\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Weight\">\n        <AnalogueInput Name=\"Weight\" Address=\"0\" Key=\"77740bcd-b3a0-4d5f-a175-90889ecc6cea\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"4.84375\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "CornerHandrail",
+      "sampleCount": 15,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 58,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"6a7ffe50-21ef-431e-9887-3eb8e06b7c27\">\n    <Proxy PrefabName=\"CornerHandrail\" Key=\"02e1aef5-7d42-4759-b1b2-e5767ab1b5e7\">\n      <Position X=\"271\" Y=\"58\" Z=\"111\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "DiffusePhotoelectricSensor",
+      "sampleCount": 25,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 8,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0.04097272",
+        "Z": "0",
+        "W": "0.9991603"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_DefaultSensor_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Lid at place",
+              "address": "8"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"DiffusePhotoelectricSensor\" Key=\"fb42e7c7-2083-441b-a0a2-b8445891ed4a\">\n      <Position X=\"264\" Y=\"8\" Z=\"140\" />\n      <Rotation X=\"0\" Y=\"0.04097272\" Z=\"0\" W=\"0.9991603\" />\n      <FineRotation>4.696403</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_DefaultSensor_OM_Binary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Lid at place\" Address=\"8\" Key=\"5222d1f0-0433-4e60-ab34-4d18769b9fe1\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Sensor Range=\"0.4809875\" />\n  </Object>"
+    },
+    {
+      "prefabName": "DigitalDisplay",
+      "sampleCount": 24,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 12,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_DigitalDisplay_OM_Int_NAME",
+          "pins": [
+            {
+              "tag": "IntOutput",
+              "defaultName": "Timer",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"DigitalDisplay\" Key=\"63981d2f-7941-456d-8f81-223200a968b2\">\n      <Position X=\"285\" Y=\"12\" Z=\"154\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"2\" />\n    <OperatingMode Description=\"$C_DigitalDisplay_OM_Int_NAME\">\n      <GroupIO Description=\"Default\">\n        <IntOutput Name=\"Timer\" Address=\"0\" Key=\"8ef17c62-76a6-420d-8848-88c9a90e56a2\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "ElectricSwitchboard",
+      "sampleCount": 17,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 12,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"ElectricSwitchboard\" Key=\"53864372-e906-40d3-814f-d5cde1406d15\">\n      <Position X=\"283\" Y=\"12\" Z=\"154\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Elevator",
+      "sampleCount": 3,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 33,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Elevator_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Unload",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At entry",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At exit",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Down",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Slow",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Up",
+              "address": "2"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Elevator\" Key=\"4746bad9-0b6e-4a91-8a06-3a77b93fe883\">\n      <Position X=\"267\" Y=\"33\" Z=\"151\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Elevator_OM_Binary_NAME\">\n      <GroupIO Description=\"Roll\">\n        <BinaryOutput Name=\"Load\" Address=\"0\" Key=\"25cd207c-c97f-4de0-9a22-c5c411d81434\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Reverse\">\n        <BinaryOutput Name=\"Unload\" Address=\"1\" Key=\"ba8b2738-959f-4af4-8ac8-0ba0cbeefd82\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"enterSensor\">\n        <BinaryInput Name=\"At entry\" Address=\"0\" Key=\"013345f6-406b-4fc9-9a36-de943848aeae\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"exitSensor\">\n        <BinaryInput Name=\"At exit\" Address=\"1\" Key=\"5736da9b-249d-4838-a253-43aa889558aa\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Platform\">\n        <BinaryOutput Name=\"Down\" Address=\"3\" Key=\"5d5dd558-c9aa-4a67-a2d8-7a8a827b9c0c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Slow\" Address=\"4\" Key=\"ec851882-aec7-4c17-82d7-9d2351aa068c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n        <BinaryOutput Name=\"Up\" Address=\"2\" Key=\"183fd5fc-cacb-45b6-9201-5830be42b248\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "EmergencyStopButton",
+      "sampleCount": 15,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 13,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Emergency stop",
+              "address": "5"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"81de8c64-06dd-43be-b975-cac50aeb500c\">\n    <Proxy PrefabName=\"EmergencyStopButton\" Key=\"2608e5d1-f1f2-4cf9-b3a2-11f27acce4b3\">\n      <Position X=\"257\" Y=\"13\" Z=\"122\" />\n      <Rotation X=\"0\" Y=\"0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"-1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Emergency stop\" Address=\"5\" Key=\"d3a8c43f-eee3-4bed-b5e0-d9105a412387\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Emitter",
+      "sampleCount": 27,
+      "sampleScene": "4 - Queue of Items (Counters).factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Emitter_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Emitter",
+              "address": "2"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Emitter\" Key=\"0a7064d3-c332-4a17-a0ab-91a42a60a0bf\">\n      <Position X=\"268\" Y=\"6\" Z=\"159\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Emitter_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Emitter\" Address=\"2\" Key=\"5b64d0a4-18a7-47a6-869d-c677d0a3d9db\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"True\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n    <Emitter MinTimeToEmit=\"1\" MaxTimeToEmit=\"2\" UpTo=\"0\" RandomPartPosition=\"False\" RandomPartOrientation=\"False\">\n      <Bases />\n      <Parts StackableBox=\"True\" />\n    </Emitter>\n  </Object>"
+    },
+    {
+      "prefabName": "HandrailM",
+      "sampleCount": 4,
+      "sampleScene": "Elevator (Basic).factoryio",
+      "defaultPositionY": 28,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"HandrailM\" Key=\"4fd646d3-a37d-4b5b-933b-3e5c95389b22\">\n      <Position X=\"252\" Y=\"28\" Z=\"153\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "HandrailS",
+      "sampleCount": 8,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 57,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"6a7ffe50-21ef-431e-9887-3eb8e06b7c27\">\n    <Proxy PrefabName=\"HandrailS\" Key=\"fd68fe85-bdb1-46cb-809e-7ad19c04bfb0\">\n      <Position X=\"275\" Y=\"57\" Z=\"142\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "HandrailXL",
+      "sampleCount": 10,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 58,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"6a7ffe50-21ef-431e-9887-3eb8e06b7c27\">\n    <Proxy PrefabName=\"HandrailXL\" Key=\"703a4d06-243e-4995-9ba3-dc4a0fe73701\">\n      <Position X=\"275\" Y=\"58\" Z=\"127\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "InductiveSensor",
+      "sampleCount": 20,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 3,
+      "defaultRotation": {
+        "X": "-0.7071068",
+        "Y": "0",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_DefaultSensor_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At 0 (low)",
+              "address": "16"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"InductiveSensor\" Key=\"6b80d245-1c2f-4a0a-843a-4efb961af3b2\">\n      <Position X=\"261\" Y=\"3\" Z=\"147\" />\n      <Rotation X=\"-0.7071068\" Y=\"0\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"1\" Z=\"0\" />\n      <Up X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_DefaultSensor_OM_Binary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"At 0 (low)\" Address=\"16\" Key=\"a6b1cee7-e124-4aca-a302-8db8c15a2c4d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Sensor Range=\"0.1\" />\n  </Object>"
+    },
+    {
+      "prefabName": "LightCurtainEmitter",
+      "sampleCount": 2,
+      "sampleScene": "Sorting by Height (Advanced).factoryio",
+      "defaultPositionY": 9,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [
+        {
+          "description": "$C_LightCurtainEmitter_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "20"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "21"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "22"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "23"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "High box",
+              "address": "24"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "25"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Low box",
+              "address": "26"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "27"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"LightCurtainEmitter\" Key=\"30ee8b59-3701-46b7-b546-4a16744fd862\">\n      <Position X=\"287\" Y=\"9\" Z=\"136\" />\n      <Rotation X=\"0\" Y=\"0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"1\" />\n    <OperatingMode Description=\"$C_LightCurtainEmitter_OM_Binary_NAME\">\n      <GroupIO Description=\"beam0\">\n        <BinaryInput Name=\"-\" Address=\"20\" Key=\"37c4a7a1-c7fb-4e9e-bd3b-154e10d6ae47\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam1\">\n        <BinaryInput Name=\"-\" Address=\"21\" Key=\"e6359290-018b-44a3-8b59-014b06b1639e\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam2\">\n        <BinaryInput Name=\"-\" Address=\"22\" Key=\"82b02fca-c760-431a-8ceb-3a39c5d971d7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam3\">\n        <BinaryInput Name=\"-\" Address=\"23\" Key=\"829cbaeb-e41f-4ef5-bd29-7f03aa1a0018\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam4\">\n        <BinaryInput Name=\"High box\" Address=\"24\" Key=\"b55c082e-57e2-41d8-8045-9903ed90241b\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam5\">\n        <BinaryInput Name=\"-\" Address=\"25\" Key=\"79124ceb-095a-430b-ab69-a5428c490214\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam6\">\n        <BinaryInput Name=\"Low box\" Address=\"26\" Key=\"f82d9936-d94f-40ee-95f5-b7be64528501\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"beam7\">\n        <BinaryInput Name=\"-\" Address=\"27\" Key=\"145d37ae-60a1-4af6-bd38-77a9a8278e3f\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "LightCurtainReceiver",
+      "sampleCount": 2,
+      "sampleScene": "Sorting by Height (Advanced).factoryio",
+      "defaultPositionY": 9,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"LightCurtainReceiver\" Key=\"b3979e1b-a6aa-48c0-aae8-95c012bff743\">\n      <Position X=\"287\" Y=\"9\" Z=\"146\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "LightIndicator",
+      "sampleCount": 3,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Floor 1",
+              "address": "31"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"2be4b82d-755e-4ac1-b536-39d0873387a8\">\n    <Proxy PrefabName=\"LightIndicator\" Key=\"a670869a-5f85-4900-9a76-0cbebee00e86\">\n      <Position X=\"279\" Y=\"11\" Z=\"157\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" Color=\"2\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Floor 1\" Address=\"31\" Key=\"d3564622-334d-45b7-8637-33489dddb13e\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "LoadingConveyor",
+      "sampleCount": 2,
+      "sampleScene": "Automated Warehouse.factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [
+        {
+          "description": "$C_RollerConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Unload Conveyor",
+              "address": "11"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"LoadingConveyor\" Key=\"54d0946d-88f3-44e8-98cb-6edbaed8aa6c\">\n      <Position X=\"266\" Y=\"2\" Z=\"184\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_RollerConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Unload Conveyor\" Address=\"11\" Key=\"c74170d9-6c84-46bb-940a-6b47bbdffdd7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "MachiningCenter",
+      "sampleCount": 2,
+      "sampleScene": "Production Line.factoryio",
+      "defaultPositionY": 9,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids center (produce lids)",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids center (start)",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids center (stop)",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lids center (reset)",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Lids center (busy)",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Lids center (has error)",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Machining Center 1 (Opened)",
+              "address": "8"
+            },
+            {
+              "tag": "IntInput",
+              "defaultName": "Machining Center 1 (Progress)",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"MachiningCenter\" Key=\"5a744637-cc28-465e-a9f5-1b0edfbcfbbe\">\n      <Position X=\"297\" Y=\"9\" Z=\"133\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"produceLids\">\n        <BinaryOutput Name=\"Lids center (produce lids)\" Address=\"0\" Key=\"780ee174-3d6d-4c85-8be7-0e9cc2dda6cf\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"True\" ForcedValue=\"True\" />\n      </GroupIO>\n      <GroupIO Description=\"start\">\n        <BinaryOutput Name=\"Lids center (start)\" Address=\"1\" Key=\"9d220f0f-fc8d-4e75-ad21-93322310d6fa\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"stop\">\n        <BinaryOutput Name=\"Lids center (stop)\" Address=\"2\" Key=\"f3ffe6fa-17f4-4c5d-bb89-ca48b1934961\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"reset\">\n        <BinaryOutput Name=\"Lids center (reset)\" Address=\"3\" Key=\"f33dadef-351f-43bd-b413-f4ef299460e5\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"isBusy\">\n        <BinaryInput Name=\"Lids center (busy)\" Address=\"0\" Key=\"d998ecdf-9d7a-4408-8c6c-59ba4aa61701\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"hasError\">\n        <BinaryInput Name=\"Lids center (has error)\" Address=\"1\" Key=\"a59af8a3-9140-4d4f-a8ae-a099270f60b3\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"door\">\n        <BinaryInput Name=\"Machining Center 1 (Opened)\" Address=\"8\" Key=\"76b3350b-d813-45b3-ab82-13107411fd2d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"progress\">\n        <IntInput Name=\"Machining Center 1 (Progress)\" Address=\"0\" Key=\"df8464f2-31a4-407e-bf6e-15736d2ba45e\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "MetalCorner",
+      "sampleCount": 86,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 7,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"MetalCorner\" Key=\"0abc93cc-fb15-4d95-b128-ae3a150f82de\">\n      <Position X=\"279\" Y=\"7\" Z=\"138\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Palletizer",
+      "sampleCount": 1,
+      "sampleScene": "Palletizer.factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "-1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Turn",
+              "address": "10"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Push",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Elevator up",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Move to limit",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Elevator down",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Clamp",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Open plate",
+              "address": "5"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load belt",
+              "address": "6"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "7"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load pallet",
+              "address": "8"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "9"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Plate limit",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Pallet loaded",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Elevator moving",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Pusher limit",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Clamped",
+              "address": "5"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Palletizer\" Key=\"d766e5bb-d256-4c85-a419-15e77bbfb578\">\n      <Position X=\"261\" Y=\"10\" Z=\"159\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"-1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"turn\">\n        <BinaryOutput Name=\"Turn\" Address=\"10\" Key=\"4ba45218-e06a-4676-a3ef-750802fecd60\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"movePusher\">\n        <BinaryOutput Name=\"Push\" Address=\"0\" Key=\"715cd100-a281-4d6e-bb57-b898d22696dd\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"moveElevator\">\n        <BinaryOutput Name=\"Elevator up\" Address=\"1\" Key=\"531a77ea-59d0-4d66-a3f7-42b06b9137e7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"moveElevatorToLimit\">\n        <BinaryOutput Name=\"Move to limit\" Address=\"3\" Key=\"50cc951b-8318-47a1-bc32-b4075c6eb1cf\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"reverseElevator\">\n        <BinaryOutput Name=\"Elevator down\" Address=\"2\" Key=\"68c68cfa-7358-4cde-a899-37b011515c08\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"clamp\">\n        <BinaryOutput Name=\"Clamp\" Address=\"4\" Key=\"b589667f-7558-4f45-9355-4730f776307c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"openStripperPlate\">\n        <BinaryOutput Name=\"Open plate\" Address=\"5\" Key=\"fea55761-f3ab-442a-9fd3-2cc57f5ebbc7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"moveBelt\">\n        <BinaryOutput Name=\"Load belt\" Address=\"6\" Key=\"404390cb-58b9-4fe8-9270-bb94a34dcecc\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"reverseBelt\">\n        <BinaryOutput Name=\"-\" Address=\"7\" Key=\"4efd38ee-f40b-44e8-a0ac-e518e19698ad\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"moveChain\">\n        <BinaryOutput Name=\"Load pallet\" Address=\"8\" Key=\"9119e5a1-5434-4408-978d-127fa24efe91\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"reverseChain\">\n        <BinaryOutput Name=\"-\" Address=\"9\" Key=\"13ccb204-cb2b-4d41-9968-3ceb6c1ac91e\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"stripperPlateOpened\">\n        <BinaryInput Name=\"Plate limit\" Address=\"3\" Key=\"f7ecd42f-069a-4e6b-968a-a484d8383369\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"elevatorFrontSensor\">\n        <BinaryInput Name=\"Pallet loaded\" Address=\"0\" Key=\"997ec09d-89ba-4337-80c0-dc61ad0c7136\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"elevatorBackSensor\">\n        <BinaryInput Name=\"-\" Address=\"1\" Key=\"f40bc343-cdfa-4378-873a-eff251418bc4\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"elevatorMoving\">\n        <BinaryInput Name=\"Elevator moving\" Address=\"4\" Key=\"1cfb3bb3-3cf8-4f56-86a3-7049904b8db7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"pusherLimit\">\n        <BinaryInput Name=\"Pusher limit\" Address=\"2\" Key=\"1e8d6f30-40a4-494d-aadb-cc1d7301e5ce\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"clamped\">\n        <BinaryInput Name=\"Clamped\" Address=\"5\" Key=\"add44ff5-5fea-4cb6-8f39-19d40ccd075c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "PickNPlace",
+      "sampleCount": 1,
+      "sampleScene": "Pick & Place XYZ.factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_PickNPlace_OM_Analogue_NAME",
+          "pins": [
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "SP Y",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "SP Z",
+              "address": "1"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "SP X",
+              "address": "2"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Y",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Z",
+              "address": "1"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "X",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Detected",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "C limit",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "C +",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Grab",
+              "address": "3"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"PickNPlace\" Key=\"613bdd7b-dea2-4bd9-ba17-9a433f58d81f\">\n      <Position X=\"276\" Y=\"11\" Z=\"140\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"1\" />\n    <OperatingMode Description=\"$C_PickNPlace_OM_Analogue_NAME\">\n      <GroupIO Description=\"beamVoltage\">\n        <AnalogueOutput Name=\"SP Y\" Address=\"0\" Key=\"2caf832a-3090-4bc8-b6e9-bb89c09632cf\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"5.34376\" />\n      </GroupIO>\n      <GroupIO Description=\"pickerVoltage\">\n        <AnalogueOutput Name=\"SP Z\" Address=\"1\" Key=\"b0f2b233-f83b-4385-a6b8-f57285d2b09c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"4.99999\" />\n      </GroupIO>\n      <GroupIO Description=\"headVoltage\">\n        <AnalogueOutput Name=\"SP X\" Address=\"2\" Key=\"7699fd3c-921b-4aa5-a3cf-0efe631bd8a9\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"3.143788\" />\n      </GroupIO>\n      <GroupIO Description=\"beamDistance\">\n        <AnalogueInput Name=\"Y\" Address=\"0\" Key=\"6e3f08f7-7c43-4865-881b-8f87f83904d4\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n      <GroupIO Description=\"pickerDistance\">\n        <AnalogueInput Name=\"Z\" Address=\"1\" Key=\"96fc9433-1822-48bb-91de-91ab17a05054\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n      <GroupIO Description=\"headDistance\">\n        <AnalogueInput Name=\"X\" Address=\"2\" Key=\"939c3ff8-66fb-4cc0-bd02-165c9ee27b13\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n      <GroupIO Description=\"boxDetected\">\n        <BinaryInput Name=\"Detected\" Address=\"0\" Key=\"cf018522-a500-4e93-896d-ae00eb0a9940\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"gripperLimit\">\n        <BinaryInput Name=\"C limit\" Address=\"1\" Key=\"dc86f255-704e-4ea4-8d8b-41fc80f6b156\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"turnGripper\">\n        <BinaryOutput Name=\"C +\" Address=\"0\" Key=\"eb686df0-59f5-4c42-b3e8-152997e5bb78\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n      </GroupIO>\n      <GroupIO Description=\"grab\">\n        <BinaryOutput Name=\"Grab\" Address=\"3\" Key=\"bc6566ce-15fd-413e-99dc-1a41b8f8b3fa\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "PivotArmSorter",
+      "sampleCount": 3,
+      "sampleScene": "Sorting Station.factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_PivotArmSorter_OM_TurnLeft_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Sorter 1 turn",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Sorter 1 belt",
+              "address": "5"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "6"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"PivotArmSorter\" Key=\"50a0f9e9-6e02-446f-aecc-de45bc7886df\">\n      <Position X=\"260\" Y=\"6\" Z=\"137\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_PivotArmSorter_OM_TurnLeft_NAME\">\n      <GroupIO Description=\"Turn\">\n        <BinaryOutput Name=\"Sorter 1 turn\" Address=\"4\" Key=\"6041e284-03dd-4433-a187-d99071807933\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Rotate\">\n        <BinaryOutput Name=\"Sorter 1 belt\" Address=\"5\" Key=\"321e070a-5476-46a8-bf74-204e430df1de\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"True\" />\n      </GroupIO>\n      <GroupIO Description=\"Reverse\">\n        <BinaryOutput Name=\"-\" Address=\"6\" Key=\"95179229-1d09-4c17-897d-010c54eb99ee\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"True\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "PlatformL",
+      "sampleCount": 6,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"988c83cc-81c2-45c4-8e07-29596521bd6d\">\n    <Proxy PrefabName=\"PlatformL\" Key=\"a1681d43-82b3-48bc-b31e-1564876bb952\">\n      <Position X=\"268\" Y=\"11\" Z=\"127\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"-1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "PlatformM",
+      "sampleCount": 14,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"988c83cc-81c2-45c4-8e07-29596521bd6d\">\n    <Proxy PrefabName=\"PlatformM\" Key=\"84739dd4-5041-4095-99ec-14a4c3efa509\">\n      <Position X=\"271\" Y=\"11\" Z=\"112\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "PlatformPillar",
+      "sampleCount": 33,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 5,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"988c83cc-81c2-45c4-8e07-29596521bd6d\">\n    <Proxy PrefabName=\"PlatformPillar\" Key=\"e4e07489-7579-484c-bc36-d07dd6214d6b\">\n      <Position X=\"275\" Y=\"5\" Z=\"107\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "PlatformS",
+      "sampleCount": 10,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"988c83cc-81c2-45c4-8e07-29596521bd6d\">\n    <Proxy PrefabName=\"PlatformS\" Key=\"7a29a0ff-1599-45c7-89ad-28e3ec5999f4\">\n      <Position X=\"271\" Y=\"11\" Z=\"142\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "PlatformXL",
+      "sampleCount": 1,
+      "sampleScene": "Palletizer.factoryio",
+      "defaultPositionY": 12,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "-1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"PlatformXL\" Key=\"d662c26b-0086-4985-86fb-4eeb2fb60706\">\n      <Position X=\"264\" Y=\"12\" Z=\"139\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"-1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"3\" />\n  </Object>"
+    },
+    {
+      "prefabName": "PopUpWheelSorter",
+      "sampleCount": 1,
+      "sampleScene": "Sorting by Weight.factoryio",
+      "defaultPositionY": 5,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [
+        {
+          "description": "$C_PopUpWheelSorter_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Send left",
+              "address": "5"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Send right",
+              "address": "6"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Send forward",
+              "address": "4"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"PopUpWheelSorter\" Key=\"b44d18fc-7892-469f-996b-1fc42989d28a\">\n      <Position X=\"277\" Y=\"5\" Z=\"140\" />\n      <Rotation X=\"0\" Y=\"0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_PopUpWheelSorter_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Left\">\n        <BinaryOutput Name=\"Send left\" Address=\"5\" Key=\"66973802-d8e7-4ab7-9842-974285113c88\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Right\">\n        <BinaryOutput Name=\"Send right\" Address=\"6\" Key=\"b962c36c-b229-4b40-a4b0-f700d2742ff6\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Forward\">\n        <BinaryOutput Name=\"Send forward\" Address=\"4\" Key=\"f7617641-6a9b-43b7-90ba-13a232e00da2\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "PositioningRightBar",
+      "sampleCount": 2,
+      "sampleScene": "Assembler.factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Pos. at limit (lids)",
+              "address": "10"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Pos. raise (lids)",
+              "address": "18"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Lid clamped",
+              "address": "13"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Clamp lid",
+              "address": "19"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"PositioningRightBar\" Key=\"935e079b-084b-437a-bfb1-f1e163129873\">\n      <Position X=\"268\" Y=\"6\" Z=\"138\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Pos. at limit (lids)\" Address=\"10\" Key=\"399583a7-76dd-42ef-8033-539f572e8019\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Pos. raise (lids)\" Address=\"18\" Key=\"b2a44df1-9575-488b-afd2-dda3faabe94b\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"clampGroupIO\">\n        <BinaryInput Name=\"Lid clamped\" Address=\"13\" Key=\"2f802756-5410-415f-8018-3c9e3c172149\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Clamp lid\" Address=\"19\" Key=\"85c3fbda-3e18-4b17-bb5f-a82d93f26ec9\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Potentiometer",
+      "sampleCount": 2,
+      "sampleScene": "Buffer Station.factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Potentiometer_OM_0to10V_NAME",
+          "pins": [
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Buffer Vel.",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Potentiometer\" Key=\"2cfe36de-2152-4969-9377-11bb02489c13\">\n      <Position X=\"276\" Y=\"11\" Z=\"114\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Potentiometer_OM_0to10V_NAME\">\n      <GroupIO Description=\"Default\">\n        <AnalogueInput Name=\"Buffer Vel.\" Address=\"0\" Key=\"9571cf67-886a-4000-8659-bd946d1b0232\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Pusher",
+      "sampleCount": 2,
+      "sampleScene": "Separating Station.factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Pusher_OM_Monostable_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Pusher 2",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Pusher 2 front",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Pusher 2 back",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Pusher\" Key=\"a1514c2e-0f40-4a76-b2a3-0cf0b668fdc9\">\n      <Position X=\"262\" Y=\"6\" Z=\"159\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Pusher_OM_Monostable_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Pusher 2\" Address=\"4\" Key=\"bb5d306c-3629-40d6-a0c6-089efddc51c7\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Front\">\n        <BinaryInput Name=\"Pusher 2 front\" Address=\"0\" Key=\"ed802d04-41ff-4d23-a2a6-4a41a5917db1\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Back\">\n        <BinaryInput Name=\"Pusher 2 back\" Address=\"1\" Key=\"5d70b9e2-b70d-4db8-b499-1ac04e1e90b8\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Rack",
+      "sampleCount": 3,
+      "sampleScene": "Automated Warehouse.factoryio",
+      "defaultPositionY": 25,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Rack\" Key=\"980c6706-28e8-4b82-8f62-aab0fa7c77c8\">\n      <Position X=\"266\" Y=\"25\" Z=\"109\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Remover",
+      "sampleCount": 26,
+      "sampleScene": "4 - Queue of Items (Counters).factoryio",
+      "defaultPositionY": 1,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Remover_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Remover",
+              "address": "3"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Remover\" Key=\"62769e1f-c247-423a-a607-2c01168da2f0\">\n      <Position X=\"267\" Y=\"1\" Z=\"102\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Remover_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Remover\" Address=\"3\" Key=\"549e3a26-a0cd-4939-b725-9eee3c6fe6dc\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"True\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n    <Remover>\n      <Bases Pallet=\"True\" SquarePallet=\"True\" StackableBox=\"True\" />\n      <Parts BoxS=\"True\" BoxM=\"True\" BoxL=\"True\" PalletizingBox=\"True\" RawMaterialBlue=\"True\" RawMaterialGreen=\"True\" RawMaterialMetal=\"True\" ProductBaseBlue=\"True\" ProductBaseGreen=\"True\" ProductBaseMetal=\"True\" ProductLidBlue=\"True\" ProductLidGreen=\"True\" ProductLidMetal=\"True\" StackableBox=\"True\" />\n    </Remover>\n  </Object>"
+    },
+    {
+      "prefabName": "ResetPushButton",
+      "sampleCount": 16,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 12,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "modes": [
+        {
+          "description": "$C_PushButton_OM_MomentaryAction_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Reset",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Reset light",
+              "address": "4"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"81de8c64-06dd-43be-b975-cac50aeb500c\">\n    <Proxy PrefabName=\"ResetPushButton\" Key=\"1becb583-dc2a-432a-824a-5d679256746c\">\n      <Position X=\"257\" Y=\"12\" Z=\"122\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"-1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n    <OperatingMode Description=\"$C_PushButton_OM_MomentaryAction_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Reset\" Address=\"3\" Key=\"ee87a5da-5fe9-4d88-adae-af167f9fe525\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Reset light\" Address=\"4\" Key=\"2aff4c4b-503a-49c0-9ce7-cc908c992bc2\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "RetroreflectiveMirror",
+      "sampleCount": 42,
+      "sampleScene": "1 - From A to B.factoryio",
+      "defaultPositionY": 5,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"RetroreflectiveMirror\" Key=\"445cc558-aa42-458a-b6ac-10f25f3ffdcb\">\n      <Position X=\"276\" Y=\"5\" Z=\"124\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "RetroreflectivePhotoelectricSensor",
+      "sampleCount": 42,
+      "sampleScene": "1 - From A to B.factoryio",
+      "defaultPositionY": 5,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_DefaultSensor_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Sensor",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"RetroreflectivePhotoelectricSensor\" Key=\"1476c790-e319-4c43-bb5c-9dbad8a00e0b\">\n      <Position X=\"268\" Y=\"5\" Z=\"124\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_DefaultSensor_OM_Binary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Sensor\" Address=\"1\" Key=\"c09451e6-0582-4067-a0ca-af8c444909d6\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Sensor Range=\"1\" />\n  </Object>"
+    },
+    {
+      "prefabName": "RollerConveyor2M",
+      "sampleCount": 8,
+      "sampleScene": "2 - From A to B (Set and Reset).factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_RollerConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Entry conveyor",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"RollerConveyor2M\" Key=\"7cb3defe-ea25-48ff-8e41-523084ab9797\">\n      <Position X=\"268\" Y=\"2\" Z=\"156\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_RollerConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Entry conveyor\" Address=\"1\" Key=\"ec10b128-6aad-471f-999f-9e0d1611e4de\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"True\" ForcedValue=\"True\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "RollerConveyor4M",
+      "sampleCount": 18,
+      "sampleScene": "1 - From A to B.factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_RollerConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Conveyor",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"RollerConveyor4M\" Key=\"54b69fd1-64e3-45c3-a5a2-aaa475fdde3f\">\n      <Position X=\"272\" Y=\"2\" Z=\"139\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_RollerConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Conveyor\" Address=\"0\" Key=\"574821e8-5c9d-45f0-b704-2b77382aa751\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "RollerConveyor6M",
+      "sampleCount": 2,
+      "sampleScene": "Pick & Place XYZ.factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_RollerConveyor_OM_SingleBinary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Box conveyor",
+              "address": "8"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"RollerConveyor6M\" Key=\"b1a6483b-084f-4432-aac4-96e49a1c0028\">\n      <Position X=\"279\" Y=\"2\" Z=\"137\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_RollerConveyor_OM_SingleBinary_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Box conveyor\" Address=\"8\" Key=\"0266a6ac-a90a-40ee-a719-b680e90db7db\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n    <Encoder Enabled=\"False\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Safeguard",
+      "sampleCount": 24,
+      "sampleScene": "Sorting by Height (Advanced).factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"fc6b6093-b294-4e3b-9319-258146067a0b\">\n    <Proxy PrefabName=\"Safeguard\" Key=\"51ae4e2e-7583-4de8-8470-b6a890087ed6\">\n      <Position X=\"222\" Y=\"6\" Z=\"143\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "SafeguardI",
+      "sampleCount": 12,
+      "sampleScene": "Buffer Station.factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"8a222439-0a56-4941-a22f-1e84a9eb93cf\">\n    <Proxy PrefabName=\"SafeguardI\" Key=\"88c771b8-73e1-47fa-ac48-5ebe0a75bfad\">\n      <Position X=\"268\" Y=\"10\" Z=\"175\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "SafeguardL",
+      "sampleCount": 70,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"e05b4841-0c33-4709-9e8e-a0a204192fea\">\n    <Proxy PrefabName=\"SafeguardL\" Key=\"999b7ab2-fbc5-48bd-9a3a-17d86cafe6b6\">\n      <Position X=\"283\" Y=\"10\" Z=\"132\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    },
+    {
+      "prefabName": "Selector",
+      "sampleCount": 14,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "-0.7071068"
+      },
+      "defaultForward": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "modes": [
+        {
+          "description": "$C_Selector_Type1_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Auto",
+              "address": "7"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Manual",
+              "address": "6"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"81de8c64-06dd-43be-b975-cac50aeb500c\">\n    <Proxy PrefabName=\"Selector\" Key=\"8f896c75-c75e-415c-96e1-5c25384456dc\">\n      <Position X=\"258\" Y=\"11\" Z=\"122\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"-0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"-1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Selector_Type1_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Auto\" Address=\"7\" Key=\"ecfda9c4-34da-447e-a04d-00de3dede636\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"State0\">\n        <BinaryInput Name=\"Manual\" Address=\"6\" Key=\"a8034eed-c2a8-4347-bbca-24640f52fea9\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "StackableBox",
+      "sampleCount": 2,
+      "sampleScene": "1 - From A to B.factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"StackableBox\" Key=\"9b4b38ad-90ee-49b2-bf24-2b1be80b255a\">\n      <Position X=\"272\" Y=\"6\" Z=\"152\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "StackerCrane",
+      "sampleCount": 1,
+      "sampleScene": "Automated Warehouse.factoryio",
+      "defaultPositionY": 33,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_StackerCrane_OM_Numerical_NAME",
+          "pins": [
+            {
+              "tag": "IntOutput",
+              "defaultName": "Target Position",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Moving X",
+              "address": "13"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Moving Z",
+              "address": "12"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At Left",
+              "address": "9"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At Middle",
+              "address": "10"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At Right",
+              "address": "11"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Forks Left",
+              "address": "15"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Forks Right",
+              "address": "16"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Lift",
+              "address": "17"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"StackerCrane\" Key=\"850da666-d431-43ee-812c-17b9356b82fc\">\n      <Position X=\"276\" Y=\"33\" Z=\"146\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_StackerCrane_OM_Numerical_NAME\">\n      <GroupIO Description=\"targetPosition\">\n        <IntOutput Name=\"Target Position\" Address=\"0\" Key=\"13f89ac1-afc0-4054-993a-99583d2206a5\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n      <GroupIO Description=\"cartMoving\">\n        <BinaryInput Name=\"Moving X\" Address=\"13\" Key=\"81158949-b0e0-4ab4-9b10-a9be3dbbd711\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"platformMoving\">\n        <BinaryInput Name=\"Moving Z\" Address=\"12\" Key=\"249a2369-ce6d-4bb1-94c6-4962146dc23c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"leftLimit\">\n        <BinaryInput Name=\"At Left\" Address=\"9\" Key=\"7c4cfb81-4cf2-4d13-8897-b85069c96a5b\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"middleLimit\">\n        <BinaryInput Name=\"At Middle\" Address=\"10\" Key=\"c11f30ae-c6b7-40cc-afdf-39e052004390\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"rightLimit\">\n        <BinaryInput Name=\"At Right\" Address=\"11\" Key=\"77d1bc7a-7839-4f92-8ee6-93344e43b5bb\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"forksToLeft\">\n        <BinaryOutput Name=\"Forks Left\" Address=\"15\" Key=\"4af410b0-eed9-4c97-84d8-7a6a82740c23\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"forksToRight\">\n        <BinaryOutput Name=\"Forks Right\" Address=\"16\" Key=\"5dfc6252-e531-4a70-8679-ee228f7d5e3d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"lift\">\n        <BinaryOutput Name=\"Lift\" Address=\"17\" Key=\"1c13cf47-4241-441b-9bc8-7a42edeb167b\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Stairs",
+      "sampleCount": 5,
+      "sampleScene": "Elevator (Basic).factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"d8ded2b2-da8c-4528-9316-7cd16511b8ec\">\n    <Proxy PrefabName=\"Stairs\" Key=\"0507bbed-12bc-4763-8d15-a8a29cbec32d\">\n      <Position X=\"245\" Y=\"10\" Z=\"129\" />\n      <Rotation X=\"0\" Y=\"1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "StairsHandrail",
+      "sampleCount": 7,
+      "sampleScene": "Elevator (Basic).factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"d8ded2b2-da8c-4528-9316-7cd16511b8ec\">\n    <Proxy PrefabName=\"StairsHandrail\" Key=\"fe088340-d8e5-4c8a-a240-b871d9941645\">\n      <Position X=\"248\" Y=\"11\" Z=\"136\" />\n      <Rotation X=\"0\" Y=\"1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n  </Object>"
+    },
+    {
+      "prefabName": "StartPushButton",
+      "sampleCount": 17,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 13,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_PushButton_OM_MomentaryAction_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Fill",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Filling",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"StartPushButton\" Key=\"cc47cfb1-270e-424a-8281-22584982150c\">\n      <Position X=\"285\" Y=\"13\" Z=\"153\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n    <OperatingMode Description=\"$C_PushButton_OM_MomentaryAction_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Fill\" Address=\"0\" Key=\"8d08d9c6-2d31-4f8e-8f28-16b728e288ac\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Filling\" Address=\"0\" Key=\"6e50418a-cfa5-47a8-8cd4-791497c756a8\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "StopBlade",
+      "sampleCount": 4,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 6,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Stop blade 1",
+              "address": "6"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"StopBlade\" Key=\"8c73048d-7a1a-4424-a5c2-79f8894150c8\">\n      <Position X=\"268\" Y=\"6\" Z=\"139\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Stop blade 1\" Address=\"6\" Key=\"2d38d376-4543-41f2-9ef4-73933f7208aa\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "StopPushButton",
+      "sampleCount": 17,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 13,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_PushButton_OM_MomentaryAction_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Discharge",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Discharging",
+              "address": "2"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"StopPushButton\" Key=\"563557e2-3c3a-4c3c-91ab-107fa32dd80e\">\n      <Position X=\"285\" Y=\"13\" Z=\"155\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" Color=\"0\" />\n    <OperatingMode Description=\"$C_PushButton_OM_MomentaryAction_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryInput Name=\"Discharge\" Address=\"1\" Key=\"0208b174-f37f-42e6-a874-56db152df3fe\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Discharging\" Address=\"2\" Key=\"bc8875cc-b5b4-43aa-b3fa-220405966605\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Tank",
+      "sampleCount": 2,
+      "sampleScene": "3 - Filling Tank (Timers).factoryio",
+      "defaultPositionY": 18,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_Tank_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Fill valve",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Discharge valve",
+              "address": "4"
+            }
+          ]
+        },
+        {
+          "description": "$C_Tank_OM_Analog_NAME",
+          "pins": [
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Level meter",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Flow meter",
+              "address": "1"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "Fill valve",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "Discharge valve",
+              "address": "1"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Tank\" Key=\"d76f0347-13f9-453a-b883-7b749533b9f7\">\n      <Position X=\"270\" Y=\"18\" Z=\"140\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"1\" />\n    <OperatingMode Description=\"$C_Tank_OM_Binary_NAME\">\n      <GroupIO Description=\"Fill Valve\">\n        <BinaryOutput Name=\"Fill valve\" Address=\"3\" Key=\"49e89bad-1928-48a6-933c-f8b2fecd6648\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Discharge Valve\">\n        <BinaryOutput Name=\"Discharge valve\" Address=\"4\" Key=\"30a51d41-d0d1-4f48-bb51-07ab89b3f1ed\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "Turntable",
+      "sampleCount": 1,
+      "sampleScene": "Sorting by Height (Advanced).factoryio",
+      "defaultPositionY": 2,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-0.7071068",
+        "Z": "0",
+        "W": "0.7071068"
+      },
+      "defaultForward": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "modes": [
+        {
+          "description": "$C_Turntable_OM_Monostable_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Load",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Unload",
+              "address": "3"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Turn",
+              "address": "4"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At load position",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At unload position",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At front",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "At back",
+              "address": "3"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"Turntable\" Key=\"6c9036b4-7362-448b-8262-34011240f4a2\">\n      <Position X=\"239\" Y=\"2\" Z=\"141\" />\n      <Rotation X=\"0\" Y=\"-0.7071068\" Z=\"0\" W=\"0.7071068\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"-1\" Y=\"0\" Z=\"0\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"0\" Y=\"0\" Z=\"1\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_Turntable_OM_Monostable_NAME\">\n      <GroupIO Description=\"roll\">\n        <BinaryOutput Name=\"Load\" Address=\"2\" Key=\"77b2c956-688f-42e5-9203-8fc34eebc9be\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"reverse\">\n        <BinaryOutput Name=\"Unload\" Address=\"3\" Key=\"eca04fcb-b7cc-4c90-be79-f68fa92d6fc6\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"turn\">\n        <BinaryOutput Name=\"Turn\" Address=\"4\" Key=\"0da5756d-6641-4115-9c04-a7bca2d7e0a2\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"limitSwitch0\">\n        <BinaryInput Name=\"At load position\" Address=\"0\" Key=\"a97be8e8-66d0-4ae6-a241-5b9f2569f9ca\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"limitSwitch90\">\n        <BinaryInput Name=\"At unload position\" Address=\"1\" Key=\"60642b06-c6b0-4ae8-95f5-2c192e1048da\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"frontLimit\">\n        <BinaryInput Name=\"At front\" Address=\"2\" Key=\"2ecc011d-c0c1-4843-a84a-5bb77dfd273d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"backLimit\">\n        <BinaryInput Name=\"At back\" Address=\"3\" Key=\"b9870c9b-6f49-4f3c-bc62-855f8ab0c30c\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "TwoAxisPickNPlace",
+      "sampleCount": 3,
+      "sampleScene": "Assembler (Analog).factoryio",
+      "defaultPositionY": 10,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "-1",
+        "Z": "0",
+        "W": "0"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "-1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "-1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_TwoAxisPickNPlace_OM_Analog_NAME",
+          "pins": [
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "Z",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "Set Z",
+              "address": "0"
+            },
+            {
+              "tag": "AnalogueInput",
+              "defaultName": "X",
+              "address": "1"
+            },
+            {
+              "tag": "AnalogueOutput",
+              "defaultName": "Set X",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Item detected",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Grab",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "9"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "11"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "13"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "10"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "17"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "16"
+            }
+          ]
+        },
+        {
+          "description": "$C_TwoAxisPickNPlace_OM_Binary_NAME",
+          "pins": [
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Moving Z",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Move Z",
+              "address": "0"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Moving X",
+              "address": "6"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Move X",
+              "address": "1"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "Item detected",
+              "address": "7"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Grab",
+              "address": "2"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "16"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "7"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "8"
+            },
+            {
+              "tag": "BinaryInput",
+              "defaultName": "-",
+              "address": "17"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "10"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "-",
+              "address": "9"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"TwoAxisPickNPlace\" Key=\"6c56c42f-43a9-4634-8c88-c8ac7fc165ad\">\n      <Position X=\"261\" Y=\"10\" Z=\"141\" />\n      <Rotation X=\"0\" Y=\"-1\" Z=\"0\" W=\"0\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"-1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"-1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"1\" />\n    <OperatingMode Description=\"$C_TwoAxisPickNPlace_OM_Analog_NAME\">\n      <GroupIO Description=\"Picker\">\n        <AnalogueInput Name=\"Z\" Address=\"0\" Key=\"dc2ca535-9d06-4072-ad29-a2462e0bd42d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n        <AnalogueOutput Name=\"Set Z\" Address=\"0\" Key=\"844a6bf4-bc81-43f0-8c4d-cb3a0f22c996\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"9.062519\" />\n      </GroupIO>\n      <GroupIO Description=\"Arm\">\n        <AnalogueInput Name=\"X\" Address=\"1\" Key=\"fb1b2cf1-7794-4f65-a005-d3c1d8528668\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n        <AnalogueOutput Name=\"Set X\" Address=\"1\" Key=\"5ec6407b-1830-4253-b1fd-0e0d88296cfe\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"8.90626\" />\n      </GroupIO>\n      <GroupIO Description=\"Gripper\">\n        <BinaryInput Name=\"Item detected\" Address=\"1\" Key=\"99ecebaa-10d1-43b6-9c99-1c1227dbb10f\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"Grab\" Address=\"0\" Key=\"3b635c14-80ff-4fef-84ba-9bf3c884722d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"ArmRotate\">\n        <BinaryInput Name=\"-\" Address=\"9\" Key=\"02de47cc-a518-4874-aed6-dc33c5e6c787\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"-\" Address=\"11\" Key=\"cc9a6cf1-a4a1-4a17-b023-cad811e108b5\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"-\" Address=\"13\" Key=\"9a4e25cc-a421-45dd-b935-15b2e6bd45ea\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"GripperRotate\">\n        <BinaryInput Name=\"-\" Address=\"10\" Key=\"449534b3-ff5d-4377-9896-603c67d6ef36\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"-\" Address=\"17\" Key=\"55be6bdc-19e2-4362-9648-6926dcc314e1\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n        <BinaryOutput Name=\"-\" Address=\"16\" Key=\"bfd14be9-f549-4235-9157-c79709da425d\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "VisionSensor",
+      "sampleCount": 3,
+      "sampleScene": "Separating Station.factoryio",
+      "defaultPositionY": 11,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_VisionSensor_OM_DetectsAllNumerical_NAME",
+          "pins": [
+            {
+              "tag": "IntInput",
+              "defaultName": "Vision sensor 1",
+              "address": "0"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"VisionSensor\" Key=\"c4401e34-2da7-4358-be8a-da644c53ef05\">\n      <Position X=\"276\" Y=\"11\" Z=\"163\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"10\" />\n    <OperatingMode Description=\"$C_VisionSensor_OM_DetectsAllNumerical_NAME\">\n      <GroupIO Description=\"Default\">\n        <IntInput Name=\"Vision sensor 1\" Address=\"0\" Key=\"0de57277-e069-4a6b-9082-388100dfd295\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"0\" />\n      </GroupIO>\n    </OperatingMode>\n    <Sensor Range=\"1\" />\n  </Object>"
+    },
+    {
+      "prefabName": "VisualStatusIndicator",
+      "sampleCount": 8,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 34,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Red 2",
+              "address": "6"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Yellow 2",
+              "address": "7"
+            },
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Green 2",
+              "address": "5"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"VisualStatusIndicator\" Key=\"e781418a-fa7f-4ac5-8b33-83d5d037ff9d\">\n      <Position X=\"277\" Y=\"34\" Z=\"126\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Red\">\n        <BinaryOutput Name=\"Red 2\" Address=\"6\" Key=\"039d455a-d790-4ec9-b5f8-334601975062\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Yellow\">\n        <BinaryOutput Name=\"Yellow 2\" Address=\"7\" Key=\"b434c8fa-77bb-43e3-8041-8bf4dbff120a\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n      <GroupIO Description=\"Green\">\n        <BinaryOutput Name=\"Green 2\" Address=\"5\" Key=\"4fbfbcb6-06ad-47b3-bc24-eb3aa4940798\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "WarningLight",
+      "sampleCount": 4,
+      "sampleScene": "Elevator (Advanced).factoryio",
+      "defaultPositionY": 24,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "-1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [
+        {
+          "description": "$C_OM_Default_NAME",
+          "pins": [
+            {
+              "tag": "BinaryOutput",
+              "defaultName": "Warning light",
+              "address": "18"
+            }
+          ]
+        }
+      ],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"WarningLight\" Key=\"9b82891d-0291-4423-bda5-e4589e0e6cce\">\n      <Position X=\"275\" Y=\"24\" Z=\"151\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"-1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"1\" CurrentOperatingMode=\"0\" />\n    <OperatingMode Description=\"$C_OM_Default_NAME\">\n      <GroupIO Description=\"Default\">\n        <BinaryOutput Name=\"Warning light\" Address=\"18\" Key=\"be03434f-b3f4-4fcb-8ad2-cd6991b3e2c6\" OpenCircuit=\"False\" ShortCircuit=\"False\" UseForcedValue=\"False\" ForcedValue=\"False\" />\n      </GroupIO>\n    </OperatingMode>\n  </Object>"
+    },
+    {
+      "prefabName": "WheelAligner",
+      "sampleCount": 4,
+      "sampleScene": "Production Line.factoryio",
+      "defaultPositionY": 8,
+      "defaultRotation": {
+        "X": "0",
+        "Y": "0",
+        "Z": "0",
+        "W": "1"
+      },
+      "defaultForward": {
+        "X": "0",
+        "Y": "0",
+        "Z": "1"
+      },
+      "defaultUp": {
+        "X": "0",
+        "Y": "1",
+        "Z": "0"
+      },
+      "defaultRight": {
+        "X": "1",
+        "Y": "0",
+        "Z": "0"
+      },
+      "modes": [],
+      "rawSampleXml": "<Object Locked=\"False\" GroupKey=\"00000000-0000-0000-0000-000000000000\">\n    <Proxy PrefabName=\"WheelAligner\" Key=\"feb8ec4b-12b0-4884-8f9b-e6e6074c6d76\">\n      <Position X=\"304\" Y=\"8\" Z=\"170\" />\n      <Rotation X=\"0\" Y=\"0\" Z=\"0\" W=\"1\" />\n      <FineRotation>0</FineRotation>\n      <FinePosition>0</FinePosition>\n      <Forward X=\"0\" Y=\"0\" Z=\"1\" />\n      <Up X=\"0\" Y=\"1\" Z=\"0\" />\n      <Right X=\"1\" Y=\"0\" Z=\"0\" />\n    </Proxy>\n    <ComponentIO Index=\"-1\" CurrentOperatingMode=\"0\" Color=\"7\" />\n  </Object>"
+    }
+  ]
+}

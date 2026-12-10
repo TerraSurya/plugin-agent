@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenCode .opencode Markdown Frontmatter Contracts",
+  "type": "object",
+  "properties": {
+    "skill": {
+      "type": "object",
+      "required": ["name", "description"]
+    },
+    "command": {
+      "type": "object",
+      "required": ["description"]
+    },
+    "agent": {
+      "type": "object",
+      "required": ["description"]
+    }
+  }
+}

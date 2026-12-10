@@ -1,0 +1,13 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-builder",
+  "displayName": "Plugin Builder",
+  "version": "1.0.0",
+  "description": "Design, scaffold, develop, and strictly validate custom Google Antigravity plugins, skills, subagents, rules, hooks, MCP Apps, and UI sidecars.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Design and scaffold a new Antigravity plugin in an external directory",
+    "Add a Streamable HTTP or Stdio MCP server and skill to my Antigravity plugin",
+    "Validate an Antigravity plugin strictly against the v1 schema and CLI rules"
+  ]
+}

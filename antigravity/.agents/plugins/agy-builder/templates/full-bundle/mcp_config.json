@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "srv": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/server.py",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

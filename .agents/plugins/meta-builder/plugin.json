@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "meta-builder",
+  "displayName": "Platform Builder Architect",
+  "version": "1.0.0",
+  "description": "Tier-1 Master Meta-Builder for creating, auditing, and maintaining the 4 platform-native Plugin Builders (Antigravity, Codex, OpenCode, Claude Code).",
+  "author": "surya",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Audit all 4 platform plugin builders and run their validation test suites",
+    "Inspect the architecture and templates of a platform plugin builder",
+    "Upgrade a platform plugin builder with a new template or specification"
+  ]
+}

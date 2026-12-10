@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Antigravity Sidecar Manifest (sidecars/<id>/sidecar.json)",
+  "type": "object",
+  "required": ["command"],
+  "properties": {
+    "command": { "type": "string", "minLength": 1 },
+    "args": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "restart_policy": {
+      "type": "string",
+      "enum": ["always", "on-failure", "never"]
+    },
+    "display_name": { "type": "string" },
+    "description": { "type": "string" },
+    "has_web_ui": { "type": "boolean" },
+    "agent_permissions": {
+      "type": "object",
+      "properties": {
+        "allows_user_interactions": { "type": "boolean" }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "properties": {
+        "read_only_paths": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ui_config": {
+      "type": "object",
+      "properties": {
+        "display_name": { "type": "string" },
+        "views": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "entrypoint"],
+            "properties": {
+              "path": { "type": "string" },
+              "entrypoint": {
+                "type": "string",
+                "enum": ["SIDECAR_UI_ENTRYPOINT_AUX_PANE"]
+              },
+              "title": { "type": "string" },
+              "show_in_toolbar": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

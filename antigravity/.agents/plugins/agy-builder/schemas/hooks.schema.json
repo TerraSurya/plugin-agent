@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Antigravity Lifecycle Hooks (hooks.json)",
+  "type": "object",
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": { "type": "boolean" },
+      "SessionStart": { "$ref": "#/$defs/flatHandlers" },
+      "PreInvocation": { "$ref": "#/$defs/flatHandlers" },
+      "PostInvocation": { "$ref": "#/$defs/flatHandlers" },
+      "Stop": { "$ref": "#/$defs/flatHandlers" },
+      "PreToolUse": { "$ref": "#/$defs/groupedHandlers" },
+      "PostToolUse": { "$ref": "#/$defs/groupedHandlers" }
+    }
+  },
+  "$defs": {
+    "handler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "type": { "type": "string", "enum": ["command"] },
+        "command": { "type": "string", "minLength": 1 },
+        "timeout": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "flatHandlers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/handler" }
+    },
+    "groupedHandlers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["matcher", "hooks"],
+        "properties": {
+          "matcher": { "type": "string" },
+          "hooks": { "$ref": "#/$defs/flatHandlers" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic Orchestra Platform model catalog refresh
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=6h
+RandomizedDelaySec=5m
+Persistent=true
+Unit=orchestra-model-sync.service
+
+[Install]
+WantedBy=timers.target

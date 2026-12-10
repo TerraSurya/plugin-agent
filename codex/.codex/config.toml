@@ -1,0 +1,5 @@
+# Project-local Codex configuration for the Codex Plugin Builder.
+
+[mcp_servers.codex_plugin_builder]
+command = "python3"
+args = [".agents/plugins/codex-plugin-builder/scripts/mcp_server.py"]
