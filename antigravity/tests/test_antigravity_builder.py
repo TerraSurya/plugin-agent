@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -112,11 +113,23 @@ class AntigravityBuilderTests(unittest.TestCase):
         self.assertTrue(any(r["uri"].endswith("plugin-spec") for r in responses[3]["result"]["resources"]))
         self.assertIn("plugin.json", responses[4]["result"]["contents"][0]["text"])
 
-    def test_openplc_factoryio_plugin_strict_and_mcp_roundtrip(self) -> None:
-        plugin_dir = PLATFORM_DIR / "openplc-factoryio"
-        report = validate_plugin(plugin_dir, strict=True, run_cli=True)
-        self.assertTrue(report["ok"], f"openplc-factoryio validation failed: {report}")
-        self.assertEqual(report["findings"], [])
+    def test_openplc_factoryio_plugin_strict(self) -> None:
+        root = PLATFORM_DIR.parent
+        result = subprocess.run(
+            [sys.executable, "-B", str(root / "tools/plugin_builder.py"), "check",
+             "openplc-factoryio", "--target", "antigravity"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_openplc_factoryio_native_mcp_roundtrip(self) -> None:
+        canonical = PLATFORM_DIR.parent / "plugins/openplc-factoryio"
+        source = Path(os.environ.get("OPENPLC_FACTORYIO_SOURCE", str(canonical)))
+        packaged = source / "mcp-server/dist/index.js"
+        from_source = source / "files/mcp-server/dist/index.js"
+        if not packaged.is_file() and not from_source.is_file():
+            self.skipTest("Build the canonical Factory I/O server with npm run build")
+        launcher = canonical / "files/scripts/run-mcp.sh"
 
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
@@ -126,7 +139,8 @@ class AntigravityBuilderTests(unittest.TestCase):
         ]
         stdin_payload = "\n".join(json.dumps(r) for r in requests) + "\n"
         proc = subprocess.run(
-            ["/bin/sh", str(plugin_dir / "scripts" / "run-mcp.sh")],
+            ["/bin/sh", str(launcher)],
+            env=os.environ | {"OPENPLC_FACTORYIO_SOURCE": str(source)},
             input=stdin_payload,
             capture_output=True,
             text=True,

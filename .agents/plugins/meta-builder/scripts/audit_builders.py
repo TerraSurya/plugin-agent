@@ -64,6 +64,11 @@ PLATFORM_SPECS: dict[str, dict[str, str]] = {
 def list_platform_builders() -> list[dict[str, Any]]:
     """Summarize each Tier-2 Platform Builder's location, assets, and generated app plugins."""
     items: list[dict[str, Any]] = []
+    cli = REPO_ROOT / "tools/plugin_builder.py"
+    canonical = []
+    if cli.is_file():
+        output = subprocess.check_output([sys.executable, "-B", str(cli), "catalog"], text=True)
+        canonical = json.loads(output)["plugins"]
     reserved = {"tests", "README.md", "GEMINI.md", "AGENTS.md", "CLAUDE.md", "opencode.json"}
     for platform, cfg in PLATFORM_SPECS.items():
         ws = REPO_ROOT / cfg["workspace"]
@@ -78,6 +83,12 @@ def list_platform_builders() -> list[dict[str, Any]]:
                     continue
                 if entry.is_dir():
                     app_plugins.append(entry.name)
+        profiles = {"codex-local", "chatgpt-web"} if platform == "codex" else {platform}
+        canonical_plugins = [
+            {"name": plugin["name"], "targets": sorted(profiles & plugin["targets"].keys())}
+            for plugin in canonical
+            if profiles & plugin["targets"].keys()
+        ]
         items.append(
             {
                 "platform": platform,
@@ -89,6 +100,7 @@ def list_platform_builders() -> list[dict[str, Any]]:
                 "schemasCount": len(list(sdir.glob("*.json"))) if sdir.is_dir() else 0,
                 "defaultOutputPattern": str(REPO_ROOT / cfg["default_output_dir"]),
                 "appPluginsInWorkspace": app_plugins,
+                "canonicalAppPlugins": canonical_plugins,
             }
         )
     return items

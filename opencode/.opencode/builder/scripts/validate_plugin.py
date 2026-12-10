@@ -110,6 +110,13 @@ def _validate_opencode_config(root: Path, cfg_path: Path, findings: list[dict[st
     perm = cfg.get("permission")
     read_perm = perm.get("read") if isinstance(perm, dict) else None
     has_env_deny = isinstance(read_perm, dict) and any("env" in k and v == "deny" for k, v in read_perm.items())
+    rules = cfg.get("permissions")
+    if isinstance(rules, list):
+        has_env_deny = has_env_deny or any(
+            isinstance(rule, dict) and rule.get("action") == "read"
+            and rule.get("effect") == "deny" and "env" in str(rule.get("resource", ""))
+            for rule in rules
+        )
     if not has_env_deny:
         _add(
             findings,
