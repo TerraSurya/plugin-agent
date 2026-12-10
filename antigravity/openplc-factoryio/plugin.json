@@ -1,0 +1,15 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "openplc-factoryio",
+  "displayName": "OpenPLC & Factory I/O",
+  "version": "1.0.0",
+  "description": "Design, compile, upload, live-debug, and visually verify IEC 61131-3 PLC automation across OpenPLC Editor v4, OpenPLC Runtime v4, and Factory I/O 3D scenes.",
+  "author": "surya",
+  "repository": "https://github.com/setyanoegraha/openplc-factoryio-mcp",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check OpenPLC Editor CLI, OpenPLC Runtime v4, and Factory I/O stack readiness",
+    "Create an OpenPLC v4 Ladder project synced with a Factory I/O 3D conveyor scene",
+    "Upload, live-debug, and capture a Factory I/O screenshot to verify PLC I/O behavior"
+  ]
+}

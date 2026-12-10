@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ui": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/app_server.py",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

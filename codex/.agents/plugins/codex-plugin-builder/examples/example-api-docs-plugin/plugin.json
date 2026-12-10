@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "example-api-docs-plugin",
+  "version": "1.0.0",
+  "description": "Query official API documentation and draft verified SDK integration snippets.",
+  "author": {
+    "name": "Plugin Agent Team"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "API Docs Helper",
+        "shortDescription": "Search & cite API docs",
+        "longDescription": "Portable Agent Plugin combining a remote Streamable HTTP docs MCP server with citation-strict SKILL.md workflows.",
+        "developerName": "Plugin Agent Team",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Look up the latest authentication endpoint docs and summarize the required headers."
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Team-distributed Codex and ChatGPT plugin for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Team Maintainers"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "{{DISPLAY_NAME}}",
+        "shortDescription": "{{SHORT_DESC}}",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"]
+      }
+    }
+  }
+}

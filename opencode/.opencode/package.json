@@ -1,0 +1,8 @@
+{
+  "name": "opencode-plugin-builder-workspace",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}

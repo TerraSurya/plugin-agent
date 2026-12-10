@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Portable ChatGPT and Codex Agent Plugin for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Plugin Author"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "{{DISPLAY_NAME}}",
+        "shortDescription": "{{SHORT_DESC}}",
+        "longDescription": "Portable Agent Plugin for using {{DISPLAY_NAME}} workflows in ChatGPT and Codex.",
+        "developerName": "Plugin Author",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Use {{DISPLAY_NAME}} on my current request."
+      }
+    }
+  }
+}

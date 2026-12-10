@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "title": "OpenAI Agent Plugin Manifest (Local Mirror)",
+  "type": "object",
+  "required": ["name", "version", "description"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$"
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "author": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "email": { "type": "string" },
+        "url": { "type": "string" }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "properties": {
+        "com.openai": {
+          "type": "object",
+          "properties": {
+            "requires_local_executor": { "type": "boolean" },
+            "interface": {
+              "type": "object",
+              "properties": {
+                "displayName": { "type": "string", "minLength": 1 },
+                "shortDescription": { "type": "string", "maxLength": 30 },
+                "longDescription": { "type": "string" },
+                "developerName": { "type": "string" },
+                "category": { "type": "string" },
+                "capabilities": { "type": "array", "items": { "type": "string" } },
+                "defaultPrompt": {
+                  "oneOf": [
+                    { "type": "string" },
+                    { "type": "array", "items": { "type": "string" }, "maxItems": 3 }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

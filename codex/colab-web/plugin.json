@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "colab-web",
+  "version": "0.1.0",
+  "description": "Manage Colab sessions and run Python through Google's official remote MCP.",
+  "author": {
+    "name": "Plugin Agent Team"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Google Colab Web",
+        "shortDescription": "Run Python in Colab",
+        "developerName": "Plugin Agent Team",
+        "category": "Developer Tools"
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Custom Claude Code plugin for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Plugin Author"
+  },
+  "skills": "./skills/"
+}

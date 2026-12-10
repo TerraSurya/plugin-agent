@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "path": ".agents/plugins"
+    },
+    {
+      "path": "colab-cli"
+    },
+    {
+      "path": "openplc-factoryio"
+    },
+    {
+      "path": "orchestra-platform/plugin"
+    }
+  ]
+}

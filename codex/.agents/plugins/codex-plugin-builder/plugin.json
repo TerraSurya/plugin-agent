@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-plugin-builder",
+  "version": "1.0.0",
+  "description": "Design, scaffold, and validate custom plugins, skills, and MCP integrations for OpenAI Codex and ChatGPT.",
+  "author": {
+    "name": "Plugin Agent Team"
+  },
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Codex Plugin Builder",
+        "shortDescription": "Build & validate Codex plugins",
+        "longDescription": "Meta-plugin and curated knowledge base for designing, scaffolding, and validating Agent Plugins 1.0, SKILL.md workflows, and MCP servers for OpenAI Codex and ChatGPT.",
+        "developerName": "Plugin Agent Team",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Scaffold a new Codex plugin in an external directory and validate it."
+      }
+    }
+  }
+}

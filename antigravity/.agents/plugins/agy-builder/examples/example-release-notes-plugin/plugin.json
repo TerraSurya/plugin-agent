@@ -1,0 +1,12 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "example-release-notes-plugin",
+  "displayName": "Release Notes Helper",
+  "version": "1.0.0",
+  "description": "Generate structured release notes from git commits and enforce changelog formatting rules.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Summarize commits since the last tag into release notes",
+    "Check whether CHANGELOG.md matches our release format"
+  ]
+}

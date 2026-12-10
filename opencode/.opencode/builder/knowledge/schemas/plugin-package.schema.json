@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenCode v2 Plugin Package (package.json)",
+  "type": "object",
+  "required": ["name", "version", "type", "dependencies"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string" },
+    "type": { "type": "string", "enum": ["module"] },
+    "exports": {
+      "type": "object",
+      "properties": {
+        ".": { "type": "string" },
+        "./server": { "type": "string" },
+        "./tui": { "type": "string" },
+        "./rpc": { "type": "string" },
+        "./gui-experimental": { "type": "string" }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "required": ["@opencode/plugin"],
+      "properties": {
+        "@opencode/plugin": { "type": "string" }
+      }
+    }
+  }
+}

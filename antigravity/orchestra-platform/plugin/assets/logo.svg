@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Orchestra</title>
+  <rect x="24" y="24" width="208" height="208" rx="44" fill="#181B20" stroke="#3B82F6" stroke-width="6"/>
+  <path d="M76 172V128C76 106 100 94 128 94C156 94 180 106 180 128V172" stroke="#60A5FA" stroke-width="10" stroke-linecap="round"/>
+  <path d="M128 76V172" stroke="#E2E8F0" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="128" cy="68" r="16" fill="#3B82F6" stroke="#F8FAFC" stroke-width="5"/>
+  <circle cx="76" cy="176" r="14" fill="#22C55E" stroke="#F8FAFC" stroke-width="4"/>
+  <circle cx="128" cy="176" r="14" fill="#38BDF8" stroke="#F8FAFC" stroke-width="4"/>
+  <circle cx="180" cy="176" r="14" fill="#F59E0B" stroke="#F8FAFC" stroke-width="4"/>
+</svg>

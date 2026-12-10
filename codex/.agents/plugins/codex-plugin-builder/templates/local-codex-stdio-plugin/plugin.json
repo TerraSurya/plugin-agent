@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Local Codex CLI and Desktop plugin with Stdio MCP server for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Plugin Author"
+  },
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "{{DISPLAY_NAME}}",
+        "shortDescription": "{{SHORT_DESC}}",
+        "longDescription": "Local Codex developer plugin running a Stdio MCP server alongside custom SKILL.md workflows.",
+        "developerName": "Plugin Author",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Run the {{DISPLAY_NAME}} local workflow."
+      }
+    }
+  }
+}

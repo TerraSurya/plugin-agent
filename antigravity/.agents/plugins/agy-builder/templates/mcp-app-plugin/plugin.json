@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Interactive MCP App plugin (ui:// SEP-1865) for {{DISPLAY_NAME}}.",
+  "suggestedPrompts": [
+    "Open the {{DISPLAY_NAME}} interactive view"
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antigravity.google/schemas/v1/plugin.json",
+  "title": "Google Antigravity Plugin Manifest (v1 Local Mirror)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "logo": {
+      "type": "string",
+      "pattern": "^(?!/)(?!https?://).+\\.(png|svg|jpg|jpeg|webp)$"
+    },
+    "suggestedPrompts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "maxItems": 3
+    },
+    "author": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "url": { "type": "string", "pattern": "^https://" }
+          }
+        }
+      ]
+    },
+    "homepage": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "repository": {
+      "oneOf": [
+        { "type": "string", "pattern": "^https://" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url"],
+          "properties": {
+            "type": { "type": "string" },
+            "url": { "type": "string", "pattern": "^https://" }
+          }
+        }
+      ]
+    },
+    "disabled": {
+      "type": "boolean"
+    }
+  }
+}

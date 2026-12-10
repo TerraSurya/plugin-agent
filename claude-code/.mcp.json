@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "claude_plugin_builder": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "./.claude/builders/claude-plugin-builder/scripts/mcp_server.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "command": "python3",
+  "args": [
+    "-m",
+    "http.server",
+    "0"
+  ],
+  "restart_policy": "on-failure",
+  "display_name": "{{DISPLAY_NAME}}",
+  "description": "Aux pane web sidecar for {{DISPLAY_NAME}}.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "{{DISPLAY_NAME}}",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "{{DISPLAY_NAME}}",
+        "show_in_toolbar": true
+      }
+    ]
+  }
+}
