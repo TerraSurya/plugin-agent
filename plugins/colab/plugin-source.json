@@ -1,0 +1,101 @@
+{
+  "name": "colab",
+  "version": "1.0.0",
+  "description": "Run Python on Google Colab, retrieve job results, and manage the runtimes used for the job.",
+  "author": "Plugin Agent Team",
+  "targets": {
+    "antigravity": {
+      "variant": "cli",
+      "capabilities": [
+        "colab-cli",
+        "python",
+        "notebooks",
+        "artifact-transfer"
+      ],
+      "prerequisites": [
+        "google-colab-cli on the executor's PATH",
+        "Google OAuth or Application Default Credentials for Colab"
+      ],
+      "manifest": {
+        "displayName": "Google Colab CLI",
+        "logo": "assets/logo.svg",
+        "suggestedPrompts": [
+          "Check active Google Colab sessions and available Compute Units",
+          "Run a Python script on Google Colab and retrieve its outputs"
+        ]
+      }
+    },
+    "codex-local": {
+      "variant": "cli",
+      "capabilities": [
+        "colab-cli",
+        "python",
+        "notebooks",
+        "artifact-transfer"
+      ],
+      "prerequisites": [
+        "google-colab-cli on the executor's PATH",
+        "Google OAuth or Application Default Credentials for Colab"
+      ],
+      "manifest": {
+        "interface": {
+          "displayName": "Google Colab CLI",
+          "shortDescription": "Run Colab jobs locally",
+          "developerName": "Plugin Agent Team",
+          "category": "Developer Tools"
+        }
+      }
+    },
+    "chatgpt-web": {
+      "capabilities": [
+        "remote-mcp",
+        "python",
+        "text-results"
+      ],
+      "prerequisites": [
+        "ChatGPT custom MCP access",
+        "Google Cloud project with the Colab API enabled and a registered Google OAuth web client"
+      ],
+      "mcp": {
+        "colab": {
+          "type": "streamable-http",
+          "url": "https://colaboratory.googleapis.com/mcp"
+        }
+      },
+      "manifest": {
+        "interface": {
+          "displayName": "Google Colab Web",
+          "shortDescription": "Run Python on Colab",
+          "developerName": "Plugin Agent Team",
+          "category": "Developer Tools"
+        }
+      }
+    },
+    "opencode": {
+      "variant": "cli",
+      "capabilities": [
+        "colab-cli",
+        "python",
+        "notebooks",
+        "artifact-transfer"
+      ],
+      "prerequisites": [
+        "google-colab-cli on the executor's PATH",
+        "Google OAuth or Application Default Credentials for Colab"
+      ]
+    },
+    "claude-code": {
+      "variant": "cli",
+      "capabilities": [
+        "colab-cli",
+        "python",
+        "notebooks",
+        "artifact-transfer"
+      ],
+      "prerequisites": [
+        "google-colab-cli on the executor's PATH",
+        "Google OAuth or Application Default Credentials for Colab"
+      ]
+    }
+  }
+}
