@@ -1,0 +1,116 @@
+{
+  "name": "openplc-factoryio",
+  "version": "1.0.0",
+  "description": "Inspect local OpenPLC projects and verify Factory I/O simulations.",
+  "author": "Plugin Agent Team",
+  "targets": {
+    "antigravity": {
+      "capabilities": [
+        "OpenPLC project inspection, Ladder and Structured Text authoring, and I/O contract validation.",
+        "OpenPLC Runtime compilation, upload, bounded simulation and live debugging.",
+        "Factory I/O prefab and scene authoring, simulator control, tags, and native screenshot capture."
+      ],
+      "prerequisites": [
+        "Linux and Node.js 22+",
+        "OpenPLC Editor CLI, OpenPLC Runtime v4, and Factory I/O for their respective workflows"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "/bin/sh",
+          "args": [
+            "${PLUGIN_ROOT}/scripts/run-mcp.sh",
+            "${PLUGIN_DATA}"
+          ]
+        }
+      },
+      "manifest": {
+        "displayName": "OpenPLC & Factory I/O",
+        "repository": "https://github.com/setyanoegraha/openplc-factoryio-mcp",
+        "logo": "assets/logo.svg",
+        "suggestedPrompts": [
+          "Check OpenPLC Editor CLI, OpenPLC Runtime v4, and Factory I/O stack readiness",
+          "Create an OpenPLC v4 Ladder project synced with a Factory I/O 3D conveyor scene",
+          "Upload, live-debug, and capture a Factory I/O screenshot to verify PLC I/O behavior"
+        ]
+      },
+      "excludeSkills": [
+        "openplc-factoryio"
+      ]
+    },
+    "codex-local": {
+      "capabilities": [
+        "Inspect local OpenPLC project metadata and POUs.",
+        "Read Factory I/O simulator status and I/O tags.",
+        "Capture a single visible simulator-owned window with the packaged script."
+      ],
+      "prerequisites": [
+        "Node.js 22+ and the built Factory I/O MCP server",
+        "Python 3",
+        "X11 or XWayland, xdotool, pgrep, and ImageMagick import for screenshots"
+      ],
+      "mcp": {
+        "openplc_factoryio": {
+          "type": "stdio",
+          "command": "python3",
+          "args": [
+            "-B",
+            "${PLUGIN_ROOT}/scripts/simulator-mcp.py"
+          ]
+        }
+      },
+      "manifest": {
+        "interface": {
+          "displayName": "OpenPLC & Factory I/O",
+          "shortDescription": "Verify PLC simulations",
+          "developerName": "Plugin Agent Team",
+          "category": "Developer Tools"
+        }
+      }
+    },
+    "opencode": {
+      "capabilities": [
+        "Inspect local OpenPLC project metadata and POUs.",
+        "Read Factory I/O simulator status and I/O tags.",
+        "Capture a single visible simulator-owned window with the packaged script."
+      ],
+      "prerequisites": [
+        "Node.js 22+ and the built Factory I/O MCP server",
+        "Python 3",
+        "X11 or XWayland, xdotool, pgrep, and ImageMagick import for screenshots"
+      ],
+      "mcp": {
+        "openplc_factoryio": {
+          "type": "stdio",
+          "command": "python3",
+          "args": [
+            "-B",
+            "${PLUGIN_ROOT}/scripts/simulator-mcp.py"
+          ]
+        }
+      }
+    },
+    "claude-code": {
+      "capabilities": [
+        "Inspect local OpenPLC project metadata and POUs.",
+        "Read Factory I/O simulator status and I/O tags.",
+        "Capture a single visible simulator-owned window with the packaged script."
+      ],
+      "prerequisites": [
+        "Node.js 22+ and the built Factory I/O MCP server",
+        "Python 3",
+        "X11 or XWayland, xdotool, pgrep, and ImageMagick import for screenshots"
+      ],
+      "mcp": {
+        "openplc_factoryio": {
+          "type": "stdio",
+          "command": "python3",
+          "args": [
+            "-B",
+            "${PLUGIN_ROOT}/scripts/simulator-mcp.py"
+          ]
+        }
+      }
+    }
+  }
+}

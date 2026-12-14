@@ -5,6 +5,6 @@
 - **Config Plugins Key:** OpenCode v2 uses plural **`"plugins": [...]`** in `opencode.json` (v1 used singular `"plugin"`).
 
 ## 2. Verified `opencode v2.4.5` Runtime Behavior (2026-12-08)
-- **Headless `*.env*` `ask` Trap:** Built-in `build` and `plan` agents default `read` on `*.env*` to `"ask"`, which hangs non-interactive `opencode run` calls. Always configure explicit `"*.env*": "deny"` rules in `permission.read` for automated/headless bundles.
+- **Headless reads of `*.env*`.** On the tested host, `ask` could leave non-interactive `opencode run` waiting for approval. New v2 bundles use an explicit `{ "action": "read", "resource": "*.env*", "effect": "deny" }` rule in `permissions` to block this read. Existing compatibility templates can still carry the legacy `permission.read` map.
 - **`opencode run` Flags:** No `--quiet` or `--dir` flag; set process `cwd` directly and pass `--standalone --archived --agent <name> --format json` for isolated runs.
 - **Sandbox Note:** Running `opencode` in a read-only filesystem sandbox fails on `~/.local/share/opencode/log` unless `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CONFIG_HOME` point to writable paths (and background service port binding requires network/localhost bind access).

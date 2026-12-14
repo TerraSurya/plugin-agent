@@ -1,76 +1,50 @@
-# Multi-Platform Plugin Builder (`plugin-agent`)
+# Plugin Agent
 
-Repositori ini menerapkan **Arsitektur Plugin Builder 2-Tingkat** untuk merancang, membuat, mengembangkan, dan memvalidasi plugin custom secara native pada empat platform AI coding agent:
+Satu sumber untuk setiap plugin. Meta Builder menghasilkan paket Antigravity, Codex lokal, ChatGPT web, OpenCode, dan Claude Code dari sumber di [plugins/](plugins/).
 
-1. **Google Antigravity** (`antigravity/`)
-2. **ChatGPT / OpenAI Codex** (`codex/`)
-3. **OpenCode v2** (`opencode/`)
-4. **Claude Code** (`claude-code/`)
+| Plugin | Antigravity | Codex lokal | ChatGPT web | OpenCode | Claude Code |
+| --- | --- | --- | --- | --- | --- |
+| [Meta Builder](plugins/meta-builder/) | Builder lokal | Builder lokal | — | Builder lokal | Builder lokal |
+| [Colab](plugins/colab/) | CLI | CLI | MCP Google dan OAuth | CLI | CLI |
+| [OpenPLC & Factory I/O](plugins/openplc-factoryio/) | Integrasi native | Inspeksi simulator | — | Inspeksi simulator | Inspeksi simulator |
 
----
-
-## Arsitektur 2-Tingkat (Master Builder → Platform Builders → App Plugins)
-
-1. **Tingkat 1 — Master Meta-Builder di Root (`.agents/plugins/meta-builder/`)**:
-   - Aktif secara *project-local* ketika Anda membuka root `/home/surya/Workspace/projects/plugin-agent/` di **Google Antigravity**.
-   - Bertugas membangun, memelihara, mengaudit, dan menjalankan test suite untuk **keempat Platform Plugin Builder** di bawahnya.
-
-2. **Tingkat 2 — Platform Builders & Workspace Plugin per Aplikasi (`<platform>/`)**:
-   - Ketika Anda membuka salah satu folder platform (`antigravity/`, `codex/`, `opencode/`, atau `claude-code/`) menggunakan aplikasi terkait, **Plugin Builder** native milik platform tersebut aktif secara otomatis dari dalam folder konfigurasi tersembunyinya.
-   - Semua **plugin hasil buatan** untuk aplikasi tersebut dibuat dan disimpan **langsung di dalam folder platformnya** (`plugin-agent/<platform>/<nama-plugin>/`), terpisah bersih dari source internal Builder-nya:
-
-| Workspace Platform | Lokasi Source Builder (Internal) | Lokasi Default Output Plugin Aplikasi |
-| :--- | :--- | :--- |
-| **`antigravity/`** | `antigravity/.agents/plugins/agy-builder/` | `antigravity/<nama-plugin>/` *(contoh: `orchestra-platform/`, `colab-cli/`)* |
-| **`codex/`** | `codex/.agents/plugins/codex-plugin-builder/` | `codex/<nama-plugin>/` |
-| **`opencode/`** | `opencode/.opencode/plugins/opencode-plugin-builder/` + `.opencode/builder/` | `opencode/<nama-plugin>/` |
-| **`claude-code/`** | `claude-code/.claude/builders/claude-plugin-builder/` | `claude-code/<nama-plugin>/` |
-
----
-
-## Struktur Direktori
-
-```text
-plugin-agent/
-├── GEMINI.md                                       # Konteks root Master Meta-Builder
-├── README.md                                       # Dokumentasi utama (file ini)
-├── .agents/plugins/meta-builder/                   # [TIER 1] Master Meta-Builder (Antigravity)
-│
-├── antigravity/                                    # Workspace Google Antigravity
-│   ├── .agents/plugins/agy-builder/                # [TIER 2] Antigravity Plugin Builder
-│   ├── orchestra-platform/                         # [PLUGIN APP] Orchestra Platform (MCP + Skills + UI Sidecar)
-│   ├── colab-cli/                                  # [PLUGIN APP] Google Colab CLI (v1 Plugin Bundle)
-│   └── tests/
-│
-├── codex/                                          # Workspace ChatGPT / OpenAI Codex
-│   ├── .agents/plugins/codex-plugin-builder/       # [TIER 2] Codex & ChatGPT Plugin Builder
-│   ├── .codex/
-│   └── tests/
-│
-├── opencode/                                       # Workspace OpenCode v2
-│   ├── .opencode/plugins/opencode-plugin-builder/  # [TIER 2] OpenCode v2 Plugin.define Builder
-│   ├── .opencode/builder/{knowledge,scripts}/
-│   ├── opencode.json
-│   └── tests/
-│
-├── claude-code/                                    # Workspace Claude Code
-│   ├── .claude/builders/claude-plugin-builder/     # [TIER 2] Claude Code Plugin Builder
-│   ├── .claude-plugin/marketplace.json
-│   └── tests/
-│
-└── archive/                                        # Arsip backup referensi awal
-```
-
----
-
-## Cara Audit & Verifikasi Seluruh Builder
-
-Jalankan dari root `/home/surya/Workspace/projects/plugin-agent/`:
+Jalankan dari root checkout dengan Python 3.10 atau lebih baru.
 
 ```bash
-# Audit seluruh Tier-1 + 4 Tier-2 Platform Builders beserta 23+ unit test:
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+python3 tools/plugin_builder.py catalog
+python3 tools/plugin_builder.py build meta-builder --target codex-local
+python3 tools/plugin_builder.py check colab --target chatgpt-web
+python3 tools/plugin_builder.py catalog --verify
+```
 
-# Lihat daftar builder & daftar plugin aplikasi yang sudah ada di tiap workspace:
+Katalog JSON melaporkan kemampuan, prasyarat, dan cara pasang dari setiap sumber. `--verify` menambahkan hasil validator paket. Uji instalasi dan autentikasi dilakukan di klien tujuan.
+
+## Satu sumber, penyesuaian per target
+
+Setiap direktori di `plugins/` menyimpan metadata dan profilnya di `plugin-source.json`. Simpan skill dasar di `skills/<id>/SKILL.md`, termasuk referensi atau skrip yang dipakai bersama. Simpan file paket yang umum di `files/`.
+
+Build menerapkan lapisan bersama, varian grup yang opsional, lalu varian target. Setiap varian diletakkan di `variants/<nama>/`. Pada `skills/<id>/` di dalam varian, `append.md` menambahkan langkah, `frontmatter.json` menyesuaikan metadata, dan `SKILL.md` mengganti isi jika alurnya berbeda. ID skill tetap sama. File native seperti aturan dan agen masuk ke `variants/<nama>/files/`.
+
+Colab memakai satu varian CLI bersama bagi empat klien lokal dan satu varian web. Factory I/O memakai satu source server Node. Integrasi Antigravity membawa kemampuan native, sementara Codex, OpenCode, dan Claude Code memakai gateway inspeksi baca-saja.
+
+## Pasang paket yang dibangun
+
+Hasil build ada di `dist/plugins/<target>/<plugin>/`. Direktori ini diabaikan Git. Tambahkan `--replace` untuk mengganti paket hasil build yang tercatat. Simpan data dan konfigurasi pengguna di luar paket agar tetap ada saat paket diperbarui.
+
+- **Antigravity** — jalankan `agy plugin install ./dist/plugins/antigravity/<plugin>`.
+- **Codex lokal** — setelah build, jalankan `codex plugin marketplace add ./dist/plugins/codex-local` dan `codex plugin add <plugin>@plugin-agent`. Buka sesi baru setelah pemasangan.
+- **ChatGPT web** — untuk Colab, ikuti README di paket `dist/plugins/chatgpt-web/colab` untuk mendaftarkan MCP resmi dan menguji `list_runtimes` dengan OAuth.
+- **OpenCode** — buka direktori hasil build sebagai workspace OpenCode. Skill berada di `.opencode/skills/` dan konfigurasi MCP berada di `opencode.json`.
+- **Claude Code** — jalankan `claude --plugin-dir ./dist/plugins/claude-code/<plugin>`.
+
+Untuk Meta Builder yang terpasang, arahkan MCP ke checkout tepercaya. Tentukan path absolut saat menjalankan server dengan `--workspace` atau `PLUGIN_AGENT_WORKSPACE`. Konfigurasi lintas klien juga bisa disimpan sebagai satu baris path di `${XDG_CONFIG_HOME:-$HOME/.config}/plugin-agent/workspace`, atau di file `workspace` dalam direktori data plugin bila disediakan klien. Factory I/O memerlukan build server Node dan konfigurasi simulator yang dijelaskan pada [panduan Factory I/O](plugins/openplc-factoryio/files/README.md).
+
+## Jalur kompatibilitas
+
+Scaffold lama di setiap direktori platform masih tersedia untuk proyek platform-spesifik. Paket Colab dan Factory I/O yang dulu berada di beberapa direktori sekarang dibangun dari sumber di atas. Orchestra tetap berada di [workspace Antigravity](antigravity/orchestra-platform/).
+
+```bash
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --list --json
+python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+python3 -m unittest discover -s tests
 ```
