@@ -15,6 +15,7 @@ python3 tools/plugin_builder.py catalog
 python3 tools/plugin_builder.py init contoh-plugin --display-name "Contoh Plugin" --target antigravity --target codex-local
 python3 tools/plugin_builder.py check contoh-plugin --target antigravity
 python3 tools/plugin_builder.py build meta-builder --target codex-local
+python3 tools/plugin_builder.py build-all --output-root dist/preview
 python3 tools/plugin_builder.py check colab --target chatgpt-web
 python3 tools/plugin_builder.py catalog --verify
 ```
@@ -28,6 +29,8 @@ Setiap direktori di `plugins/` menyimpan metadata dan profilnya di `plugin-sourc
 Build menerapkan lapisan bersama, varian grup yang opsional, lalu varian target. Setiap varian diletakkan di `variants/<nama>/`. Pada `skills/<id>/` di dalam varian, `append.md` menambahkan langkah, `frontmatter.json` menyesuaikan metadata, dan `SKILL.md` mengganti isi jika alurnya berbeda. ID skill tetap sama. File native seperti aturan dan agen masuk ke `variants/<nama>/files/`.
 
 Colab memakai satu varian CLI bersama bagi empat klien lokal dan satu varian web. Factory I/O memakai satu source server Node. Integrasi Antigravity membawa kemampuan native, sementara Codex, OpenCode, dan Claude Code memakai gateway inspeksi baca-saja.
+
+Untuk skill, MCP, CLI, atau aset dari proyek lain, ikuti [panduan pemeliharaan upstream](docs/upstream-maintenance.md).
 
 ## Pasang paket yang dibangun
 

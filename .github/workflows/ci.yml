@@ -2,6 +2,7 @@ name: Plugin checks
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -30,6 +31,16 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: python3 tools/plugin_builder.py catalog --verify
       - run: python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+      - name: Build all generated profiles
+        run: python3 tools/plugin_builder.py build-all --output-root "$RUNNER_TEMP/plugin-packages"
+      - name: Archive preview with modes and hidden manifests
+        run: tar -czf "$RUNNER_TEMP/plugin-packages.tar.gz" -C "$RUNNER_TEMP" plugin-packages
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugin-packages-preview
+          path: ${{ runner.temp }}/plugin-packages.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   zotero-cite:
     runs-on: ubuntu-latest
