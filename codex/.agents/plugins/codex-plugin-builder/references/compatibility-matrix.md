@@ -18,8 +18,8 @@ Package validation checks local files. Test tool execution, authentication, perm
 
 | Source example | Workflow to preserve | Adaptation to check |
 | --- | --- | --- |
-| [Colab CLI](../../../../../antigravity/colab-cli/README.md) | Run Colab jobs, capture outputs, and release billable runtimes | In Codex local, keep the CLI and local OAuth or ADC setup. For ChatGPT web, connect to the [official Colab MCP](https://developers.google.com/colab/api/reference/mcp) with Google OAuth. Verify session cleanup, runtime quota, and the required output formats. |
+| [Colab CLI](../../../../../plugins/colab/plugin-source.json) | Run Colab jobs, capture outputs, and release billable runtimes | In Codex local, keep the CLI and local OAuth or ADC setup. For ChatGPT web, connect to the [official Colab MCP](https://developers.google.com/colab/api/reference/mcp) with Google OAuth. Verify session cleanup, runtime quota, and the required output formats. |
 | [Orchestra Platform](../../../../../antigravity/orchestra-platform/README.md) | Route work, isolate Git changes and review worker results | The Antigravity sidecar and repo-local stdio launcher need target-specific replacements or wiring. A web workflow would need a remote execution and workspace model. |
-| [OpenPLC and Factory I/O](../../../../../antigravity/openplc-factoryio/README.md) | Develop and verify automation in a simulation workflow | The plugin expects local tooling or a reachable integration service. Verify the target can actually reach the simulator before promising live control or screenshots. |
+| [OpenPLC and Factory I/O](../../../../../plugins/openplc-factoryio/files/README.md) | Develop and verify automation in a simulation workflow | The plugin expects local tooling or a reachable integration service. Verify the target can actually reach the simulator before promising live control or screenshots. |
 
 [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins) · [OpenAI desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)

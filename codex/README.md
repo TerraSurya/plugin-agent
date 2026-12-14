@@ -1,5 +1,7 @@
 # ChatGPT dan Codex Plugin Builder
 
+Colab dan OpenPLC & Factory I/O dibangun dari [sumber bersama](../README.md). Perintah di bawah ini menggunakan builder kompatibilitas untuk template Codex.
+
 Builder lokal ini membuat plugin di `codex/<nama-plugin>/`. Gunakan target portabel untuk skill dan integrasi MCP remote yang akan dipakai di ChatGPT dan Codex. Gunakan target Codex lokal jika alurnya membutuhkan proses stdio atau executable di komputer pengguna.
 
 ## Jalankan builder
@@ -31,14 +33,6 @@ python3 "$builder/validate_plugin.py" ./my-codex-plugin --strict --surface all -
 | `portable-chatgpt-codex-plugin` | Manifest dan skill. Tambahkan `mcp.json` jika perlu MCP remote. | `all` |
 | `local-codex-stdio-plugin` | Manifest, skill, dan server stdio dengan tool `health`. | `codex-local` |
 | `repo-marketplace-bundle` | Katalog lokal dan satu paket skill portabel. | `all` |
-
-## Plugin aplikasi
-
-| Plugin | Cara pakai |
-| --- | --- |
-| [Colab CLI](colab-cli/README.md) | Codex lokal dengan binary `colab`. |
-| [Colab Web](colab-web/README.md) | ChatGPT web melalui MCP resmi Colab dan OAuth Google. |
-| [OpenPLC dan Factory I/O](openplc-factoryio/README.md) | Inspeksi simulator lokal melalui MCP dan tangkapan jendela. |
 
 ## Adaptasi dari Antigravity
 
