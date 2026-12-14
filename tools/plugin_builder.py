@@ -520,6 +520,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="action", required=True)
     listing = commands.add_parser("catalog")
     listing.add_argument("--verify", action="store_true", help="Validate every declared plugin and target")
+    batch = commands.add_parser("build-all", help="Build all generated profiles into one output root")
+    batch.add_argument("--output-root", type=Path, required=True)
     initialize = commands.add_parser("init", help="Create a canonical plugin source")
     initialize.add_argument("plugin")
     initialize.add_argument("--display-name")
@@ -547,6 +549,16 @@ def main() -> int:
                         report = check_plugin(root, plugin["name"], target)
                         profile["validation"] = report
                         result["ok"] = result["ok"] and report["ok"]
+        elif args.action == "build-all":
+            packages = []
+            for plugin in catalog(root)["plugins"]:
+                if "nativePath" in plugin:
+                    continue
+                name = plugin["name"]
+                for target in plugin["targets"]:
+                    path = build_plugin(root, name, target, args.output_root)
+                    packages.append({"plugin": name, "target": target, "path": str(path)})
+            result = {"ok": True, "packages": packages}
         elif args.action == "scaffold-native":
             result = scaffold_native(root, args.plugin, args.target, args.template, args.output_dir)
         elif args.action == "init":

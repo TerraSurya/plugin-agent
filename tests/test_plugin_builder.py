@@ -38,6 +38,23 @@ class BuilderTests(unittest.TestCase):
     def build(self, target):
         return build_plugin(self.root, "demo", target, self.root / "generated")
 
+    def test_build_all_skips_native_and_shares_the_codex_marketplace(self):
+        for name in ("first", "second"):
+            init_plugin(self.root, name, ["codex-local"], name)
+        native = self.root / "antigravity/zotero-cite/plugin.json"
+        native.parent.mkdir(parents=True)
+        native.write_text(json.dumps({"name": "zotero-cite", "version": "1.0.0", "description": "Native"}))
+        generated = self.root / "build all"
+        child = subprocess.run(
+            [sys.executable, str(REPO / "tools/plugin_builder.py"), "--workspace", str(self.root),
+             "build-all", "--output-root", str(generated)], capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(len(json.loads(child.stdout)["packages"]), 6)
+        marketplace = generated / "codex-local/.agents/plugins/marketplace.json"
+        self.assertEqual({entry["name"] for entry in json.loads(marketplace.read_text())["plugins"]},
+                         {"first", "second"})
+        self.assertFalse((generated / "antigravity/zotero-cite").exists())
+
     def test_common_content_and_target_changes(self):
         self.write("variants/local/skills/sample/append.md", "Local workflow.")
         self.write("variants/claude-code/skills/sample/frontmatter.json",
