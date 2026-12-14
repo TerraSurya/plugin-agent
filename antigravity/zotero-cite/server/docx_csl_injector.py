@@ -13,6 +13,7 @@ Zotero Word Integration, and Mendeley Cite recognize the document natively.
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import os
@@ -576,7 +577,9 @@ def inject_docx_csl_fields(
     if dst.exists() or dst.is_symlink():
         try:
             same_file = dst.samefile(src)
-        except FileNotFoundError:
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.ELOOP):
+                raise
             same_file = False
         if same_file:
             raise ValueError("Output DOCX must differ from the source document")
