@@ -46,7 +46,7 @@ class SecurityConfig(BaseModel):
 class BinariesConfig(BaseModel):
     """Absolute or PATH-resolvable binary locations."""
 
-    git: str = "/usr/sbin/git"
+    git: str = "git"
     codex: str = "/home/surya/.local/bin/codex"
     opencode: str = "/usr/sbin/opencode"
 
