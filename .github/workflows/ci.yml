@@ -25,6 +25,8 @@ jobs:
         working-directory: plugins/openplc-factoryio/files/mcp-server
       - run: npm run build
         working-directory: plugins/openplc-factoryio/files/mcp-server
+      - run: npm test
+        working-directory: plugins/openplc-factoryio/files/mcp-server
       - run: python3 -m unittest discover -s tests -v
       - run: python3 tools/plugin_builder.py catalog --verify
       - run: python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict

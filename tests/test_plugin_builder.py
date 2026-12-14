@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from plugin_builder import build_plugin, catalog
+from plugin_builder import TARGETS, build_plugin, catalog, init_plugin
+
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 class BuilderTests(unittest.TestCase):
@@ -67,6 +72,56 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing skill reference"):
             self.build("antigravity")
         self.assertFalse((self.root / "generated/antigravity/demo").exists())
+
+    def test_init_builds_for_every_target_and_preserves_existing_source(self):
+        source = init_plugin(self.root, "new-skill", list(TARGETS), "New Skill")
+        descriptor = source / "plugin-source.json"
+        self.assertEqual(json.loads(descriptor.read_text())["displayName"], "New Skill")
+        for target, (_, skill_dir) in TARGETS.items():
+            package = build_plugin(self.root, "new-skill", target, self.root / "generated")
+            self.assertTrue((package / skill_dir / "new-skill/SKILL.md").is_file())
+        original = descriptor.read_text()
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            init_plugin(self.root, "new-skill", ["opencode"])
+        self.assertEqual(descriptor.read_text(), original)
+
+    def test_init_rejects_invalid_and_native_names_without_partial_output(self):
+        for name, targets in (
+            ("../escape", ["opencode"]), ("bad-target", ["unknown"]),
+            ("dupe", ["opencode", "opencode"]), ("empty", []),
+            ("zotero-cite", ["antigravity"]),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                init_plugin(self.root, name, targets)
+        self.assertEqual({path.name for path in (self.root / "plugins").iterdir()}, {"demo"})
+
+    def test_mcp_init_uses_the_same_workspace_and_rejects_invalid_profiles(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        shutil.copy2(REPO / "tools/plugin_builder.py", tools)
+        calls = [
+            {"plugin": "mcp-skill", "targets": ["opencode", "claude-code"], "display_name": "MCP Skill"},
+            {"plugin": "bad-target", "targets": [{"target": "opencode"}]},
+            {"plugin": "mcp-skill", "targets": ["antigravity"]},
+        ]
+        requests = [
+            {"jsonrpc": "2.0", "id": index, "method": "tools/call",
+             "params": {"name": "init", "arguments": arguments}}
+            for index, arguments in enumerate(calls, 1)
+        ]
+        child = subprocess.run(
+            [sys.executable, str(REPO / "plugins/meta-builder/files/scripts/mcp_server.py"),
+             "--workspace", str(self.root)],
+            input="".join(json.dumps(request) + "\n" for request in requests),
+            text=True, capture_output=True, check=True, timeout=10,
+        )
+        replies = [json.loads(response) for response in child.stdout.splitlines()]
+        self.assertFalse(replies[0]["result"]["isError"])
+        self.assertTrue(replies[1]["result"]["isError"])
+        self.assertTrue(replies[2]["result"]["isError"])
+        source = self.root / "plugins/mcp-skill/plugin-source.json"
+        self.assertEqual(set(json.loads(source.read_text())["targets"]), {"opencode", "claude-code"})
+        self.assertFalse((self.root / "plugins/bad-target").exists())
 
     def test_mcp_uses_host_paths_and_web_disallows_stdio(self):
         config = self.root / "plugins/demo/plugin-source.json"

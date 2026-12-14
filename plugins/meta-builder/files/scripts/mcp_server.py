@@ -62,7 +62,30 @@ TOOLS = [
         },
     ),
     _tool("get_architecture_guide", "Read the plugin source, build, and platform architecture guide."),
-    _tool("catalog", "List canonical plugin sources and their target profiles."),
+    _tool("catalog", "List shared and native plugin packages and their target profiles."),
+    _tool(
+        "init",
+        "Create a canonical plugin source with a starter skill in the configured workspace.",
+        properties={
+            "plugin": PROFILE_PROPERTIES["plugin"],
+            "display_name": {"type": "string"},
+            "targets": {"type": "array", "items": PROFILE_PROPERTIES["target"],
+                        "minItems": 1, "uniqueItems": True},
+        },
+        required=("plugin", "targets"),
+        read_only=False,
+    ),
+    _tool(
+        "scaffold_native",
+        "Create a platform-native project from an existing template.",
+        properties={
+            "plugin": PROFILE_PROPERTIES["plugin"],
+            "target": {"type": "string", "enum": [target for target in TARGETS if target != "chatgpt-web"]},
+            "template": {"type": "string"},
+        },
+        required=("plugin", "target", "template"),
+        read_only=False,
+    ),
     _tool(
         "build",
         "Build one canonical plugin for the selected target in the configured workspace.",
@@ -94,6 +117,12 @@ def _validate_arguments(name: str, arguments: dict[str, Any]) -> None:
         prop = schema["properties"].get(key)
         if prop is None:
             raise ValueError(f"Unknown argument for {name}: {key}")
+        if prop["type"] == "array":
+            if (not isinstance(value, list) or not value
+                    or any(not isinstance(item, str) or item not in TARGETS for item in value)
+                    or len(value) != len(set(value))):
+                raise ValueError(f"Invalid argument for {name}: {key}")
+            continue
         expected_type = str if prop["type"] == "string" else bool
         if not isinstance(value, expected_type) or ("enum" in prop and value not in prop["enum"]):
             raise ValueError(f"Invalid argument for {name}: {key}")
@@ -164,7 +193,16 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
         payload = {"guide": _architecture_guide()}
     else:
         flags = [name]
-        if name in ("build", "check"):
+        if name == "init":
+            for target in args["targets"]:
+                flags.extend(("--target", target))
+            if "display_name" in args:
+                flags.append(f'--display-name={args["display_name"]}')
+            flags.extend(("--", args["plugin"]))
+        elif name == "scaffold_native":
+            flags = ["scaffold-native", "--target", args["target"],
+                     f'--template={args["template"]}', "--", args["plugin"]]
+        elif name in ("build", "check"):
             plugin = args["plugin"]
             if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", plugin):
                 raise ValueError("plugin must be a lowercase kebab-case name.")

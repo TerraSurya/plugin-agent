@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -73,6 +73,72 @@ def read_source(root: Path, name: str) -> tuple[Path, dict]:
     return source, manifest
 
 
+NATIVE_PLUGINS = {
+    "zotero-cite": ("antigravity/zotero-cite", ["skills", "mcp-stdio", "citation panel"]),
+    "orchestra-platform": ("antigravity/orchestra-platform/plugin", ["skills", "mcp-stdio", "sidecar"]),
+}
+
+
+NATIVE_SCAFFOLDERS = {
+    "antigravity": "antigravity/.agents/plugins/agy-builder/scripts/scaffold_plugin.py",
+    "codex-local": "codex/.agents/plugins/codex-plugin-builder/scripts/scaffold_plugin.py",
+    "opencode": "opencode/.opencode/builder/scripts/scaffold_plugin.py",
+    "claude-code": "claude-code/.claude/builders/claude-plugin-builder/scripts/scaffold_plugin.py",
+}
+
+
+def scaffold_native(root: Path, name: str, target: str, template: str, destination: Path | None) -> dict:
+    identifier(name)
+    identifier(template)
+    script = root / NATIVE_SCAFFOLDERS[target]
+    command = [sys.executable, str(script), "--json", "--template", template, "--name", name]
+    if destination is not None:
+        command.extend(("--target-dir", str(destination)))
+    child = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=root)
+    if not child.stdout.strip():
+        raise ValueError(child.stderr.strip() or "Native scaffolder did not return a result")
+    result = json.loads(child.stdout)
+    return result | {"ok": child.returncode == 0 and result.get("ok") is True}
+
+
+def init_plugin(root: Path, name: str, targets: list[str], display_name: str | None = None) -> Path:
+    name = identifier(name)
+    if not targets or len(set(targets)) != len(targets) or set(targets) - TARGETS.keys():
+        raise ValueError("Select one or more distinct supported targets")
+    title = name.replace("-", " ").title() if display_name is None else display_name.strip()
+    if not title or any(not character.isprintable() for character in title):
+        raise ValueError("Display name must be non-empty and printable")
+    if name in NATIVE_PLUGINS:
+        raise ValueError(f"Plugin name is already used by a native package: {name}")
+    parent = root.resolve() / "plugins"
+    if parent.is_symlink():
+        raise ValueError("Canonical source directory must not be a symlink")
+    parent.mkdir(parents=True, exist_ok=True)
+    destination = parent / name
+    description = f"Starter skill for {name}."
+    profiles = {target: {"capabilities": ["skills"]} for target in targets}
+    if "antigravity" in profiles:
+        profiles["antigravity"]["manifest"] = {"displayName": title}
+    with output_lock(parent):
+        if parent.is_symlink() or destination.exists() or destination.is_symlink():
+            raise ValueError(f"Plugin source destination is unavailable: {destination}")
+        with tempfile.TemporaryDirectory(prefix=".source-", dir=parent) as temp:
+            source = Path(temp)
+            write_json(source / "plugin-source.json", {
+                "name": name, "displayName": title, "version": "0.1.0",
+                "description": description, "targets": profiles,
+            })
+            skill = source / "skills" / name / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text(
+                f"---\nname: {name}\ndescription: {description}\n---\n\n"
+                f"# {title}\n\nDescribe when to use this skill, its steps, and how to verify the result.\n",
+                encoding="utf-8",
+            )
+            source.rename(destination)
+    return destination
+
+
 def catalog(root: Path) -> dict:
     plugins = []
     for path in sorted((root / "plugins").glob("*/plugin-source.json")):
@@ -86,13 +152,28 @@ def catalog(root: Path) -> dict:
                 "installation": {
                     "antigravity": "Install the generated directory with agy plugin install.",
                     "codex-local": "Add the generated directory to a Codex local marketplace.",
-                    "chatgpt-web": "Connect the remote MCP in ChatGPT and follow the package README.",
+                    "chatgpt-web": (
+                        "Connect the remote MCP in ChatGPT and follow the package README."
+                        if options.get("mcp") else "Use the generated Agent Plugin package on a supported ChatGPT surface."
+                    ),
                     "opencode": "Open the generated directory as an OpenCode workspace bundle.",
                     "claude-code": "Load the generated directory with claude --plugin-dir.",
                 }[target],
             }
         plugins.append({key: manifest[key] for key in ("name", "description", "version")} | {"targets": profiles})
-    return {"platforms": list(dict.fromkeys(platform for platform, _ in TARGETS.values())), "plugins": plugins}
+    for location, capabilities in NATIVE_PLUGINS.values():
+        manifest_path = root / location / "plugin.json"
+        if not manifest_path.is_file():
+            continue
+        manifest = read_json(manifest_path)
+        plugins.append({key: manifest[key] for key in ("name", "description", "version")} | {
+            "nativePath": location,
+            "targets": {"antigravity": {
+                "platform": "Antigravity", "capabilities": capabilities,
+                "installation": f"Follow the native setup instructions under {Path(location).parent if location.endswith('/plugin') else location}.",
+            }},
+        })
+    return {"platforms": list(dict.fromkeys(platform for platform, _ in TARGETS.values())), "plugins": sorted(plugins, key=lambda plugin: plugin["name"])}
 
 
 def layers_for(source: Path, target: str, options: dict) -> list[Path]:
@@ -323,6 +404,8 @@ def output_lock(directory: Path) -> Iterator[None]:
 
 def build_plugin(root: Path, name: str, target: str, output_root: Path, *, replace: bool = False) -> Path:
     root = root.resolve()
+    if name in NATIVE_PLUGINS:
+        raise ValueError(f"{name} uses native installation at {NATIVE_PLUGINS[name][0]}")
     source, manifest = read_source(root, name)
     if target not in manifest["targets"]:
         raise ValueError(f"Plugin {name} does not support {target}")
@@ -382,8 +465,12 @@ def check_plugin(root: Path, name: str, target: str) -> dict:
         "opencode": "opencode/.opencode/builder/scripts/validate_plugin.py",
         "claude-code": "claude-code/.claude/builders/claude-plugin-builder/scripts/validate_plugin.py",
     }
-    with tempfile.TemporaryDirectory(prefix="plugin-check-") as directory:
-        path = build_plugin(root, name, target, Path(directory))
+    native = NATIVE_PLUGINS.get(name)
+    if native and target != "antigravity":
+        raise ValueError(f"Plugin {name} does not support {target}")
+    staging = nullcontext() if native else tempfile.TemporaryDirectory(prefix="plugin-check-")
+    with staging as directory:
+        path = root / native[0] if native else build_plugin(root, name, target, Path(directory))
         cmd = [sys.executable, "-B", str(root / validators[target]), str(path), "--strict", "--json"]
         if target in ("codex-local", "chatgpt-web"):
             cmd += ["--surface", "all" if target == "chatgpt-web" else target]
@@ -433,6 +520,15 @@ def main() -> int:
     commands = parser.add_subparsers(dest="action", required=True)
     listing = commands.add_parser("catalog")
     listing.add_argument("--verify", action="store_true", help="Validate every declared plugin and target")
+    initialize = commands.add_parser("init", help="Create a canonical plugin source")
+    initialize.add_argument("plugin")
+    initialize.add_argument("--display-name")
+    initialize.add_argument("--target", required=True, choices=TARGETS, action="append")
+    scaffold = commands.add_parser("scaffold-native", help="Use an existing platform-native template")
+    scaffold.add_argument("plugin")
+    scaffold.add_argument("--target", required=True, choices=NATIVE_SCAFFOLDERS)
+    scaffold.add_argument("--template", required=True)
+    scaffold.add_argument("--output-dir", type=Path)
     for action in ("build", "check"):
         command = commands.add_parser(action)
         command.add_argument("plugin")
@@ -451,6 +547,11 @@ def main() -> int:
                         report = check_plugin(root, plugin["name"], target)
                         profile["validation"] = report
                         result["ok"] = result["ok"] and report["ok"]
+        elif args.action == "scaffold-native":
+            result = scaffold_native(root, args.plugin, args.target, args.template, args.output_dir)
+        elif args.action == "init":
+            path = init_plugin(root, args.plugin, args.target, args.display_name)
+            result = {"ok": True, "plugin": args.plugin, "targets": args.target, "path": str(path)}
         elif args.action == "check":
             result = check_plugin(root, args.plugin, args.target)
         else:
