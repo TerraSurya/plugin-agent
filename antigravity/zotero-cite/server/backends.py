@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -123,7 +124,7 @@ class HybridZoteroBackend:
         vault = self._load_vault()
         desktop = self.probe_local_desktop()
         web = self.probe_web_api()
-        uv_cli = Path.home() / ".local" / "bin" / "zotero-mcp"
+        uv_cli = Path(sys.prefix) / "bin" / "zotero-mcp"
 
         if desktop["desktopHttpApiRunning"]:
             active_tier = "zotero_desktop_local_api"

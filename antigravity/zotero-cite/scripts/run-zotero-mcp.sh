@@ -1,8 +1,11 @@
 #!/bin/sh
 set -eu
 
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PLUGIN_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
 PLUGIN_DATA="${1:-${HOME}/.local/share/zotero-cite}"
 mkdir -p "${PLUGIN_DATA}"
+. "${SCRIPT_DIR}/zotero-runtime.sh"
 
 # Load ~/.env safely if present and ZOTERO_API_KEY is not already injected
 if [ -z "${ZOTERO_API_KEY:-}" ] && [ -f "${HOME}/.env" ]; then
@@ -20,8 +23,8 @@ if [ -z "${ZOTERO_LOCAL:-}" ]; then
   elif [ -n "${ZOTERO_API_KEY:-}" ]; then
     export ZOTERO_LOCAL="false"
     # Auto-resolve ZOTERO_LIBRARY_ID via /keys/current if not explicitly set
-    if [ -z "${ZOTERO_LIBRARY_ID:-}" ] && command -v python3 >/dev/null 2>&1; then
-      uid="$(python3 -c '
+    if [ -z "${ZOTERO_LIBRARY_ID:-}" ]; then
+      uid="$("$ZOTERO_PYTHON" -I -S -c '
 import json, os, urllib.request
 k = os.environ.get("ZOTERO_API_KEY", "")
 req = urllib.request.Request("https://api.zotero.org/keys/current", headers={"Zotero-API-Key": k, "Zotero-API-Version": "3"})
@@ -41,17 +44,4 @@ except Exception:
   fi
 fi
 
-if [ -x "${HOME}/.local/bin/zotero-mcp" ]; then
-  exec "${HOME}/.local/bin/zotero-mcp" serve
-fi
-
-if command -v zotero-mcp >/dev/null 2>&1; then
-  exec zotero-mcp serve
-fi
-
-if command -v uvx >/dev/null 2>&1; then
-  exec uvx --from zotero-mcp-server zotero-mcp serve
-fi
-
-echo "zotero-mcp binary not found; install via: uv tool install zotero-mcp-server" >&2
-exit 1
+exec "$ZOTERO_PYTHON" -I -m zotero_mcp serve
