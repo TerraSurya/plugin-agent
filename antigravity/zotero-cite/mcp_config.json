@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "core": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/run-cite-mcp.sh",
+        "${PLUGIN_DATA}"
+      ]
+    },
+    "zotero": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/run-zotero-mcp.sh",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}
