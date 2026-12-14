@@ -23,8 +23,8 @@ if [ -z "${ZOTERO_LOCAL:-}" ]; then
   elif [ -n "${ZOTERO_API_KEY:-}" ]; then
     export ZOTERO_LOCAL="false"
     # Auto-resolve ZOTERO_LIBRARY_ID via /keys/current if not explicitly set
-    if [ -z "${ZOTERO_LIBRARY_ID:-}" ] && command -v python3 >/dev/null 2>&1; then
-      uid="$(python3 -c '
+    if [ -z "${ZOTERO_LIBRARY_ID:-}" ]; then
+      uid="$("$ZOTERO_PYTHON" -I -S -c '
 import json, os, urllib.request
 k = os.environ.get("ZOTERO_API_KEY", "")
 req = urllib.request.Request("https://api.zotero.org/keys/current", headers={"Zotero-API-Key": k, "Zotero-API-Version": "3"})
