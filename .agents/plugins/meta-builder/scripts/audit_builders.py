@@ -87,7 +87,7 @@ def list_platform_builders() -> list[dict[str, Any]]:
         canonical_plugins = [
             {"name": plugin["name"], "targets": sorted(profiles & plugin["targets"].keys())}
             for plugin in canonical
-            if profiles & plugin["targets"].keys()
+            if "nativePath" not in plugin and profiles & plugin["targets"].keys()
         ]
         items.append(
             {

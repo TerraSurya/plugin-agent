@@ -12,6 +12,8 @@ Jalankan dari root checkout dengan Python 3.10 atau lebih baru.
 
 ```bash
 python3 tools/plugin_builder.py catalog
+python3 tools/plugin_builder.py init contoh-plugin --display-name "Contoh Plugin" --target antigravity --target codex-local
+python3 tools/plugin_builder.py check contoh-plugin --target antigravity
 python3 tools/plugin_builder.py build meta-builder --target codex-local
 python3 tools/plugin_builder.py check colab --target chatgpt-web
 python3 tools/plugin_builder.py catalog --verify
@@ -41,7 +43,13 @@ Untuk Meta Builder yang terpasang, arahkan MCP ke checkout tepercaya. Tentukan p
 
 ## Jalur kompatibilitas
 
-Scaffold lama di setiap direktori platform masih tersedia untuk proyek platform-spesifik. Paket Colab dan Factory I/O yang dulu berada di beberapa direktori sekarang dibangun dari sumber di atas. Orchestra tetap berada di [workspace Antigravity](antigravity/orchestra-platform/).
+Meta Builder menyediakan `init` untuk sumber bersama dan `scaffold-native` untuk template khusus platform yang sudah ada. Daftar nama template tersedia melalui `list_platform_builders`. Gunakan contoh berikut untuk menghasilkan proyek native dengan struktur dan perilaku template Antigravity yang sama.
+
+```bash
+python3 tools/plugin_builder.py scaffold-native contoh-sidecar --target antigravity --template ui-sidecar-plugin
+```
+
+Zotero Cite dan Orchestra terdaftar dalam katalog dengan profil Antigravity. Ikuti panduan instalasi native masing-masing di [Zotero Cite](antigravity/zotero-cite/) dan [Orchestra](antigravity/orchestra-platform/). `check` memvalidasi paket native di lokasi tersebut.
 
 ```bash
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --list --json

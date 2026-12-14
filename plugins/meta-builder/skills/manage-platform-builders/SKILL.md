@@ -10,9 +10,10 @@ Use this skill with a trusted checkout of `plugin-agent`. Start the MCP client w
 ## Build and check packages
 
 1. Use `catalog` to discover plugin sources, declared targets, and prerequisites.
-2. Edit `plugins/<name>/plugin-source.json`, shared skills or files, and applicable target variants.
-3. Run `build` and then `check` with the source name as `plugin` and one declared profile as `target`.
-4. Repeat for the other supported profiles affected by the change. Read the reports for validation results. Set `replace` to `true` to rebuild an existing generated package.
+2. For a new shared source, use `init` with `plugin`, one or more `targets`, and optional `display_name`. Edit the generated source manifest and starter skill.
+3. For a platform-specific template, discover its name with `list_platform_builders`, then call `scaffold_native` with `plugin`, `target`, and `template`.
+4. Run `check` and `build` with the source name as `plugin` and one declared profile as `target`.
+5. Repeat for the other supported profiles affected by the change. Read the reports for validation results. Set `replace` to `true` to rebuild an existing generated package.
 
 From the checkout root, the same operations are available through the CLI.
 
