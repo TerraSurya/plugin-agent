@@ -32,7 +32,7 @@ from orchestra_platform.ui_sidecar import (
 
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["/usr/sbin/git", *args],
+        ["git", *args],
         cwd=repo,
         check=True,
         capture_output=True,
