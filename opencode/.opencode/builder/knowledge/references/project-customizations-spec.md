@@ -1,25 +1,32 @@
-# OpenCode Project Customizations (`.opencode/` & `opencode.json`)
+# OpenCode v2 project integration
 
-## 1. Discovery Order (Highest Precedence Last / Merged)
-1. Global config (`~/.config/opencode/opencode.json`)
-2. Project config (`./opencode.json` or `./opencode.jsonc`)
-3. Global plugins (`~/.config/opencode/plugins/`)
-4. Project plugins (`./.opencode/plugins/`)
+## Workspace bundles
 
-## 2. `.opencode/` Components
+The shared Meta Builder generates OpenCode workspaces with `.opencode/skills/<id>/SKILL.md` and `opencode.json`. Keep skill IDs stable and match the repository's `name` to the directory. Give each skill a description that helps the agent choose it. Keep supporting files inside the skill directory and link them from the skill. [Skills](https://opencode.ai/docs/skills/)
 
-- **Local Dependencies (`.opencode/package.json`):** OpenCode's embedded Bun runtime installs dependencies declared in `.opencode/package.json` (e.g., `"@opencode/plugin": "latest"`).
-- **Plugins (`.opencode/plugins/<name>/index.ts`):** Auto-loaded local `Plugin.define` plugins.
-- **Skills (`.opencode/skills/<name>/SKILL.md`):** YAML frontmatter with `name` (kebab-case matching directory) and `description`.
-- **Commands (`.opencode/commands/<name>.md`):** Custom slash commands (`description`, optional `agent`, `model`, body with `$ARGUMENTS`). Nested paths like `team/review.md` map to `/team/review`.
-- **Agents (`.opencode/agents/<name>.md`):** YAML frontmatter (`description`, `mode: subagent`, optional `model`, `permissions`) + system prompt body.
+Use `mcp.servers` in `opencode.json` for MCP. A local server uses `type: "local"` and a `command` argument array. A remote server uses `type: "remote"` and a `url`. The Factory I/O package controls its read-only surface in the MCP server. [MCP servers](https://opencode.ai/docs/mcp-servers/)
 
-## 3. `opencode.json` Configuration
+Project-local commands and agents use `.opencode/commands/` and `.opencode/agents/` when the project needs them. [Commands](https://opencode.ai/docs/commands/) · [Agents](https://opencode.ai/docs/agents/)
+
+## SDK plugins
+
+Use `@opencode/plugin` and `Plugin.define` for native server behavior. Declare only the entrypoints implemented by the package. The server entry can use `.` or `./server`, and optional surfaces use `./tui`, `./gui-experimental`, or `./rpc`. TUI-only registrations use `cli.json(c)`. [Build plugins](https://opencode.ai/docs/build/plugins/) · [Plugins](https://opencode.ai/docs/plugins/)
+
+Register packages in `opencode.json(c)` under `plugins`. For a local registration, point to a directory relative to that config file. The loader also discovers direct `.ts` or `.js` files and immediate plugin packages under `.opencode/plugins/` and the equivalent global config directory. A repository-root `plugins/` directory requires explicit registration. In this repo that directory holds canonical build inputs. [Plugin discovery](https://opencode.ai/docs/plugins/#discover)
+
+## Instructions, permissions, and references
+
+- Put project authoring guidance in `AGENTS.md`. The optional `instructions` array can load additional instruction files. [Instructions](https://opencode.ai/docs/instructions/)
+- Use `permissions` in `opencode.json(c)` to control tool actions. Each rule has `action`, `resource`, and `effect`. The last matching rule wins. The legacy `permission` map is a migration format. [Permissions](https://opencode.ai/docs/permissions/)
+- Link bundled documentation directly from `SKILL.md`. Use the native `references` config when the client needs to attach an external directory or Git repository by alias. [References](https://opencode.ai/docs/references/)
+
+This v2 example denies the same environment file pattern used in the generated OpenCode workspaces.
+
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    "opencode-my-plugin"
+  "permissions": [
+    { "action": "read", "resource": "*.env*", "effect": "deny" }
   ]
 }
 ```

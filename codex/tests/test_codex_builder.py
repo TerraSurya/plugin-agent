@@ -124,7 +124,7 @@ class CodexBuilderTests(unittest.TestCase):
             self.assertEqual(report["plugins"][0]["mcpServers"], 1)
 
     def test_native_antigravity_manifest_requires_adaptation(self) -> None:
-        source = PLATFORM_DIR.parent / "antigravity" / "colab-cli"
+        source = PLATFORM_DIR.parent / "antigravity/.agents/plugins/agy-builder"
         report = validate_plugin(source, strict=True, surface="all")
         self.assertFalse(report["ok"])
         self.assertTrue(any("Agent Plugins schema" in finding["message"] for finding in report["findings"]))

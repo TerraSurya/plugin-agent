@@ -1,0 +1,61 @@
+{
+  "name": "meta-builder",
+  "version": "1.0.0",
+  "description": "Catalog, build, and check plugin source packages and maintain the four platform builders in plugin-agent.",
+  "author": "surya",
+  "targets": {
+    "antigravity": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": ["Python 3.10+", "A trusted plugin-agent checkout configured with PLUGIN_AGENT_WORKSPACE or --workspace"],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      },
+      "manifest": {
+        "displayName": "Platform Builder Architect",
+        "logo": "assets/logo.svg",
+        "suggestedPrompts": [
+          "List available plugin sources and their target profiles",
+          "Build and check a plugin package for a target",
+          "Audit the four platform plugin builders"
+        ]
+      }
+    },
+    "codex-local": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": ["Python 3.10+", "A trusted plugin-agent checkout configured with PLUGIN_AGENT_WORKSPACE or --workspace"],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    },
+    "opencode": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": ["Python 3.10+", "A trusted plugin-agent checkout configured with PLUGIN_AGENT_WORKSPACE or --workspace"],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    },
+    "claude-code": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": ["Python 3.10+", "A trusted plugin-agent checkout configured with PLUGIN_AGENT_WORKSPACE or --workspace"],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 # Google Antigravity Plugin Workspace & Builder
 
+Colab dan OpenPLC & Factory I/O dibangun dari [sumber bersama](../README.md). Perintah di bawah ini menggunakan builder kompatibilitas untuk template Antigravity.
+
 Workspace khusus **Google Antigravity** di dalam `plugin-agent/antigravity/`:
 - **Source Plugin Builder (`agy-builder`):** tersimpan rapi secara internal di `.agents/plugins/agy-builder/`.
-- **Plugin Aplikasi Antigravity:** dibuat, dikembangkan, dan disimpan **langsung di dalam folder `antigravity/<nama-plugin>/`** (contoh: `antigravity/orchestra-platform/` dan `antigravity/colab-cli/`).
+- **Plugin Aplikasi Antigravity:** dibuat, dikembangkan, dan disimpan **langsung di dalam folder `antigravity/<nama-plugin>/`** (contoh: `antigravity/orchestra-platform/`).
 
 ---
 
