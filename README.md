@@ -32,6 +32,8 @@ Colab memakai satu varian CLI bersama bagi empat klien lokal dan satu varian web
 
 Untuk skill, MCP, CLI, atau aset dari proyek lain, ikuti [panduan pemeliharaan upstream](docs/upstream-maintenance.md).
 
+Untuk artifact CI, GitHub Releases, dan rollback, ikuti [panduan rilis](docs/releases.md).
+
 ## Pasang paket yang dibangun
 
 Hasil build ada di `dist/plugins/<target>/<plugin>/`. Direktori ini diabaikan Git. Tambahkan `--replace` untuk mengganti paket hasil build yang tercatat. Simpan data dan konfigurasi pengguna di luar paket agar tetap ada saat paket diperbarui.
