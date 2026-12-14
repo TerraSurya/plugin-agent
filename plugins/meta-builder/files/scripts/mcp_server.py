@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Expose the plugin-agent checkout's build and audit commands over stdio MCP."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE_ENV = "PLUGIN_AGENT_WORKSPACE"
+AUDIT_SCRIPT = ".agents/plugins/meta-builder/scripts/audit_builders.py"
+BUILD_SCRIPT = "tools/plugin_builder.py"
+PLATFORMS = ("all", "antigravity", "codex", "opencode", "claude-code")
+TARGETS = ("antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code")
+
+
+def _tool(
+    name: str,
+    description: str,
+    *,
+    properties: dict[str, Any] | None = None,
+    required: tuple[str, ...] = (),
+    read_only: bool = True,
+) -> dict[str, Any]:
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": properties or {},
+        "additionalProperties": False,
+    }
+    if required:
+        schema["required"] = list(required)
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": {"readOnlyHint": read_only, "idempotentHint": read_only},
+    }
+
+
+PROFILE_PROPERTIES = {
+    "plugin": {"type": "string", "description": "Canonical plugin source name."},
+    "target": {"type": "string", "enum": list(TARGETS)},
+}
+TOOLS = [
+    _tool(
+        "list_platform_builders",
+        "List the four platform builders, their templates, and the app plugins in each workspace.",
+    ),
+    _tool(
+        "audit_platform_builder",
+        "Validate and run unit tests for one or all four platform builders.",
+        properties={
+            "platform": {"type": "string", "enum": list(PLATFORMS)},
+            "strict": {"type": "boolean"},
+            "run_tests": {"type": "boolean"},
+        },
+    ),
+    _tool("get_architecture_guide", "Read the plugin source, build, and platform architecture guide."),
+    _tool("catalog", "List shared and native plugin packages and their target profiles."),
+    _tool(
+        "init",
+        "Create a canonical plugin source with a starter skill in the configured workspace.",
+        properties={
+            "plugin": PROFILE_PROPERTIES["plugin"],
+            "display_name": {"type": "string"},
+            "targets": {"type": "array", "items": PROFILE_PROPERTIES["target"],
+                        "minItems": 1, "uniqueItems": True},
+        },
+        required=("plugin", "targets"),
+        read_only=False,
+    ),
+    _tool(
+        "scaffold_native",
+        "Create a platform-native project from an existing template.",
+        properties={
+            "plugin": PROFILE_PROPERTIES["plugin"],
+            "target": {"type": "string", "enum": [target for target in TARGETS if target != "chatgpt-web"]},
+            "template": {"type": "string"},
+        },
+        required=("plugin", "target", "template"),
+        read_only=False,
+    ),
+    _tool(
+        "build",
+        "Build one canonical plugin for the selected target in the configured workspace.",
+        properties={
+            **PROFILE_PROPERTIES,
+            "replace": {"type": "boolean", "description": "Replace existing generated output for this profile."},
+        },
+        required=("plugin", "target"),
+        read_only=False,
+    ),
+    _tool(
+        "check",
+        "Validate one canonical plugin for the selected target.",
+        properties=PROFILE_PROPERTIES,
+        required=("plugin", "target"),
+    ),
+]
+TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+
+
+def _validate_arguments(name: str, arguments: dict[str, Any]) -> None:
+    schema = TOOL_SCHEMAS.get(name)
+    if schema is None:
+        raise ValueError(f"Unknown tool: {name}")
+    for key in schema.get("required", ()):
+        if key not in arguments:
+            raise ValueError(f"Missing argument for {name}: {key}")
+    for key, value in arguments.items():
+        prop = schema["properties"].get(key)
+        if prop is None:
+            raise ValueError(f"Unknown argument for {name}: {key}")
+        if prop["type"] == "array":
+            if (not isinstance(value, list) or not value
+                    or any(not isinstance(item, str) or item not in TARGETS for item in value)
+                    or len(value) != len(set(value))):
+                raise ValueError(f"Invalid argument for {name}: {key}")
+            continue
+        expected_type = str if prop["type"] == "string" else bool
+        if not isinstance(value, expected_type) or ("enum" in prop and value not in prop["enum"]):
+            raise ValueError(f"Invalid argument for {name}: {key}")
+
+
+def _run_workspace_command(
+    configured_workspace: Path | None,
+    script_name: str,
+    arguments: list[str],
+) -> tuple[dict[str, Any], int]:
+    if configured_workspace is None or not configured_workspace.is_absolute():
+        raise ValueError(
+            f"Set {WORKSPACE_ENV} or pass --workspace at server launch "
+            "or configure plugin-agent/workspace with the absolute path to your trusted checkout."
+        )
+    workspace = configured_workspace.resolve()
+    script = (workspace / script_name).resolve()
+    if not script.is_relative_to(workspace) or not script.is_file():
+        raise ValueError(f"Configured plugin-agent workspace is missing {script_name}: {workspace}")
+
+    command = [sys.executable, str(script)]
+    if script_name == BUILD_SCRIPT:
+        command.extend(("--workspace", str(workspace)))
+    proc = subprocess.run(
+        [*command, *arguments],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        details = proc.stderr.strip() or proc.stdout.strip()
+        raise ValueError(f"{script_name} did not return JSON. {details}".rstrip()) from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{script_name} did not return a JSON object.")
+    return payload, proc.returncode
+
+
+def _architecture_guide() -> str:
+    root = PLUGIN_ROOT
+    if root.name == "files" and (root.parent / "plugin-source.json").is_file():
+        root = root.parent
+    skill_path = "skills/manage-platform-builders/SKILL.md"
+    guide = root / skill_path
+    if not guide.is_file():
+        guide = root / ".opencode" / skill_path
+    return guide.read_text(encoding="utf-8")
+
+
+def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[str, Any]:
+    _validate_arguments(name, args)
+    is_error = False
+    if name == "list_platform_builders":
+        payload, status = _run_workspace_command(workspace, AUDIT_SCRIPT, ["--list", "--json"])
+        is_error = status != 0
+    elif name == "audit_platform_builder":
+        flags = ["--platform", args.get("platform", "all"), "--json"]
+        if args.get("strict", True):
+            flags.append("--strict")
+        if not args.get("run_tests", True):
+            flags.append("--no-tests")
+        # Legacy audit callers inspect the report's ok field even when validation fails.
+        payload, _ = _run_workspace_command(workspace, AUDIT_SCRIPT, flags)
+    elif name == "get_architecture_guide":
+        payload = {"guide": _architecture_guide()}
+    else:
+        flags = [name]
+        if name == "init":
+            for target in args["targets"]:
+                flags.extend(("--target", target))
+            if "display_name" in args:
+                flags.append(f'--display-name={args["display_name"]}')
+            flags.extend(("--", args["plugin"]))
+        elif name == "scaffold_native":
+            flags = ["scaffold-native", "--target", args["target"],
+                     f'--template={args["template"]}', "--", args["plugin"]]
+        elif name in ("build", "check"):
+            plugin = args["plugin"]
+            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", plugin):
+                raise ValueError("plugin must be a lowercase kebab-case name.")
+            flags.extend((plugin, "--target", args["target"]))
+            if args.get("replace", False):
+                flags.append("--replace")
+        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
+        is_error = status != 0
+
+    return {
+        "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+        "structuredContent": payload,
+        "isError": is_error,
+    }
+
+
+def _send(msg: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--workspace",
+        type=Path,
+        default=os.environ.get(WORKSPACE_ENV),
+        help=f"Absolute path to a trusted plugin-agent checkout (or set {WORKSPACE_ENV}).",
+    )
+    workspace = parser.parse_args().workspace
+    if workspace is None:
+        plugin_data = os.environ.get("PLUGIN_DATA")
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        candidates = [Path(plugin_data) / "workspace"] if plugin_data else []
+        candidates.append(config_home / "plugin-agent/workspace")
+        for candidate in candidates:
+            if candidate.is_file():
+                value = candidate.read_text(encoding="utf-8").strip()
+                if value:
+                    workspace = Path(value)
+                    break
+
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
+            continue
+
+        if not isinstance(req, dict) or not isinstance(req.get("method"), str):
+            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}})
+            continue
+        req_id = req.get("id")
+        method = req["method"]
+        if "id" not in req:
+            continue
+
+        try:
+            if method == "initialize":
+                result: Any = {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "meta-builder", "version": "1.0.0"},
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS}
+            elif method == "tools/call":
+                params = req.get("params")
+                if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                    raise ValueError("tools/call requires a tool name.")
+                arguments = params.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    raise ValueError("Tool arguments must be an object.")
+                result = _call_tool(params["name"], arguments, workspace)
+            else:
+                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+                continue
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            if method != "tools/call":
+                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
+                continue
+            result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+        _send({"jsonrpc": "2.0", "id": req_id, "result": result})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
