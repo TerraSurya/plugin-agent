@@ -75,12 +75,15 @@ class ZoteroCiteSuiteTests(unittest.TestCase):
             dangling = src.with_name("dangling.docx")
             missing = src.with_name("missing.docx")
             dangling.symlink_to(missing)
-            for output in (dst, dangling):
+            loop = src.with_name("loop.docx")
+            loop.symlink_to(loop.name)
+            for output in (dst, dangling, loop):
                 with self.subTest(output=output.name):
                     with self.assertRaises(FileExistsError):
                         inject_docx_csl_fields(src, output)
             self.assertEqual(dst.read_bytes(), b"existing data")
             self.assertTrue(dangling.is_symlink())
+            self.assertTrue(loop.is_symlink())
             self.assertFalse(missing.exists())
             self.assertEqual(src.read_bytes(), original)
 
