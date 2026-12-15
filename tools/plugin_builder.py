@@ -368,7 +368,7 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
         if servers:
             write_json(package / "mcp_config.json", {"mcpServers": servers})
     elif target == "claude-code":
-        write_json(package / ".claude-plugin/plugin.json", native | identity | {"author": {"name": author}})
+        write_json(package / ".claude-plugin/plugin.json", display | native | identity | {"author": {"name": author}})
         if servers:
             write_json(package / ".mcp.json", {"mcpServers": servers})
     elif target == "opencode":

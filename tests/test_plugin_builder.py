@@ -75,11 +75,13 @@ class BuilderTests(unittest.TestCase):
                 )
 
     def test_display_name_reaches_catalog_and_supported_bundle_interfaces(self):
-        source = init_plugin(self.root, "branded", ["antigravity", "codex-local"], "PA - Sample - Tool")
-        self.assertTrue(source.is_dir())
+        init_plugin(self.root, "branded", ["antigravity", "codex-local", "claude-code"], "PA - Sample - Tool")
         output = self.root / "labels"
         antigravity = build_plugin(self.root, "branded", "antigravity", output)
         codex = build_plugin(self.root, "branded", "codex-local", output)
+        claude = build_plugin(self.root, "branded", "claude-code", output)
+        claude_manifest = json.loads((claude / ".claude-plugin/plugin.json").read_text())
+        self.assertEqual(claude_manifest["displayName"], "PA - Sample - Tool")
         self.assertEqual(json.loads((antigravity / "plugin.json").read_text())["displayName"],
                          "PA - Sample - Tool")
         extension = json.loads((codex / "plugin.json").read_text())["extensions"]["com.openai"]
