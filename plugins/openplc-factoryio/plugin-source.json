@@ -1,5 +1,6 @@
 {
   "name": "openplc-factoryio",
+  "displayName": "PA - OpenPLC - Factory I/O",
   "version": "1.0.0",
   "description": "Inspect local OpenPLC projects and verify Factory I/O simulations.",
   "author": "Plugin Agent Team",
@@ -25,7 +26,6 @@
         }
       },
       "manifest": {
-        "displayName": "OpenPLC & Factory I/O",
         "repository": "https://github.com/setyanoegraha/openplc-factoryio-mcp",
         "logo": "assets/logo.svg",
         "suggestedPrompts": [
@@ -61,7 +61,6 @@
       },
       "manifest": {
         "interface": {
-          "displayName": "OpenPLC & Factory I/O",
           "shortDescription": "Verify PLC simulations",
           "developerName": "Plugin Agent Team",
           "category": "Developer Tools"
