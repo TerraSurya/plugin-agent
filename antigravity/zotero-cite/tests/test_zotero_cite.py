@@ -319,11 +319,34 @@ class WordDialectTests(unittest.TestCase):
                 inject_docx_csl_fields(src, Path(td) / "o.docx", references=_WORD_REFS, dialect="bogus")
 
     def test_mcp_entries_sorted_by_number(self) -> None:
-        import zotero_cite_mcp
+        import types
+        from unittest.mock import patch
 
-        loaded = {"entries": [{"number": 3, "title": "C"}, {"number": 1, "title": "A"}, {"number": 2, "title": "B"}]}
-        out = zotero_cite_mcp._extract_and_sort_reference_entries(loaded)
-        self.assertEqual([e["number"] for e in out], [1, 2, 3])
+        class _DummyFastMCP:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def tool(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def resource(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def prompt(self, *args, **kwargs):
+                return lambda fn: fn
+
+        dummy_fastmcp = types.ModuleType("fastmcp")
+        dummy_fastmcp.__path__ = []
+        dummy_fastmcp.FastMCP = _DummyFastMCP
+        dummy_fastmcp_tools = types.ModuleType("fastmcp.tools")
+        dummy_fastmcp_tools.ToolResult = object
+
+        with patch.dict(sys.modules, {"fastmcp": dummy_fastmcp, "fastmcp.tools": dummy_fastmcp_tools}):
+            import zotero_cite_mcp
+
+            loaded = {"entries": [{"number": 3, "title": "C"}, {"number": 1, "title": "A"}, {"number": 2, "title": "B"}]}
+            out = zotero_cite_mcp._extract_and_sort_reference_entries(loaded)
+            self.assertEqual([e["number"] for e in out], [1, 2, 3])
 
 
 if __name__ == "__main__":
