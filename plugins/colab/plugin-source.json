@@ -1,5 +1,6 @@
 {
   "name": "colab",
+  "displayName": "PA - Google Colab - Notebook",
   "version": "1.0.0",
   "description": "Run Python on Google Colab, retrieve job results, and manage the runtimes used for the job.",
   "author": "Plugin Agent Team",
@@ -17,7 +18,6 @@
         "Google OAuth or Application Default Credentials for Colab"
       ],
       "manifest": {
-        "displayName": "PA - Google Colab - Notebook",
         "logo": "assets/logo.svg",
         "suggestedPrompts": [
           "Check active Google Colab sessions and available Compute Units",
@@ -39,7 +39,6 @@
       ],
       "manifest": {
         "interface": {
-          "displayName": "Google Colab CLI",
           "shortDescription": "Run Colab jobs locally",
           "developerName": "Plugin Agent Team",
           "category": "Developer Tools"
@@ -64,7 +63,6 @@
       },
       "manifest": {
         "interface": {
-          "displayName": "Google Colab Web",
           "shortDescription": "Run Python on Colab",
           "developerName": "Plugin Agent Team",
           "category": "Developer Tools"

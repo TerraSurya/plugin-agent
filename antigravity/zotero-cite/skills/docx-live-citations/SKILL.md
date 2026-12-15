@@ -40,4 +40,4 @@ Call `zotero-cite_core` -> `inject_docx_csl`:
 ## Step 4: Post-Injection Verification
 
 1. Verify `postAudit.citationMode` matches the chosen dialect (`"word_builtin_citation"`, `"zotero_live_csl"`, or `"mendeley_live_csl"`), `injectedBibliographyField` is `true`, and `postAudit.integrity.referenceTextAlignment.isAligned` is `true`.
-2. If `wordcraft-cli` or `artcraft-wordcraft` MCP is installed, run `wordcraft-cli validate <output.docx> --json` (`verdict: "Pass"`) and inspect pagination/field codes (`fields.toggleCode`, `references.sources`) to confirm zero layout or XML regressions.
+2. If `wordcraft-cli` or a WordCraft MCP (`artcraft-wordcraft` or the legacy `artcraft-suite`) is installed, run `wordcraft-cli validate <output.docx> --json` (`verdict: "Pass"`) or open the generated `.docx` (`open_document` + `inspect_document`) to confirm pagination, typography, and field codes (`fields.toggleCode`, `references.sources`) remain intact.

@@ -1,0 +1,48 @@
+{
+  "name": "artcraft-gridcraft",
+  "displayName": "PA - ArtCraft - GridCraft",
+  "version": "0.1.0",
+  "description": "Inspect and edit spreadsheet workbooks, formulas, and CSV data with GridCraft.",
+  "targets": {
+    "antigravity": {
+      "capabilities": [
+        "XLSX and CSV inspection and editing",
+        "Formulas, cells, tables, and workbook export"
+      ],
+      "prerequisites": [
+        "gridcraft-cli installed on the Antigravity executor",
+        "Two existing directories for read and write access",
+        "Linux with working Bubblewrap and a native gridcraft-cli binary"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "/bin/sh",
+          "args": [
+            "${PLUGIN_ROOT}/scripts/run-gridcraft.sh",
+            "${ARTCRAFT_READ_ROOT}",
+            "${ARTCRAFT_WRITE_ROOT}"
+          ],
+          "variables": [
+            {
+              "name": "ARTCRAFT_READ_ROOT",
+              "title": "Read folder",
+              "description": "Absolute path to an existing directory containing source files."
+            },
+            {
+              "name": "ARTCRAFT_WRITE_ROOT",
+              "title": "Write folder",
+              "description": "Absolute path to an existing directory for saved copies and exports."
+            }
+          ]
+        }
+      },
+      "manifest": {
+        "suggestedPrompts": [
+          "Inspect this workbook and summarize its sheets",
+          "Add a formula and save a copy of this spreadsheet"
+        ]
+      }
+    }
+  }
+}
