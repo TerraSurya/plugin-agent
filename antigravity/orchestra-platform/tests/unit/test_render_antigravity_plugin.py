@@ -6,10 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT = Path(__file__).resolve().parents[2]
 
 
-def test_render_from_relocated_checkout_preserves_config_and_state(tmp_path, monkeypatch):
+@pytest.mark.parametrize("plugin_id", [None, "pg-orchestra-platform"])
+def test_render_from_relocated_checkout_preserves_config_and_state(tmp_path, monkeypatch, plugin_id):
     checkout = tmp_path / "Alternate checkout"
     (checkout / "scripts").mkdir(parents=True)
     script = checkout / "scripts" / "render_antigravity_plugin.py"
@@ -29,13 +32,25 @@ def test_render_from_relocated_checkout_preserves_config_and_state(tmp_path, mon
     result_dir = tmp_path / "rendered" / "orchestra-platform"
 
     command = [sys.executable, str(script), str(result_dir)]
+    if plugin_id is not None:
+        command.extend(("--plugin-id", plugin_id))
     wrong_checkout = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert wrong_checkout.returncode != 0
     assert "this checkout's uv environment" in wrong_checkout.stderr
 
     shutil.copytree(PROJECT / "src", checkout / "src")
     monkeypatch.setenv("PYTHONPATH", str(checkout / "src"))
+    if plugin_id is not None:
+        invalid = subprocess.run(
+            [*command, "--plugin-id", "invalid/id"], cwd=tmp_path, capture_output=True, text=True
+        )
+        assert invalid.returncode != 0
+        assert "Invalid Antigravity plugin ID" in invalid.stderr
+        assert not result_dir.exists()
     subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True)
+    expected_id = plugin_id or "orchestra-platform"
+    assert json.loads((result_dir / "plugin.json").read_text())["name"] == expected_id
+    assert f"sidecar://{expected_id}/orchestra_board/" in (result_dir / "rules/AGENTS.md").read_text()
     mcp = json.loads((result_dir / "mcp_config.json").read_text())["mcpServers"]["mcp"]
     sidecar_path = result_dir / "sidecars" / "orchestra_board" / "sidecar.json"
     sidecar = json.loads(sidecar_path.read_text())

@@ -1,0 +1,64 @@
+# Contributing to `plugin-agent`
+
+Thank you for contributing! To keep `main` clean, traceable, and always deployable, all changes must go through a branch and Pull Request.
+
+## 1. Branching Rules
+
+- **Never commit or push directly to `main`.**
+- Always branch off the latest `main` using a descriptive prefix:
+  - `feat/<short-description>` — new plugin, skill, or capability
+  - `fix/<short-description>` — bug fix
+  - `chore/<short-description>` — tooling, CI, dependencies, or repo maintenance
+  - `docs/<short-description>` — documentation updates
+  - `refactor/<short-description>` — code restructuring without behavior change
+
+```bash
+git checkout main
+git pull origin main
+git checkout -b feat/my-change
+```
+
+## 2. Standard Workflow with GitHub CLI (`gh`)
+
+1. **Check status** before making edits:
+   ```bash
+   git status -sb
+   ```
+2. **Implement & verify** your changes locally (see Verification section below).
+3. **Commit** with clear, focused commit messages:
+   ```bash
+   git add <files>
+   git commit -m "Describe your change concisely"
+   ```
+4. **Push** your branch to `origin`:
+   ```bash
+   git push -u origin <branch-name>
+   ```
+5. **Open a Pull Request** targeting `main` using the PR template:
+   ```bash
+   gh pr create --base main --template PULL_REQUEST_TEMPLATE.md
+   ```
+6. **Merge** only after review and required checks pass:
+   ```bash
+   gh pr merge --squash --delete-branch
+   ```
+
+## 3. Verification Before Opening a PR
+
+Run the relevant checks before pushing:
+
+- **Platform builders audit (strict):**
+  ```bash
+  python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+  ```
+- **Canonical plugin check** (when editing `plugins/<name>/`):
+  ```bash
+  python3 tools/plugin_builder.py check <plugin> --target <target>
+  ```
+- **Plugin unit tests** for any modified plugin under `antigravity/`, `codex/`, `opencode/`, or `claude-code/`.
+
+## 4. Pull Request & Issue Standards
+
+- Use `.github/PULL_REQUEST_TEMPLATE.md` for every PR and link related issues (`Closes #<number>`).
+- Use `.github/ISSUE_TEMPLATE/` when reporting bugs or proposing features.
+- Keep PRs focused; avoid mixing unrelated changes or committing temporary artifacts.

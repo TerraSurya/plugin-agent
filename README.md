@@ -39,11 +39,13 @@ Untuk artifact CI, GitHub Releases, dan rollback, ikuti [panduan rilis](docs/rel
 
 Hasil build ada di `dist/plugins/<target>/<plugin>/`. Direktori ini diabaikan Git. Tambahkan `--replace` untuk mengganti paket hasil build yang tercatat. Simpan data dan konfigurasi pengguna di luar paket agar tetap ada saat paket diperbarui.
 
-- **Antigravity** — jalankan `agy plugin install ./dist/plugins/antigravity/<plugin>`.
+- **Antigravity** — jalankan `python3 tools/install_antigravity.py colab` untuk membangun, memvalidasi, dan memasang paket yang dihasilkan builder. Ganti `colab` dengan ID sumber yang ingin dipasang. Tambahkan `--dry-run` untuk memeriksa paket sebelum memasang. Paket yang sudah dibangun juga bisa dipasang dengan `agy plugin install ./dist/plugins/antigravity/<plugin>`.
 - **Codex lokal** — setelah build, jalankan `codex plugin marketplace add ./dist/plugins/codex-local` dan `codex plugin add <plugin>@plugin-agent`. Buka sesi baru setelah pemasangan.
 - **ChatGPT web** — untuk Colab, ikuti README di paket `dist/plugins/chatgpt-web/colab` untuk mendaftarkan MCP resmi dan menguji `list_runtimes` dengan OAuth.
 - **OpenCode** — buka direktori hasil build sebagai workspace OpenCode. Skill berada di `.opencode/skills/` dan konfigurasi MCP berada di `opencode.json`.
 - **Claude Code** — jalankan `claude --plugin-dir ./dist/plugins/claude-code/<plugin>`.
+
+Untuk profil Antigravity yang memakai ID berawalan `pg-`, gunakan installer dengan ID yang sama, misalnya `python3 tools/install_antigravity.py colab --plugin-id pg-colab`. Gunakan `--action list` untuk melihat ID dan nama tampil, tambahkan `--action update` untuk memperbarui paket dari checkout, dan jalankan `python3 tools/install_antigravity.py pg-colab --action uninstall` untuk menghapus ID yang dipilih. Tambahkan `--dry-run` untuk memeriksa operasi sebelum mengubah profil. Lengkapi konfigurasi atau login layanan melalui klien tujuan.
 
 Untuk Meta Builder yang terpasang, arahkan MCP ke checkout tepercaya. Tentukan path absolut saat menjalankan server dengan `--workspace` atau `PLUGIN_AGENT_WORKSPACE`. Konfigurasi lintas klien juga bisa disimpan sebagai satu baris path di `${XDG_CONFIG_HOME:-$HOME/.config}/plugin-agent/workspace`, atau di file `workspace` dalam direktori data plugin bila disediakan klien. Factory I/O memerlukan build server Node dan konfigurasi simulator yang dijelaskan pada [panduan Factory I/O](plugins/openplc-factoryio/files/README.md).
 
