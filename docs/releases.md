@@ -21,7 +21,7 @@ codex plugin marketplace add ./codex-local
 
 Setelah ekstraksi OpenPLC & Factory I/O, masuk ke `<target>/openplc-factoryio/mcp-server/` dan jalankan `npm ci` serta `npm run build` dengan Node.js 22 atau lebih baru. Paket membawa source dan lockfile server. Ikuti [panduan Factory I/O](../plugins/openplc-factoryio/files/README.md) untuk konfigurasi simulator.
 
-Untuk Zotero Cite, jalankan `agy plugin install ./antigravity/zotero-cite` dari checkout commit atau tag yang sama, lalu [siapkan runtime MCP](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). Untuk Orchestra, ikuti [panduan instalasi native](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) dari checkout itu dan periksa konfigurasi lokasi lokal sebelum mengaktifkan sidecar. [Issue portabilitas Orchestra #5](https://github.com/TerraSurya/plugin-agent/issues/5)
+Untuk Zotero Cite, jalankan `agy plugin install ./antigravity/zotero-cite` dari checkout commit atau tag yang sama, lalu [siapkan runtime MCP](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). Untuk Orchestra, ikuti [panduan instalasi native](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) dari checkout itu. Gunakan [renderer Orchestra](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md#installing-from-a-different-checkout) jika checkout berada di lokasi lain. [Issue portabilitas Orchestra #5](https://github.com/TerraSurya/plugin-agent/issues/5)
 
 ## Rilis dengan tag
 
