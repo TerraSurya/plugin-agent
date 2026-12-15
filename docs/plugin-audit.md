@@ -28,3 +28,24 @@ The four compatibility builder suites passed all 37 tests, including the OpenPLC
 | Zotero Desktop 10.0.10 | The headless client responded on port 23119 using a temporary profile with the local API enabled. Zotero Cite detected the API and queried the temporary library. | Reading populated library data, a connected Zotero Cloud account, and a live Word DOCX field refresh. |
 
 Interactive activation on the supported hosts remains open in [issue #6](https://github.com/TerraSurya/plugin-agent/issues/6).
+
+## Tindak lanjut profil Antigravity
+
+| Paket | ID di profil | Skill terverifikasi | Uji MCP |
+| --- | --- | --- | --- |
+| WordCraft | `pg-artcraft-wordcraft` | `artcraft-wordcraft` | Membuat, memeriksa, dan menyimpan DOCX |
+| DeckCraft | `pg-artcraft-deckcraft` | `artcraft-deckcraft` | Membuat, merender, dan menyimpan PPTX |
+| PDFCraft | `pg-artcraft-pdfcraft` | `artcraft-pdfcraft` | Membuka, memeriksa, dan menyimpan PDF |
+| GridCraft | `pg-artcraft-gridcraft` | `artcraft-gridcraft` | Mengedit rumus dan memeriksa hasil dalam XLSX dan CSV |
+| Colab | `pg-colab` | `colab` | Paket Antigravity memakai Colab CLI. Uji OAuth dan eksekusi notebook masih terbuka. |
+
+Keempat skill ArtCraft yang terpasang identik dengan hasil build dan masing-masing paket lolos validasi ketat. Uji launcher menggunakan direktori baca dan tulis sementara. Di profil pengguna, Colab aktif dan ArtCraft masih nonaktif. Untuk menyelesaikan [#22](https://github.com/TerraSurya/plugin-agent/issues/22), aktifkan satu paket ArtCraft per percakapan, isi direktori baca dan tulis, lalu minta operasi DOCX, PPTX, PDF, atau spreadsheet tanpa menyebut nama tool. Catat skill dan tool yang dipilih. Ulangi dengan keempat paket aktif. Suite lama sudah dicadangkan dan dikeluarkan dari profil.
+
+Pengguna mengonfirmasi urutan lokal di [#23](https://github.com/TerraSurya/plugin-agent/issues/23) selesai setelah mengganti `name` di manifest. Pertahankan ID `pg-…` pada pemasangan ulang karena ID dipakai dalam lookup tool dan tautan sidecar. Renderer Orchestra kini menerima `--plugin-id` dan menyesuaikan tautan panel bersama manifest.
+
+### Rencana pembaruan
+
+1. Selesaikan peninjauan [PR Zod #18](https://github.com/TerraSurya/plugin-agent/pull/18) terlebih dahulu karena advisory aktif di `main`. Tambahkan tipe Node eksplisit dan jalankan ulang CI untuk [PR TypeScript #19](https://github.com/TerraSurya/plugin-agent/pull/19). Tujuh tes OpenPLC, termasuk dua skenario dengan fixture Factory I/O, lulus secara lokal. Uji PLC dan simulator tetap dicatat di [#6](https://github.com/TerraSurya/plugin-agent/issues/6).
+2. Selesaikan verifikasi Desktop untuk [#22](https://github.com/TerraSurya/plugin-agent/issues/22) dan [#5](https://github.com/TerraSurya/plugin-agent/issues/5). Untuk Orchestra, buka panel dari toolbar atau tautan chat dengan ID terpasang lalu pastikan tool MCP muncul di percakapan. Untuk Colab, selesaikan OAuth dan jalankan satu notebook uji dari Antigravity. Catat hasilnya di [#6](https://github.com/TerraSurya/plugin-agent/issues/6).
+3. Gunakan [installer Antigravity](../tools/install_antigravity.py) untuk build, validasi, dan pemasangan paket yang dipilih. Uji perilaku pemasangan ulang pada profil sementara sebelum mengotomatisasi pembaruan paket dengan konfigurasi pengguna. Gunakan marketplace lokal untuk Codex, direktori plugin untuk Claude Code, workspace untuk OpenCode, dan registrasi MCP serta OAuth untuk ChatGPT web. [Panduan pemasangan](../README.md#pasang-paket-yang-dibangun)
+4. Minta bukti izin redistribusi dari maintainer upstream OpenPLC dan dokumentasikan snapshot serta notice yang diperlukan. Metadata upstream dan direktori root cabang default masih belum menerbitkan lisensi. Pertahankan pembatas rilis sampai bukti izin dicatat. [Issue #9](https://github.com/TerraSurya/plugin-agent/issues/9)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "orchestra-platform",
-  "displayName": "Orchestra",
+  "displayName": "PA - Orchestra - Platform",
   "version": "0.1.0",
   "description": "Orchestrate headless Codex and OpenCode workers across isolated Git worktrees with a live Swarm-style Aux Pane UI.",
   "author": "surya",

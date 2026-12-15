@@ -36,7 +36,13 @@ def normalize_to_csl_item(entry: dict[str, Any], index: int = 1) -> dict[str, An
     doi = _clean_str(entry.get("DOI") or entry.get("doi"))
     doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE)
 
-    title = _clean_str(entry.get("title") or entry.get("publicationTitle") or "Untitled")
+    title = _clean_str(entry.get("title") or entry.get("publicationTitle"))
+    if not title and entry.get("ieee_reference"):
+        m_title = re.search(r'["“](.+?)[,"”]', _clean_str(entry.get("ieee_reference")))
+        if m_title:
+            title = m_title.group(1).rstrip(",").strip()
+    if not title:
+        title = "Untitled"
     container = _clean_str(
         entry.get("container-title")
         or entry.get("container_title")
@@ -89,7 +95,12 @@ def normalize_to_csl_item(entry: dict[str, Any], index: int = 1) -> dict[str, An
             year_val = int(m.group(0))
 
     volume = _clean_str(entry.get("volume"))
-    issue = _clean_str(entry.get("issue") or entry.get("number"))
+    if "issue" in entry:
+        issue = _clean_str(entry.get("issue"))
+    elif isinstance(entry.get("number"), str):
+        issue = _clean_str(entry.get("number"))
+    else:
+        issue = ""
     page = _clean_str(entry.get("page") or entry.get("pages") or entry.get("article_number"))
     url = _clean_str(entry.get("URL") or entry.get("url"))
     arxiv_id = _clean_str(entry.get("arxiv_id") or entry.get("arxivId"))
@@ -133,8 +144,10 @@ def normalize_to_csl_item(entry: dict[str, Any], index: int = 1) -> dict[str, An
         csl["URL"] = url
 
     # Preserve extra helpful metadata cleanly in a side dict if caller wants citekey/number
-    if entry.get("number") is not None and isinstance(entry.get("number"), int):
+    if isinstance(entry.get("number"), int) and not isinstance(entry.get("number"), bool):
         csl["_number"] = entry["number"]
+    elif isinstance(entry.get("_number"), int) and not isinstance(entry.get("_number"), bool):
+        csl["_number"] = entry["_number"]
     if entry.get("ieee_reference"):
         csl["_ieee_reference"] = _clean_str(entry["ieee_reference"])
     if entry.get("collection"):

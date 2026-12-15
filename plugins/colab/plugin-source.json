@@ -17,7 +17,7 @@
         "Google OAuth or Application Default Credentials for Colab"
       ],
       "manifest": {
-        "displayName": "Google Colab CLI",
+        "displayName": "PA - Google Colab - Notebook",
         "logo": "assets/logo.svg",
         "suggestedPrompts": [
           "Check active Google Colab sessions and available Compute Units",
