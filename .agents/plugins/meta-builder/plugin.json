@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "meta-builder",
-  "displayName": "Platform Builder Architect",
+  "displayName": "PA - Plugin Agent - Meta Builder",
   "version": "1.0.0",
   "description": "Tier-1 Master Meta-Builder for creating, auditing, and maintaining the 4 platform-native Plugin Builders (Antigravity, Codex, OpenCode, Claude Code).",
   "author": "surya",

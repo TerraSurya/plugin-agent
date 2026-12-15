@@ -7,6 +7,7 @@ Follow these non-negotiable platform rules whenever designing, editing, or valid
    - Set `"$schema": "https://antigravity.google/schemas/v1/plugin.json"`.
    - Top-level `plugin.json` rejects unknown keys (`additionalProperties: false` — unknown fields are silently discarded by the runtime and flagged by `--strict`). Allowed keys: `$schema`, `name`, `displayName`, `version`, `description`, `author`, `homepage`, `repository`, `logo`, `suggestedPrompts`, `disabled`.
    - `name` must be lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`).
+   - For a Plugin Agent package, use `PA - App Name - Plugin Name` for `displayName`. Prefer the shared `scaffold-native` command with `--app-name` and `--display-name` when creating it. Preserve the manifest `name` and MCP server keys when updating an existing label.
    - `displayName` must not begin with `"Antigravity"`, `"Gemini"`, `"Claude"`, or `"Cursor"`, and should avoid redundant suffixes like `"Plugin"` or `"MCP"`.
    - `suggestedPrompts`: recommend at most 3 non-empty strings.
    - `logo`: relative path ending in `.png`, `.svg`, `.jpg`, `.jpeg`, or `.webp` (never URLs or absolute paths).

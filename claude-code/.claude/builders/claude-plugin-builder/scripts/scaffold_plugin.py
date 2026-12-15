@@ -115,7 +115,10 @@ def scaffold_plugin(
             out.mkdir(parents=True, exist_ok=True)
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(_render_text(src.read_text(encoding="utf-8"), name, resolved_display, mcp_key), encoding="utf-8")
+        display = resolved_display
+        if src.suffix in {".json", ".py"}:
+            display = json.dumps(display, ensure_ascii=False)[1:-1]
+        out.write_text(_render_text(src.read_text(encoding="utf-8"), name, display, mcp_key), encoding="utf-8")
         shutil.copymode(src, out)
         if out.suffix in {".py", ".sh"}:
             out.chmod(out.stat().st_mode | 0o111)

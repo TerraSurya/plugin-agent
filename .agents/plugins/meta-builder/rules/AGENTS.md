@@ -2,6 +2,8 @@
 
 The root Antigravity entry point uses the canonical Meta Builder in `plugins/meta-builder/`. Edit that source when changing the shared skill, MCP server, or target profiles.
 
+For new Plugin Agent packages, set the visible title to `PA - App Name - Plugin Name`. Use the app or product family for the middle part, such as `ArtCraft` in `PA - ArtCraft - WordCraft`. Pass the app and plugin label to Meta Builder when creating the package. Keep existing package IDs and MCP server keys when renaming a visible label.
+
 The platform builders live in their native workspaces.
 
 - Antigravity uses `antigravity/.agents/plugins/agy-builder/`.

@@ -10,8 +10,8 @@ Use this skill with a trusted checkout of `plugin-agent`. Start the MCP client w
 ## Build and check packages
 
 1. Use `catalog` to discover plugin sources, declared targets, and prerequisites.
-2. For a new shared source, use `init` with `plugin`, one or more `targets`, and optional `display_name`. Edit the generated source manifest and starter skill.
-3. For a platform-specific template, discover its name with `list_platform_builders`, then call `scaffold_native` with `plugin`, `target`, and `template`.
+2. For a new shared source, call `init` with the lowercase kebab-case `plugin` ID, one or more `targets`, the product family in `app_name`, and the plugin label in `display_name`. The builder generates `PA - App Name - Plugin Name`. If omitted, the app is `Plugin Agent` and the label is generated from the ID.
+3. For a platform-specific template, discover it with `list_platform_builders`, then use `scaffold_native` with `plugin`, `target`, and `template`. The same naming arguments apply on targets with a display name field. For an existing package, keep its plugin ID and MCP server keys while changing the visible label.
 4. Run `check` and `build` with the source name as `plugin` and one declared profile as `target`.
 5. Repeat for the other supported profiles affected by the change. Read the reports for validation results. Set `replace` to `true` to rebuild an existing generated package.
 

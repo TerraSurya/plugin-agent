@@ -87,11 +87,32 @@ NATIVE_SCAFFOLDERS = {
 }
 
 
-def scaffold_native(root: Path, name: str, target: str, template: str, destination: Path | None) -> dict:
+def plugin_display_name(name: str, display_name: str | None, app_name: str | None) -> str:
+    label = name.replace("-", " ").title() if display_name is None else display_name.strip()
+    app = "Plugin Agent" if app_name is None else app_name.strip()
+    if label.startswith("PA - "):
+        supplied_app, separator, label = label.removeprefix("PA - ").partition(" - ")
+        if not separator:
+            raise ValueError("A full display name must follow PA - App Name - Plugin Name")
+        if app_name is not None and app != supplied_app.strip():
+            raise ValueError("App name does not match the app in the supplied display name")
+        app, label = supplied_app.strip(), label.strip()
+    if not app or not label or not app.isprintable() or not label.isprintable() or " - " in app:
+        raise ValueError("App name and plugin display name must be non-empty and printable")
+    return f"PA - {app} - {label}"
+
+
+def scaffold_native(
+    root: Path, name: str, target: str, template: str, destination: Path | None,
+    display_name: str | None = None, *, app_name: str | None = None,
+) -> dict:
     identifier(name)
     identifier(template)
     script = root / NATIVE_SCAFFOLDERS[target]
     command = [sys.executable, str(script), "--json", "--template", template, "--name", name]
+    title = plugin_display_name(name, display_name, app_name)
+    if target != "opencode":
+        command.extend(("--display-name", title))
     if destination is not None:
         command.extend(("--target-dir", str(destination)))
     child = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=root)
@@ -101,13 +122,14 @@ def scaffold_native(root: Path, name: str, target: str, template: str, destinati
     return result | {"ok": child.returncode == 0 and result.get("ok") is True}
 
 
-def init_plugin(root: Path, name: str, targets: list[str], display_name: str | None = None) -> Path:
+def init_plugin(
+    root: Path, name: str, targets: list[str], display_name: str | None = None,
+    *, app_name: str | None = None,
+) -> Path:
     name = identifier(name)
     if not targets or len(set(targets)) != len(targets) or set(targets) - TARGETS.keys():
         raise ValueError("Select one or more distinct supported targets")
-    title = name.replace("-", " ").title() if display_name is None else display_name.strip()
-    if not title or any(not character.isprintable() for character in title):
-        raise ValueError("Display name must be non-empty and printable")
+    title = plugin_display_name(name, display_name, app_name)
     if name in NATIVE_PLUGINS:
         raise ValueError(f"Plugin name is already used by a native package: {name}")
     parent = root.resolve() / "plugins"
@@ -117,8 +139,6 @@ def init_plugin(root: Path, name: str, targets: list[str], display_name: str | N
     destination = parent / name
     description = f"Starter skill for {name}."
     profiles = {target: {"capabilities": ["skills"]} for target in targets}
-    if "antigravity" in profiles:
-        profiles["antigravity"]["manifest"] = {"displayName": title}
     with output_lock(parent):
         if parent.is_symlink() or destination.exists() or destination.is_symlink():
             raise ValueError(f"Plugin source destination is unavailable: {destination}")
@@ -528,13 +548,15 @@ def main() -> int:
     batch.add_argument("--output-root", type=Path, required=True)
     initialize = commands.add_parser("init", help="Create a canonical plugin source")
     initialize.add_argument("plugin")
-    initialize.add_argument("--display-name")
     initialize.add_argument("--target", required=True, choices=TARGETS, action="append")
     scaffold = commands.add_parser("scaffold-native", help="Use an existing platform-native template")
     scaffold.add_argument("plugin")
     scaffold.add_argument("--target", required=True, choices=NATIVE_SCAFFOLDERS)
     scaffold.add_argument("--template", required=True)
     scaffold.add_argument("--output-dir", type=Path)
+    for creation in (initialize, scaffold):
+        creation.add_argument("--app-name", help="App or product family (default: Plugin Agent)")
+        creation.add_argument("--display-name", help="Plugin label or full PA - App Name - Plugin Name")
     for action in ("build", "check"):
         command = commands.add_parser(action)
         command.add_argument("plugin")
@@ -564,9 +586,12 @@ def main() -> int:
                     packages.append({"plugin": name, "target": target, "path": str(path)})
             result = {"ok": True, "packages": packages}
         elif args.action == "scaffold-native":
-            result = scaffold_native(root, args.plugin, args.target, args.template, args.output_dir)
+            result = scaffold_native(
+                root, args.plugin, args.target, args.template, args.output_dir,
+                args.display_name, app_name=args.app_name,
+            )
         elif args.action == "init":
-            path = init_plugin(root, args.plugin, args.target, args.display_name)
+            path = init_plugin(root, args.plugin, args.target, args.display_name, app_name=args.app_name)
             result = {"ok": True, "plugin": args.plugin, "targets": args.target, "path": str(path)}
         elif args.action == "check":
             result = check_plugin(root, args.plugin, args.target)

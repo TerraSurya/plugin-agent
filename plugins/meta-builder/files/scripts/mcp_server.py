@@ -47,6 +47,10 @@ PROFILE_PROPERTIES = {
     "plugin": {"type": "string", "description": "Canonical plugin source name."},
     "target": {"type": "string", "enum": list(TARGETS)},
 }
+NAMING_PROPERTIES = {
+    "app_name": {"type": "string", "description": "App or product family. Defaults to Plugin Agent."},
+    "display_name": {"type": "string", "description": "Plugin label or full PA - App Name - Plugin Name."},
+}
 TOOLS = [
     _tool(
         "list_platform_builders",
@@ -68,7 +72,7 @@ TOOLS = [
         "Create a canonical plugin source with a starter skill in the configured workspace.",
         properties={
             "plugin": PROFILE_PROPERTIES["plugin"],
-            "display_name": {"type": "string"},
+            **NAMING_PROPERTIES,
             "targets": {"type": "array", "items": PROFILE_PROPERTIES["target"],
                         "minItems": 1, "uniqueItems": True},
         },
@@ -82,6 +86,7 @@ TOOLS = [
             "plugin": PROFILE_PROPERTIES["plugin"],
             "target": {"type": "string", "enum": [target for target in TARGETS if target != "chatgpt-web"]},
             "template": {"type": "string"},
+            **NAMING_PROPERTIES,
         },
         required=("plugin", "target", "template"),
         read_only=False,
@@ -196,12 +201,13 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
         if name == "init":
             for target in args["targets"]:
                 flags.extend(("--target", target))
-            if "display_name" in args:
-                flags.append(f'--display-name={args["display_name"]}')
-            flags.extend(("--", args["plugin"]))
         elif name == "scaffold_native":
-            flags = ["scaffold-native", "--target", args["target"],
-                     f'--template={args["template"]}', "--", args["plugin"]]
+            flags = ["scaffold-native", "--target", args["target"], f'--template={args["template"]}']
+        if name in ("init", "scaffold_native"):
+            for key, flag in (("app_name", "--app-name"), ("display_name", "--display-name")):
+                if key in args:
+                    flags.append(f"{flag}={args[key]}")
+            flags.extend(("--", args["plugin"]))
         elif name in ("build", "check"):
             plugin = args["plugin"]
             if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", plugin):
