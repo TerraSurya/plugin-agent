@@ -47,6 +47,8 @@ agy plugin install "$output"
 
 The generated MCP and sidecar configurations use the same project's Python environment and Orchestra configuration. The renderer uses `ORCHESTRA_CONFIG` when set, then `~/.local/share/orchestra-platform/config.toml`. Pass `--config /path/to/config.toml` to select a different existing file. The plugin uses the data directory and database referenced by that configuration. Use absolute or home-relative paths for the configured data directory and repository roots so both processes can start from any working directory.
 
+For profiles using a custom installed ID such as `pg-orchestra-platform`, pass `--plugin-id pg-orchestra-platform` to the renderer. The rendered manifest and conversation sidecar link use that ID. Use the same ID on subsequent installs to keep the MCP namespace consistent.
+
 If the checkout moves, run `uv sync --locked --reinstall-package orchestra-platform` from its new location, render to a fresh output directory, and reinstall the plugin. Repeat rendering and installation if the configuration file, data directory, or allowed repository roots change, so the sidecar's read permissions match the new settings.
 
 ### Existing native installation

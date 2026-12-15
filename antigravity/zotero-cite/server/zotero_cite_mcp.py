@@ -5,7 +5,7 @@ Provides:
 - Interactive MCP App UI (`ui://zotero-cite/app.html`) in Side Pane (`aux_pane`), Sidebar (`global`), and inline chat
 - 3-Tier Zotero Backend (`localhost:23119` Desktop, `api.zotero.org` Web API v3, Local CSL Vault)
 - IEEE / APA 7th / RIS (.ris for Mendeley) / BibTeX (.bib) / CSL-JSON import & export
-- `.docx` Live CSL Citation Field Auditor & Injector (Zotero & Mendeley Word OOXML dialects)
+- `.docx` Live Citation Field Auditor & Injector (Zotero CSL, Mendeley CSL, & Native Word `CITATION`/`BIBLIOGRAPHY` OOXML dialects)
 """
 
 from __future__ import annotations
@@ -140,9 +140,43 @@ def status() -> dict[str, Any]:
     return backend.status()
 
 
+def _extract_and_sort_reference_entries(loaded: Any) -> list[dict[str, Any]]:
+    """Extract reference dicts from loaded JSON (array or wrapper dict) and sort by explicit `number` (1..N) when present."""
+    entries: list[dict[str, Any]] = []
+    from_entries_key = False
+    if isinstance(loaded, list):
+        entries = [x for x in loaded if isinstance(x, dict)]
+    elif isinstance(loaded, dict):
+        for key in ("entries", "references", "items", "citations"):
+            if isinstance(loaded.get(key), list):
+                entries = [x for x in loaded[key] if isinstance(x, dict)]
+                from_entries_key = key == "entries"
+                break
+        else:
+            entries = [loaded]
+
+    def _sort_key(pair: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
+        idx, item = pair
+        raw_n = item.get("number") if item.get("number") is not None else item.get("_number")
+        if isinstance(raw_n, int) and not isinstance(raw_n, bool):
+            return (0, raw_n, idx)
+        if from_entries_key and isinstance(raw_n, str) and raw_n.strip().isdigit():
+            return (0, int(raw_n.strip()), idx)
+        return (1, idx, idx)
+
+    if any(
+        (isinstance(it.get("number"), int) and not isinstance(it.get("number"), bool))
+        or (isinstance(it.get("_number"), int) and not isinstance(it.get("_number"), bool))
+        or (from_entries_key and isinstance(it.get("number"), str) and it["number"].strip().isdigit())
+        for it in entries
+    ):
+        entries = [it for _, it in sorted(enumerate(entries), key=_sort_key)]
+    return entries
+
+
 @mcp.tool(
     name="import_references",
-    description="Import a JSON file or JSON array of reference metadata (OpenAlex, CSL-JSON, or manuscript citation metadata) into a named Zotero/CSL collection.",
+    description="Import a JSON file or JSON array of reference metadata (OpenAlex, CSL-JSON, citation_map.json, or manuscript citation metadata) into a named Zotero/CSL collection, preserving sequential `number` (1..N) ordering.",
 )
 def import_references(
     source_json_path: str = "",
@@ -155,21 +189,10 @@ def import_references(
     if source_json_path.strip():
         p = Path(source_json_path).expanduser().resolve()
         loaded = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(loaded, list):
-            raw_list.extend(loaded)
-        elif isinstance(loaded, dict):
-            for key in ("references", "items", "entries", "citations"):
-                if isinstance(loaded.get(key), list):
-                    raw_list.extend(loaded[key])
-                    break
-            else:
-                raw_list.append(loaded)
+        raw_list.extend(_extract_and_sort_reference_entries(loaded))
     if items_json.strip():
         parsed = json.loads(items_json)
-        if isinstance(parsed, list):
-            raw_list.extend(parsed)
-        elif isinstance(parsed, dict):
-            raw_list.append(parsed)
+        raw_list.extend(_extract_and_sort_reference_entries(parsed))
 
     if not raw_list:
         raise ValueError("Provide either source_json_path or items_json containing at least 1 reference.")
@@ -267,7 +290,13 @@ def audit_docx(docx_path: str) -> dict[str, Any]:
 
 @mcp.tool(
     name="inject_docx_csl",
-    description="Convert plain-text IEEE bracket citations ([1], [2, 3], [4]–[6]) and the References section in a Word (.docx) manuscript into live dynamic Zotero (`ADDIN ZOTERO_ITEM CSL_CITATION`) or Mendeley (`ADDIN CSL_CITATION`) Word fields. The output path must be unused and on a filesystem that supports hard links.",
+    description=(
+        "Convert plain-text IEEE bracket citations ([1], [2, 3], [4]–[6]) and the References section in a Word (.docx) "
+        "manuscript into live dynamic Word fields (`dialect`: \"zotero\" | \"mendeley\" | \"word\"). "
+        "Use dialect=\"word\" for native Word & WordCraft `CITATION` / `BIBLIOGRAPHY` fields + `customXml/item1.xml` (`b:Sources`), "
+        "dialect=\"zotero\" for `ADDIN ZOTERO_ITEM CSL_CITATION`, or dialect=\"mendeley\" for legacy `ADDIN CSL_CITATION`. "
+        "The output path must be unused and on a filesystem that supports hard links."
+    ),
 )
 def inject_docx_csl(
     input_docx: str,
@@ -277,17 +306,12 @@ def inject_docx_csl(
     references_json_path: str = "",
     style_uri: str = "http://www.zotero.org/styles/ieee",
 ) -> dict[str, Any]:
+    """Inject live citation and bibliography fields into a .docx file (`dialect`: `"zotero" | "mendeley" | "word"`)."""
     refs: list[dict[str, Any]] = []
     if references_json_path.strip():
         p = Path(references_json_path).expanduser().resolve()
         loaded = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(loaded, list):
-            refs = loaded
-        elif isinstance(loaded, dict):
-            for k in ("references", "items", "entries"):
-                if isinstance(loaded.get(k), list):
-                    refs = loaded[k]
-                    break
+        refs = _extract_and_sort_reference_entries(loaded)
     if not refs:
         refs = backend.list_items(collection=collection, limit=500)
 

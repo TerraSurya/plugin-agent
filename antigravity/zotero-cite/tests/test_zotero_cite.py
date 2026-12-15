@@ -18,7 +18,13 @@ sys.path.insert(0, str(SERVER_DIR))
 
 from backends import HybridZoteroBackend
 from csl_formatter import export_to_bibtex, export_to_ris, format_apa7_entry, format_ieee_entry, normalize_to_csl_item
-from docx_csl_injector import W_NS, audit_docx_citations, expand_citation_numbers, inject_docx_csl_fields
+from docx_csl_injector import (
+    W_NS,
+    audit_docx_citations,
+    expand_citation_numbers,
+    inject_docx_csl_fields,
+    make_word_source_tag,
+)
 
 
 def _build_minimal_docx(path: Path) -> None:
@@ -199,6 +205,160 @@ class ZoteroCiteSuiteTests(unittest.TestCase):
             self.assertEqual(res_m["postAudit"]["counts"]["mendeleyCslCitations"], 2)
             self.assertEqual(res_m["postAudit"]["counts"]["mendeleyBibliographyFields"], 1)
             self.assertTrue(res_m["postAudit"]["integrity"]["hasMendeleyDocProps"])
+
+
+_WORD_REFS = [
+    {
+        "number": 1,
+        "title": "FinBERT",
+        "authors": ["A. Huang"],
+        "venue": "Contemporary Accounting Research",
+        "year": 2023,
+        "doi": "10.1111/1911-3846.12832",
+    },
+    {
+        "number": 2,
+        "title": "Leakage and the reproducibility crisis",
+        "authors": ["S. Kapoor", "A. Narayanan"],
+        "venue": "Patterns",
+        "year": 2023,
+        "doi": "10.1016/j.patter.2023.100804",
+    },
+]
+
+
+class WordDialectTests(unittest.TestCase):
+    def test_make_word_source_tag(self) -> None:
+        csl = normalize_to_csl_item(_WORD_REFS[1], 2)
+        self.assertEqual(make_word_source_tag(csl, 2), "Kapo23_2")
+
+    def test_issue_not_polluted_by_ieee_number(self) -> None:
+        csl = normalize_to_csl_item({"number": 13, "title": "X", "year": 2020}, 13)
+        self.assertNotIn("issue", csl)
+        self.assertEqual(csl["_number"], 13)
+
+    def test_word_dialect_injection_and_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            src = tdir / "plain.docx"
+            _build_minimal_docx(src)
+            out = tdir / "word_out.docx"
+            res = inject_docx_csl_fields(src, out, references=_WORD_REFS, dialect="word")
+
+            self.assertEqual(res["injectedInTextFields"], 2)
+            self.assertTrue(res["injectedBibliographyField"])
+            audit = res["postAudit"]
+            self.assertEqual(audit["file"], str(out.resolve()))
+            self.assertEqual(audit["citationMode"], "word_builtin_citation")
+            self.assertEqual(audit["counts"]["wordBuiltinCitations"], 2)
+            self.assertEqual(audit["counts"]["wordBibliographyFields"], 1)
+            self.assertEqual(audit["counts"]["zoteroCslCitations"], 0)
+            align = audit["integrity"]["referenceTextAlignment"]
+            self.assertTrue(align["isAligned"])
+            self.assertEqual(align["checkedCount"], 2)
+            self.assertEqual(align["matchedCount"], 2)
+            self.assertEqual(align["mismatches"], [])
+
+            with zipfile.ZipFile(out) as z:
+                names = set(z.namelist())
+                for part in (
+                    "customXml/item1.xml",
+                    "customXml/itemProps1.xml",
+                    "customXml/_rels/item1.xml.rels",
+                ):
+                    self.assertIn(part, names)
+                doc = z.read("word/document.xml").decode("utf-8")
+                self.assertIn(" CITATION Huan23_1 \\l 1033 ", doc)
+                self.assertIn(" CITATION Huan23_1 \\l 1033 \\m Kapo23_2 ", doc)
+                self.assertIn(" BIBLIOGRAPHY \\l 1033 ", doc)
+                item1 = z.read("customXml/item1.xml").decode("utf-8")
+                self.assertIn("<b:Tag>Huan23_1</b:Tag>", item1)
+                self.assertIn("<b:Tag>Kapo23_2</b:Tag>", item1)
+                self.assertIn('SelectedStyle="\\IEEE.XSL" StyleName="IEEE"', item1)
+                ET.fromstring(item1.encode("utf-8"))
+
+                doc_rels = z.read("word/_rels/document.xml.rels").decode("utf-8")
+                self.assertIn("../customXml/item1.xml", doc_rels)
+                ct = z.read("[Content_Types].xml").decode("utf-8")
+                self.assertRegex(
+                    ct, r'PartName="/customXml/item1\.xml"\s+ContentType="application/xml"|ContentType="application/xml"\s+PartName="/customXml/item1\.xml"'
+                )
+                for name in names:
+                    if name.endswith((".xml", ".rels")):
+                        ET.fromstring(z.read(name))
+
+    def test_reference_text_alignment_catches_swapped_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            src = tdir / "plain.docx"
+            _build_minimal_docx(src)
+            swapped = [dict(_WORD_REFS[1], number=1), dict(_WORD_REFS[0], number=2)]
+            for dialect in ("word", "zotero", "mendeley"):
+                out = tdir / f"swapped_{dialect}.docx"
+                res = inject_docx_csl_fields(src, out, references=swapped, dialect=dialect)
+                align = res["postAudit"]["integrity"]["referenceTextAlignment"]
+                self.assertFalse(align["isAligned"], dialect)
+                self.assertEqual(len(align["mismatches"]), 2, dialect)
+
+    def test_zotero_and_mendeley_alignment_true(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            src = tdir / "plain.docx"
+            _build_minimal_docx(src)
+            for dialect in ("zotero", "mendeley"):
+                res = inject_docx_csl_fields(src, tdir / f"{dialect}.docx", references=_WORD_REFS, dialect=dialect)
+                align = res["postAudit"]["integrity"]["referenceTextAlignment"]
+                self.assertTrue(align["isAligned"], dialect)
+                self.assertEqual(align["checkedCount"], 2)
+
+    def test_invalid_dialect_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "plain.docx"
+            _build_minimal_docx(src)
+            with self.assertRaises(ValueError):
+                inject_docx_csl_fields(src, Path(td) / "o.docx", references=_WORD_REFS, dialect="bogus")
+
+    def test_mcp_entries_sorted_by_number(self) -> None:
+        import types
+        from unittest.mock import patch
+
+        class _DummyFastMCP:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def tool(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def resource(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def prompt(self, *args, **kwargs):
+                return lambda fn: fn
+
+        dummy_fastmcp = types.ModuleType("fastmcp")
+        dummy_fastmcp.__path__ = []
+        dummy_fastmcp.FastMCP = _DummyFastMCP
+        dummy_fastmcp_tools = types.ModuleType("fastmcp.tools")
+        dummy_fastmcp_tools.ToolResult = object
+        dummy_mcp = types.ModuleType("mcp")
+        dummy_mcp.__path__ = []
+        dummy_mcp_types = types.ModuleType("mcp.types")
+        dummy_mcp_types.TextContent = object
+
+        with patch.dict(
+            sys.modules,
+            {
+                "fastmcp": dummy_fastmcp,
+                "fastmcp.tools": dummy_fastmcp_tools,
+                "mcp": dummy_mcp,
+                "mcp.types": dummy_mcp_types,
+            },
+        ):
+            import zotero_cite_mcp
+
+            loaded = {"entries": [{"number": 3, "title": "C"}, {"number": 1, "title": "A"}, {"number": 2, "title": "B"}]}
+            out = zotero_cite_mcp._extract_and_sort_reference_entries(loaded)
+            self.assertEqual([e["number"] for e in out], [1, 2, 3])
 
 
 if __name__ == "__main__":
