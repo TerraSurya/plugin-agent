@@ -340,8 +340,20 @@ class WordDialectTests(unittest.TestCase):
         dummy_fastmcp.FastMCP = _DummyFastMCP
         dummy_fastmcp_tools = types.ModuleType("fastmcp.tools")
         dummy_fastmcp_tools.ToolResult = object
+        dummy_mcp = types.ModuleType("mcp")
+        dummy_mcp.__path__ = []
+        dummy_mcp_types = types.ModuleType("mcp.types")
+        dummy_mcp_types.TextContent = object
 
-        with patch.dict(sys.modules, {"fastmcp": dummy_fastmcp, "fastmcp.tools": dummy_fastmcp_tools}):
+        with patch.dict(
+            sys.modules,
+            {
+                "fastmcp": dummy_fastmcp,
+                "fastmcp.tools": dummy_fastmcp_tools,
+                "mcp": dummy_mcp,
+                "mcp.types": dummy_mcp_types,
+            },
+        ):
             import zotero_cite_mcp
 
             loaded = {"entries": [{"number": 3, "title": "C"}, {"number": 1, "title": "A"}, {"number": 2, "title": "B"}]}
