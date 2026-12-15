@@ -1,0 +1,50 @@
+{
+  "name": "artcraft-pdfcraft",
+  "displayName": "PA - ArtCraft - PDFCraft",
+  "version": "0.1.0",
+  "description": "Inspect, edit, combine, extract, and render PDF documents with PDFCraft.",
+  "targets": {
+    "antigravity": {
+      "capabilities": [
+        "PDF inspection, editing, and extraction",
+        "Page rendering and document verification"
+      ],
+      "prerequisites": [
+        "pdfcraft-cli installed on the Antigravity executor",
+        "Two existing directories for read and write access"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "pdfcraft-cli",
+          "args": [
+            "mcp",
+            "--compact",
+            "--automation-read-root",
+            "${ARTCRAFT_READ_ROOT}",
+            "--automation-write-root",
+            "${ARTCRAFT_WRITE_ROOT}"
+          ],
+          "variables": [
+            {
+              "name": "ARTCRAFT_READ_ROOT",
+              "title": "Read folder",
+              "description": "Absolute path to an existing directory containing source files."
+            },
+            {
+              "name": "ARTCRAFT_WRITE_ROOT",
+              "title": "Write folder",
+              "description": "Absolute path to an existing directory for saved copies and exports."
+            }
+          ]
+        }
+      },
+      "manifest": {
+        "suggestedPrompts": [
+          "Extract selected pages into a new PDF",
+          "Inspect and render this PDF"
+        ]
+      }
+    }
+  }
+}

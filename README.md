@@ -7,6 +7,7 @@ Satu sumber untuk setiap plugin. Meta Builder menghasilkan paket Antigravity, Co
 | [Meta Builder](plugins/meta-builder/) | Builder lokal | Builder lokal | — | Builder lokal | Builder lokal |
 | [Colab](plugins/colab/) | CLI | CLI | MCP Google dan OAuth | CLI | CLI |
 | [OpenPLC & Factory I/O](plugins/openplc-factoryio/) | Integrasi native | Inspeksi simulator | — | Inspeksi simulator | Inspeksi simulator |
+| [ArtCraft](#artcraft-di-antigravity) | WordCraft, DeckCraft, PDFCraft, GridCraft | — | — | — | — |
 
 Jalankan dari root checkout dengan Python 3.10 atau lebih baru.
 
@@ -45,6 +46,30 @@ Hasil build ada di `dist/plugins/<target>/<plugin>/`. Direktori ini diabaikan Gi
 - **Claude Code** — jalankan `claude --plugin-dir ./dist/plugins/claude-code/<plugin>`.
 
 Untuk Meta Builder yang terpasang, arahkan MCP ke checkout tepercaya. Tentukan path absolut saat menjalankan server dengan `--workspace` atau `PLUGIN_AGENT_WORKSPACE`. Konfigurasi lintas klien juga bisa disimpan sebagai satu baris path di `${XDG_CONFIG_HOME:-$HOME/.config}/plugin-agent/workspace`, atau di file `workspace` dalam direktori data plugin bila disediakan klien. Factory I/O memerlukan build server Node dan konfigurasi simulator yang dijelaskan pada [panduan Factory I/O](plugins/openplc-factoryio/files/README.md).
+
+## ArtCraft di Antigravity
+
+Pilih plugin sesuai file yang dikerjakan. Semua paket memakai executable lokal yang sudah terpasang.
+
+| Paket | Nama di Antigravity | Penggunaan |
+| --- | --- | --- |
+| `artcraft-wordcraft` | PA - ArtCraft - WordCraft | DOCX, gaya, tabel, dan render halaman |
+| `artcraft-deckcraft` | PA - ArtCraft - DeckCraft | PPTX, deck, tata letak, dan render slide |
+| `artcraft-pdfcraft` | PA - ArtCraft - PDFCraft | PDF, ekstraksi, penggabungan, dan pemeriksaan halaman |
+| `artcraft-gridcraft` | PA - ArtCraft - GridCraft | XLSX, CSV, sel, rumus, dan tabel |
+
+Contoh pemasangan WordCraft dari root repositori:
+
+```bash
+python3 tools/plugin_builder.py build artcraft-wordcraft --target antigravity
+agy plugin install ./dist/plugins/antigravity/artcraft-wordcraft
+```
+
+Ganti ID paket untuk memasang aplikasi lain. Untuk memasang semuanya, ulangi perintah untuk empat ID pada tabel. Di **Customizations → Installed**, aktifkan paket yang dipilih dan isi **Read folder** serta **Write folder** dengan path absolut ke direktori yang sudah ada. Antigravity meminta konfigurasi tersebut saat pertama kali mengaktifkan setiap paket. Untuk migrasi dari `artcraft-suite`, salin pengaturan folder lama ke paket mandiri dan nonaktifkan suite lama setelah memeriksa paket penggantinya agar server MCP tidak terdaftar ganda.
+
+CLI yang dipakai pada pengujian adalah WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, dan GridCraft 0.20.0. GridCraft memerlukan Linux dan Bubblewrap. Di dalam sesi GridCraft, `/input` memetakan folder baca dan `/output` memetakan folder tulis. Gunakan folder hasil terpisah jika file sumber harus tetap terlindungi dari penulisan. Bubblewrap membatasi filesystem dan jaringan untuk proses GridCraft. [Panduan plugin Antigravity](https://antigravity.google/docs/build-plugins/#mcp-servers) · [Panduan CLI GridCraft](https://github.com/storytold/gridcraft/blob/main/docs/cli.md)
+
+Untuk menambah aplikasi ArtCraft, buat satu sumber langsung di `plugins/` dengan ID stabil `artcraft-<app>`, nama tampil `PA - ArtCraft - <App>`, dan skill dengan deskripsi yang menyebut format serta tugasnya. Uji perintah MCP dan batas akses folder pada versi CLI yang didukung sebelum memasukkan aplikasi ke katalog.
 
 ## Jalur kompatibilitas
 

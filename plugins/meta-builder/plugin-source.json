@@ -1,5 +1,6 @@
 {
   "name": "meta-builder",
+  "displayName": "PA - Plugin Agent - Meta Builder",
   "version": "1.0.0",
   "description": "Catalog, build, and check plugin source packages and maintain the four platform builders in plugin-agent.",
   "author": "surya",
@@ -15,7 +16,6 @@
         }
       },
       "manifest": {
-        "displayName": "Platform Builder Architect",
         "logo": "assets/logo.svg",
         "suggestedPrompts": [
           "List available plugin sources and their target profiles",

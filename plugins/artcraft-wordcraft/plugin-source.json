@@ -1,0 +1,49 @@
+{
+  "name": "artcraft-wordcraft",
+  "displayName": "PA - ArtCraft - WordCraft",
+  "version": "0.1.0",
+  "description": "Create, edit, inspect, and render DOCX documents with WordCraft.",
+  "targets": {
+    "antigravity": {
+      "capabilities": [
+        "DOCX creation and editing",
+        "Document inspection, page rendering, and export"
+      ],
+      "prerequisites": [
+        "wordcraft-cli installed on the Antigravity executor",
+        "Two existing directories for read and write access"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "wordcraft-cli",
+          "args": [
+            "mcp",
+            "--automation-read-root",
+            "${ARTCRAFT_READ_ROOT}",
+            "--automation-write-root",
+            "${ARTCRAFT_WRITE_ROOT}"
+          ],
+          "variables": [
+            {
+              "name": "ARTCRAFT_READ_ROOT",
+              "title": "Read folder",
+              "description": "Absolute path to an existing directory containing source files."
+            },
+            {
+              "name": "ARTCRAFT_WRITE_ROOT",
+              "title": "Write folder",
+              "description": "Absolute path to an existing directory for saved copies and exports."
+            }
+          ]
+        }
+      },
+      "manifest": {
+        "suggestedPrompts": [
+          "Create a Word report with headings and a table",
+          "Inspect and render this DOCX"
+        ]
+      }
+    }
+  }
+}

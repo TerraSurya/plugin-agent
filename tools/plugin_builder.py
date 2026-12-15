@@ -141,6 +141,7 @@ def init_plugin(root: Path, name: str, targets: list[str], display_name: str | N
 
 def catalog(root: Path) -> dict:
     plugins = []
+    fields = ("name", "description", "version", "displayName")
     for path in sorted((root / "plugins").glob("*/plugin-source.json")):
         _, manifest = read_source(root, path.parent.name)
         profiles = {}
@@ -160,13 +161,13 @@ def catalog(root: Path) -> dict:
                     "claude-code": "Load the generated directory with claude --plugin-dir.",
                 }[target],
             }
-        plugins.append({key: manifest[key] for key in ("name", "description", "version")} | {"targets": profiles})
+        plugins.append({key: manifest[key] for key in fields if key in manifest} | {"targets": profiles})
     for location, capabilities in NATIVE_PLUGINS.values():
         manifest_path = root / location / "plugin.json"
         if not manifest_path.is_file():
             continue
         manifest = read_json(manifest_path)
-        plugins.append({key: manifest[key] for key in ("name", "description", "version")} | {
+        plugins.append({key: manifest[key] for key in fields if key in manifest} | {
             "nativePath": location,
             "targets": {"antigravity": {
                 "platform": "Antigravity", "capabilities": capabilities,
@@ -361,8 +362,9 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
     author = manifest.get("author", "Plugin Agent Team")
     native = options.get("manifest", {})
     servers = render_mcp(package, target, options)
+    display = {"displayName": manifest["displayName"]} if manifest.get("displayName") else {}
     if target == "antigravity":
-        write_json(package / "plugin.json", native | identity | {"$schema": AGY_SCHEMA, "author": author})
+        write_json(package / "plugin.json", display | native | identity | {"$schema": AGY_SCHEMA, "author": author})
         if servers:
             write_json(package / "mcp_config.json", {"mcpServers": servers})
     elif target == "claude-code":
@@ -379,6 +381,8 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
         write_json(package / "opencode.json", config)
     else:
         openai = dict(native)
+        if display:
+            openai["interface"] = display | openai.get("interface", {})
         if target == "codex-local":
             openai["requires_local_executor"] = True
         data = identity | {"$schema": AGENT_SCHEMA + "plugin.schema.json", "author": {"name": author}}

@@ -38,4 +38,4 @@ Call `zotero-cite_core` -> `inject_docx_csl`:
 ## Step 4: Post-Injection Verification
 
 1. Verify `postAudit.citationMode` equals `"zotero_live_csl"` or `"mendeley_live_csl"` and `injectedBibliographyField` is `true`.
-2. If `artcraft-wordcraft` MCP is installed and covers the workspace path, open the generated `.docx` (`open_document` + `inspect_document`) to confirm pagination and typography remain intact.
+2. If the WordCraft MCP from `artcraft-wordcraft` is installed and covers the workspace path, open the generated `.docx` (`open_document` + `inspect_document`) to confirm pagination and typography remain intact.
