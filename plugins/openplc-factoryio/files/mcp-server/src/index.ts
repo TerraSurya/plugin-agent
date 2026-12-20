@@ -501,6 +501,13 @@ server.registerTool(
       readCoils: z.boolean().optional().default(true),
       readHoldingRegisters: z.boolean().optional().default(true),
       scaleFactor: z.number().int().min(1).optional().default(100),
+      camera: z
+        .object({
+          position: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+          pivot: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+        })
+        .optional()
+        .describe('Optional OrbitCamera position and pivot in meters'),
     },
   },
   async (args) => {
@@ -524,6 +531,7 @@ server.registerTool(
         readCoils: args.readCoils,
         readHoldingRegisters: args.readHoldingRegisters,
         scaleFactor: args.scaleFactor,
+        camera: args.camera,
       })
       return textResult({ ok: true, ...res })
     } catch (err) {

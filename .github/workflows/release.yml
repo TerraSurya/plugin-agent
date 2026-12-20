@@ -1,0 +1,82 @@
+name: Plugin release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-release-${{ github.ref }}
+
+jobs:
+  verify-ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Run a release preview from main.' >&2
+            exit 1
+          fi
+          bash tools/check-release-ref.sh "$GITHUB_REF"
+
+  checks:
+    needs: verify-ref
+    uses: ./.github/workflows/ci.yml
+
+  assets:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 tools/plugin_builder.py build-all --output-root "$RUNNER_TEMP/plugin-packages"
+      - id: package
+        run: |
+          bash tools/package-release.sh "$RUNNER_TEMP/plugin-packages" "$RUNNER_TEMP/release-assets"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugin-release-assets
+          path: ${{ runner.temp }}/release-assets
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plugin-release-assets
+          path: release-assets
+      - name: Verify and attach the assets to a draft
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ needs.assets.outputs.commit }}
+        run: |
+          sha256sum --check SHA256SUMS
+          test "$(cat COMMIT_SHA)" = "$RELEASE_COMMIT"
+          gh release create "$TAG" --verify-tag --draft --generate-notes \
+            --title "Plugin Agent $TAG" COMMIT_SHA SHA256SUMS plugin-agent-*.tar.gz
