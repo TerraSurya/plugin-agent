@@ -1,5 +1,6 @@
 {
   "name": "openplc-factoryio",
+  "displayName": "PA - OpenPLC - Factory I/O",
   "version": "1.0.0",
   "description": "Inspect local OpenPLC projects and verify Factory I/O simulations.",
   "author": "Plugin Agent Team",
@@ -8,7 +9,8 @@
       "capabilities": [
         "OpenPLC project inspection, Ladder and Structured Text authoring, and I/O contract validation.",
         "OpenPLC Runtime compilation, upload, bounded simulation and live debugging.",
-        "Factory I/O prefab and scene authoring, simulator control, tags, and native screenshot capture."
+        "Factory I/O prefab and scene authoring, simulator control, tags, and native screenshot capture.",
+        "Anti-AI-slop industrial design: anchor-and-chain voxel layout, complete automation cell anatomy, and 4-layer PLC state machines."
       ],
       "prerequisites": [
         "Linux and Node.js 22+",
@@ -25,12 +27,11 @@
         }
       },
       "manifest": {
-        "displayName": "OpenPLC & Factory I/O",
         "repository": "https://github.com/setyanoegraha/openplc-factoryio-mcp",
         "logo": "assets/logo.svg",
         "suggestedPrompts": [
           "Check OpenPLC Editor CLI, OpenPLC Runtime v4, and Factory I/O stack readiness",
-          "Create an OpenPLC v4 Ladder project synced with a Factory I/O 3D conveyor scene",
+          "Design a complete Factory I/O sorting cell with operator panel, safety fence, and 4-layer OpenPLC state machine",
           "Upload, live-debug, and capture a Factory I/O screenshot to verify PLC I/O behavior"
         ]
       },
@@ -61,7 +62,6 @@
       },
       "manifest": {
         "interface": {
-          "displayName": "OpenPLC & Factory I/O",
           "shortDescription": "Verify PLC simulations",
           "developerName": "Plugin Agent Team",
           "category": "Developer Tools"

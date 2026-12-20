@@ -22,3 +22,8 @@ Follow these rules whenever designing, compiling, uploading, debugging, or verif
 4. **Credential Safety & Test Cleanup:**
    - Never pass `OPENPLC_USER` or `OPENPLC_PASSWORD` inline in shell commands; store them in `~/.config/openplc-factoryio/config.env` (or `${PLUGIN_DATA}/config.env`).
    - Always release forced tags (`factoryio_tags(action="release")` and `openplc_debug(action="close", releaseForces=true)`) after commissioning tests.
+
+5. **Anti-AI-Slop Design & Safety Discipline (`industrial-design` & `scene-layout-and-safety`):**
+   - Select **only exact prefab names** from `prefab-catalog.json` (`factoryio_catalog`), chain coordinates from a single anchor (`1 m = 8 units`) using `defaultPositionY`, and disambiguate every multi-instance pin with `pinRenames`.
+   - Enclose moving actuators with `Safeguard*` or `LightCurtainEmitter`/`LightCurtainReceiver`, keep `ElectricSwitchboard` and `EmergencyStopButton` outside hazard zones, and choose varied safe topologies (L-cell, U-cell, diverter, mezzanine, AS/RS).
+   - Structure non-trivial PLC logic into Safety/Mode, Sequencer/State Machine, Jam/Fault Timers, and Single-Writer Outputs, and verify every new scene visually via `factoryio_screenshot`.

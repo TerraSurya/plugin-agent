@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,8 +35,10 @@ jobs:
       - name: Build all generated profiles
         run: python3 tools/plugin_builder.py build-all --output-root "$RUNNER_TEMP/plugin-packages"
       - name: Archive preview with modes and hidden manifests
+        if: github.event_name == 'pull_request'
         run: tar -czf "$RUNNER_TEMP/plugin-packages.tar.gz" -C "$RUNNER_TEMP" plugin-packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'pull_request'
         with:
           name: plugin-packages-preview
           path: ${{ runner.temp }}/plugin-packages.tar.gz

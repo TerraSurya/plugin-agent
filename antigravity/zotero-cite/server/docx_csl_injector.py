@@ -1,13 +1,14 @@
-"""OOXML (.docx) Live CSL Citation Field Auditor & Injector (Zotero & Mendeley Dialects).
+"""OOXML (.docx) Live CSL & Native Word Citation Field Auditor & Injector.
 
 Inspects or converts plain-text IEEE bracket citations ([1], [2, 3], [4]–[6]) and
 References sections in Word (.docx) manuscripts into authentic Word complex fields:
   - Zotero dialect:   ` ADDIN ZOTERO_ITEM CSL_CITATION {...} ` + ` ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY `
   - Mendeley dialect: ` ADDIN CSL_CITATION {... "mendeley": {...}} ` + ` ADDIN Mendeley Bibliography CSL_BIBLIOGRAPHY `
+  - Word dialect:     ` CITATION <Tag1> \\l 1033 [\\m <Tag2> ...] ` + ` BIBLIOGRAPHY \\l 1033 ` backed by `customXml/item1.xml` (`b:Sources`)
 
 Preserves run formatting (font, size, bold, italic, color, hanging indent, tabs) and writes
-matching custom document properties (`docProps/custom.xml`) so MS Word, LibreOffice Writer,
-Zotero Word Integration, and Mendeley Cite recognize the document natively.
+matching OOXML parts (`customXml/item1.xml`, `docProps/custom.xml`) so MS Word, WordCraft,
+LibreOffice Writer, Zotero Word Integration, and Mendeley recognize the document natively.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 CP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
 VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+B_NS = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"
+DS_NS = "http://schemas.openxmlformats.org/officeDocument/2006/customXml"
 
 NS = {"w": W_NS}
 
@@ -99,6 +102,121 @@ def expand_citation_numbers(token: str, max_ref: int = 500) -> list[int]:
     return nums
 
 
+def make_word_source_tag(csl: dict[str, Any], num: int) -> str:
+    """Build deterministic Word `b:Source` tag (e.g. `Kumb22_1`, `Pats25_2`)."""
+    dp = (csl.get("issued") or {}).get("date-parts") or []
+    year = str(dp[0][0]) if dp and dp[0] else ""
+    authors = csl.get("author") or []
+    first_fam = ""
+    if authors:
+        first_fam = authors[0].get("family") or authors[0].get("literal") or ""
+    prefix = re.sub(r"[^A-Za-z0-9]", "", first_fam)[:4] or "Ref"
+    return f"{prefix}{year[-2:]}_{num}"
+
+
+_STOP_WORDS_4 = {
+    "with",
+    "from",
+    "that",
+    "this",
+    "into",
+    "over",
+    "upon",
+    "than",
+    "then",
+    "also",
+    "were",
+    "have",
+    "been",
+    "their",
+    "which",
+    "where",
+    "when",
+    "using",
+    "based",
+}
+
+
+def _significant_title_words(title: str) -> list[str]:
+    """Extract ordered unique significant words (>= 4 ASCII letters) from a metadata title."""
+    raw_words = list(dict.fromkeys(re.findall(r"[a-zA-Z]{4,}", (title or "").lower())))
+    sig_words = [w for w in raw_words if w not in _STOP_WORDS_4]
+    if len(sig_words) < 2 and raw_words:
+        return raw_words
+    return sig_words
+
+
+def _extract_metadata_titles_for_audit(
+    zotero_cites: list[str],
+    mendeley_cites: list[str],
+    word_builtin_cites: list[str],
+    custom_item1_bytes: bytes,
+    max_ref: int,
+) -> dict[int, str]:
+    """Extract reference number -> expected title map from CSL_CITATION fields or customXml/item1.xml."""
+    meta_titles: dict[int, str] = {}
+
+    if zotero_cites or mendeley_cites:
+        for instr in zotero_cites + mendeley_cites:
+            brace = instr.find("{")
+            if brace < 0:
+                continue
+            try:
+                payload = json.loads(instr[brace:])
+            except Exception:
+                continue
+            c_items = payload.get("citationItems") or []
+            disp = (
+                (payload.get("properties") or {}).get("plainCitation")
+                or (payload.get("mendeley") or {}).get("plainTextFormattedCitation")
+                or ""
+            )
+            disp_nums = expand_citation_numbers(str(disp), max_ref=max_ref) if disp else []
+            for idx_ci, ci in enumerate(c_items):
+                if not isinstance(ci, dict):
+                    continue
+                num_n: int | None = None
+                if len(disp_nums) == len(c_items):
+                    num_n = disp_nums[idx_ci]
+                else:
+                    ci_id = ci.get("id")
+                    if isinstance(ci_id, int) and not isinstance(ci_id, bool):
+                        num_n = ci_id
+                    elif isinstance(ci_id, str):
+                        m_id = re.search(r"(\d+)$", ci_id)
+                        if m_id:
+                            num_n = int(m_id.group(1))
+                item_data = ci.get("itemData") if isinstance(ci.get("itemData"), dict) else {}
+                title_txt = str(item_data.get("title") or "").strip()
+                if num_n and title_txt and num_n not in meta_titles:
+                    meta_titles[num_n] = title_txt
+        return meta_titles
+
+    if custom_item1_bytes:
+        try:
+            b_root = ET.fromstring(custom_item1_bytes)
+        except Exception:
+            b_root = None
+        if b_root is not None:
+            sources = [el for el in b_root.iter() if el.tag in (f"{{{B_NS}}}Source", "Source")]
+            for idx_src, src_el in enumerate(sources, 1):
+                tag_txt = ""
+                title_txt = ""
+                for child in src_el:
+                    if child.tag in (f"{{{B_NS}}}Tag", "Tag") and child.text:
+                        tag_txt = child.text.strip()
+                    elif child.tag in (f"{{{B_NS}}}Title", "Title") and child.text:
+                        title_txt = child.text.strip()
+                m_suf = re.search(r"_(\d+)$", tag_txt)
+                if not word_builtin_cites and not m_suf:
+                    continue
+                num_n = int(m_suf.group(1)) if m_suf else idx_src
+                if title_txt and num_n not in meta_titles:
+                    meta_titles[num_n] = title_txt
+
+    return meta_titles
+
+
 def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
     """Inspect a .docx file's internal XML for static vs live Zotero/Mendeley/Word citation fields."""
     p = Path(docx_path).expanduser().resolve()
@@ -106,11 +224,17 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
         raise FileNotFoundError(f"DOCX file not found: {p}")
 
     with zipfile.ZipFile(p, "r") as z:
+        names = set(z.namelist())
         xml_bytes = z.read("word/document.xml")
         custom_props_raw = (
             z.read("docProps/custom.xml").decode("utf-8", "ignore")
-            if "docProps/custom.xml" in z.namelist()
+            if "docProps/custom.xml" in names
             else ""
+        )
+        custom_item1_bytes = (
+            z.read("customXml/item1.xml")
+            if "customXml/item1.xml" in names
+            else b""
         )
 
     root = ET.fromstring(xml_bytes)
@@ -148,6 +272,7 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
         s for s in field_instructions
         if "CSL_BIBLIOGRAPHY" in s and "ZOTERO_BIBL" not in s
     ]
+    word_bibs = [s for s in field_instructions if s.startswith("BIBLIOGRAPHY")]
 
     # Paragraph text analysis for IEEE numbering & References section
     paras: list[str] = []
@@ -166,10 +291,13 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
     tail_paras = paras[ref_idx + 1 :] if ref_idx is not None else []
 
     ref_entries: list[int] = []
+    ref_para_map: dict[int, str] = {}
     for txt in tail_paras:
         m = re.match(r"^\[(\d+)\]", txt)
         if m:
-            ref_entries.append(int(m.group(1)))
+            num_val = int(m.group(1))
+            ref_entries.append(num_val)
+            ref_para_map[num_val] = txt
         elif ref_entries:
             # Stop once post-bibliography sections (e.g. Author Biographies) begin
             break
@@ -201,6 +329,54 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
     else:
         mode = "static_plain_text"
 
+    meta_titles = _extract_metadata_titles_for_audit(
+        zotero_cites=zotero_cites,
+        mendeley_cites=mendeley_cites,
+        word_builtin_cites=word_builtin_cites,
+        custom_item1_bytes=custom_item1_bytes,
+        max_ref=max_ref,
+    )
+
+    if mode == "static_plain_text" and not meta_titles:
+        ref_alignment: dict[str, Any] = {
+            "checkedCount": 0,
+            "matchedCount": 0,
+            "isAligned": True,
+            "mismatches": [],
+        }
+    else:
+        checked_count = len(ref_para_map)
+        matched_count = 0
+        mismatches: list[dict[str, Any]] = []
+        for num_n in sorted(ref_para_map):
+            para_txt = ref_para_map[num_n]
+            para_low = para_txt.lower()
+            para_words = set(re.findall(r"[a-zA-Z]{4,}", para_low))
+            exp_title = meta_titles.get(num_n, "")
+            sig_words = _significant_title_words(exp_title)
+            matched_words = [
+                w for w in sig_words
+                if w in para_words or (len(w) >= 6 and w in para_low)
+            ]
+            req = min(2, len(sig_words)) if sig_words else 2
+            if sig_words and len(matched_words) >= req:
+                matched_count += 1
+            else:
+                mismatches.append(
+                    {
+                        "number": num_n,
+                        "expectedTitle": exp_title,
+                        "referenceText": para_txt,
+                        "matchedWords": matched_words,
+                    }
+                )
+        ref_alignment = {
+            "checkedCount": checked_count,
+            "matchedCount": matched_count,
+            "isAligned": checked_count > 0 and matched_count == checked_count and len(mismatches) == 0,
+            "mismatches": mismatches,
+        }
+
     return {
         "file": str(p),
         "citationMode": mode,
@@ -211,6 +387,7 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
             "wordBuiltinCitations": len(word_builtin_cites),
             "zoteroBibliographyFields": len(zotero_bibs),
             "mendeleyBibliographyFields": len(mendeley_bibs),
+            "wordBibliographyFields": len(word_bibs),
             "inTextBracketOccurrences": bracket_occurrences,
             "uniqueCitedNumbers": len(first_appearance),
             "referencesSectionEntries": len(ref_entries),
@@ -222,8 +399,20 @@ def audit_docx_citations(docx_path: str | Path) -> dict[str, Any]:
             "citedButMissingInReferences": missing_in_refs,
             "hasZoteroDocProps": "ZOTERO_PREF" in custom_props_raw,
             "hasMendeleyDocProps": "Mendeley" in custom_props_raw,
+            "referenceTextAlignment": ref_alignment,
         },
     }
+
+
+def _build_word_citation_instruction(
+    numbers: list[int],
+    ref_map: dict[int, dict[str, Any]],
+    lcid: str = "1033",
+) -> str:
+    """Build native Word CITATION field instruction (` CITATION <Tag1> \\l 1033 [\\m <Tag2> ...] `)."""
+    tags = [make_word_source_tag(ref_map[n], n) for n in numbers]
+    extra = "".join(f" \\m {t}" for t in tags[1:])
+    return f" CITATION {tags[0]} \\l {lcid}{extra} "
 
 
 def _build_csl_citation_instruction(
@@ -405,7 +594,6 @@ def _build_custom_xml_props(dialect: str, style_uri: str = "http://www.zotero.or
 
 def _build_word_bibliography_sources_xml(ref_map: dict[int, dict[str, Any]]) -> bytes:
     """Build clean Word `b:Sources` XML (`customXml/item1.xml`) matching our curated references."""
-    B_NS = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         f'<b:Sources SelectedStyle="\\IEEE.XSL" StyleName="IEEE" xmlns:b="{B_NS}" xmlns="{B_NS}">',
@@ -425,10 +613,7 @@ def _build_word_bibliography_sources_xml(ref_map: dict[int, dict[str, Any]]) -> 
         dp = (csl.get("issued") or {}).get("date-parts") or []
         year = str(dp[0][0]) if dp and dp[0] else ""
         authors = csl.get("author") or []
-        first_fam = ""
-        if authors:
-            first_fam = authors[0].get("family") or authors[0].get("literal") or f"Ref{num}"
-        tag = re.sub(r"[^A-Za-z0-9]", "", first_fam)[:4] + year[-2:] + f"_{num}"
+        tag = make_word_source_tag(csl, num)
         stype = "ConferenceProceedings" if csl.get("type") in ("paper-conference", "conferencePaper") else "JournalArticle"
 
         lines.append("<b:Source>")
@@ -449,6 +634,8 @@ def _build_word_bibliography_sources_xml(ref_map: dict[int, dict[str, Any]]) -> 
         if year:
             lines.append(f"<b:Year>{esc(year)}</b:Year>")
         if csl.get("container-title"):
+            if stype == "ConferenceProceedings":
+                lines.append(f"<b:ConferenceName>{esc(csl['container-title'])}</b:ConferenceName>")
             lines.append(f"<b:JournalName>{esc(csl['container-title'])}</b:JournalName>")
         if csl.get("volume"):
             lines.append(f"<b:Volume>{esc(csl['volume'])}</b:Volume>")
@@ -460,9 +647,137 @@ def _build_word_bibliography_sources_xml(ref_map: dict[int, dict[str, Any]]) -> 
             lines.append(f"<b:DOI>{esc(csl['DOI'])}</b:DOI>")
         if csl.get("URL"):
             lines.append(f"<b:URL>{esc(csl['URL'])}</b:URL>")
+        lines.append(f"<b:RefOrder>{num}</b:RefOrder>")
         lines.append("</b:Source>")
     lines.append("</b:Sources>")
     return "\n".join(lines).encode("utf-8")
+
+
+def _ensure_word_bibliography_parts(work_dir: Path, ref_map: dict[int, dict[str, Any]]) -> None:
+    """Ensure `customXml/item1.xml`, `itemProps1.xml`, `item1.xml.rels`, `word/_rels/document.xml.rels`, and `[Content_Types].xml` are present and valid."""
+    custom_xml_dir = work_dir / "customXml"
+    custom_rels_dir = custom_xml_dir / "_rels"
+    custom_rels_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. customXml/item1.xml
+    (custom_xml_dir / "item1.xml").write_bytes(_build_word_bibliography_sources_xml(ref_map))
+
+    # 2. customXml/itemProps1.xml
+    item_props_path = custom_xml_dir / "itemProps1.xml"
+    if not item_props_path.is_file():
+        item_props_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<ds:datastoreItem ds:itemID="{{3315B9A8-2323-4554-B8B2-1234567890AB}}" xmlns:ds="{DS_NS}">'
+            f'<ds:schemaRefs><ds:schemaRef ds:uri="{B_NS}"/></ds:schemaRefs>'
+            "</ds:datastoreItem>"
+        )
+        item_props_path.write_bytes(item_props_xml.encode("utf-8"))
+
+    # 3. customXml/_rels/item1.xml.rels
+    item_rels_path = custom_rels_dir / "item1.xml.rels"
+    props_rel_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps"
+    if item_rels_path.is_file():
+        ET.register_namespace("", REL_NS)
+        ir_root = ET.fromstring(item_rels_path.read_bytes())
+        has_props_rel = any(
+            el.attrib.get("Type") == props_rel_type
+            for el in ir_root.findall(f"{{{REL_NS}}}Relationship")
+        )
+        if not has_props_rel:
+            existing_ids = {el.attrib.get("Id", "") for el in ir_root.findall(f"{{{REL_NS}}}Relationship")}
+            n = 1
+            while f"rId{n}" in existing_ids:
+                n += 1
+            ET.SubElement(
+                ir_root,
+                f"{{{REL_NS}}}Relationship",
+                {"Id": f"rId{n}", "Type": props_rel_type, "Target": "itemProps1.xml"},
+            )
+            item_rels_path.write_bytes(ET.tostring(ir_root, encoding="utf-8", xml_declaration=True))
+    else:
+        item_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<Relationships xmlns="{REL_NS}">'
+            f'<Relationship Id="rId1" Type="{props_rel_type}" Target="itemProps1.xml"/>'
+            "</Relationships>"
+        )
+        item_rels_path.write_bytes(item_rels_xml.encode("utf-8"))
+
+    # 4. word/_rels/document.xml.rels -> ../customXml/item1.xml
+    word_rels_dir = work_dir / "word" / "_rels"
+    word_rels_dir.mkdir(parents=True, exist_ok=True)
+    doc_rels_path = word_rels_dir / "document.xml.rels"
+    custom_xml_rel_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml"
+    ET.register_namespace("", REL_NS)
+    if doc_rels_path.is_file():
+        dr_root = ET.fromstring(doc_rels_path.read_bytes())
+    else:
+        dr_root = ET.Element(f"{{{REL_NS}}}Relationships")
+
+    has_item1_rel = any(
+        el.attrib.get("Type") == custom_xml_rel_type
+        and el.attrib.get("Target", "").replace("\\", "/").endswith("customXml/item1.xml")
+        for el in dr_root.findall(f"{{{REL_NS}}}Relationship")
+    )
+    if not has_item1_rel or not doc_rels_path.is_file():
+        if not has_item1_rel:
+            existing_ids = {el.attrib.get("Id", "") for el in dr_root.findall(f"{{{REL_NS}}}Relationship")}
+            n = 1
+            while f"rId{n}" in existing_ids:
+                n += 1
+            ET.SubElement(
+                dr_root,
+                f"{{{REL_NS}}}Relationship",
+                {"Id": f"rId{n}", "Type": custom_xml_rel_type, "Target": "../customXml/item1.xml"},
+            )
+        doc_rels_path.write_bytes(ET.tostring(dr_root, encoding="utf-8", xml_declaration=True))
+
+    # 5. [Content_Types].xml -> /customXml/item1.xml (application/xml) & /customXml/itemProps1.xml
+    ct_path = work_dir / "[Content_Types].xml"
+    if ct_path.is_file():
+        ET.register_namespace("", CT_NS)
+        ct_root = ET.fromstring(ct_path.read_bytes())
+        defaults = {el.attrib.get("Extension", "").lower() for el in ct_root.findall(f"{{{CT_NS}}}Default")}
+        if "rels" not in defaults:
+            ET.SubElement(
+                ct_root,
+                f"{{{CT_NS}}}Default",
+                {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"},
+            )
+        if "xml" not in defaults:
+            ET.SubElement(
+                ct_root,
+                f"{{{CT_NS}}}Default",
+                {"Extension": "xml", "ContentType": "application/xml"},
+            )
+
+        has_item1_ct = False
+        has_props_ct = False
+        for el in ct_root.findall(f"{{{CT_NS}}}Override"):
+            pn = el.attrib.get("PartName")
+            if pn == "/customXml/item1.xml":
+                has_item1_ct = True
+                el.set("ContentType", "application/xml")
+            elif pn == "/customXml/itemProps1.xml":
+                has_props_ct = True
+                el.set("ContentType", "application/vnd.openxmlformats-officedocument.customXmlProperties+xml")
+
+        if not has_item1_ct:
+            ET.SubElement(
+                ct_root,
+                f"{{{CT_NS}}}Override",
+                {"PartName": "/customXml/item1.xml", "ContentType": "application/xml"},
+            )
+        if not has_props_ct:
+            ET.SubElement(
+                ct_root,
+                f"{{{CT_NS}}}Override",
+                {
+                    "PartName": "/customXml/itemProps1.xml",
+                    "ContentType": "application/vnd.openxmlformats-officedocument.customXmlProperties+xml",
+                },
+            )
+        ct_path.write_bytes(ET.tostring(ct_root, encoding="utf-8", xml_declaration=True))
 
 
 def _ensure_custom_props_registered(work_dir: Path) -> None:
@@ -552,21 +867,22 @@ def inject_docx_csl_fields(
     style_uri: str = "http://www.zotero.org/styles/ieee",
     user_id: str = "0",
 ) -> dict[str, Any]:
-    """Inject live Zotero or Mendeley CSL dynamic Word fields into a .docx manuscript.
+    """Inject live Zotero, Mendeley, or native Word dynamic citation fields into a .docx manuscript.
 
     Args:
         input_docx: Source .docx file containing IEEE bracket citations ([1], [2, 3], etc.).
         output_docx: New target .docx path on a filesystem that supports hard links.
         references: List of reference metadata dicts (1-indexed order or with `number` field).
                     Any missing reference numbers are gracefully parsed from the References text.
-        dialect: `"zotero"` (`ADDIN ZOTERO_ITEM CSL_CITATION` + `ZOTERO_BIBL`) or
-                 `"mendeley"` (`ADDIN CSL_CITATION` + `Mendeley Bibliography CSL_BIBLIOGRAPHY`).
-        style_uri: CSL style URI stored in custom document properties.
+        dialect: `"zotero"` (`ADDIN ZOTERO_ITEM CSL_CITATION` + `ZOTERO_BIBL`),
+                 `"mendeley"` (`ADDIN CSL_CITATION` + `Mendeley Bibliography CSL_BIBLIOGRAPHY`), or
+                 `"word"` (native Word `CITATION <Tag> \\l 1033` + `BIBLIOGRAPHY \\l 1033` + `customXml/item1.xml`).
+        style_uri: CSL style URI stored in custom document properties (for Zotero/Mendeley).
         user_id: Zotero numeric userID (or `"0"` for local user).
     """
     dialect = dialect.lower().strip()
-    if dialect not in ("zotero", "mendeley"):
-        raise ValueError("dialect must be 'zotero' or 'mendeley'")
+    if dialect not in ("zotero", "mendeley", "word"):
+        raise ValueError("dialect must be 'zotero', 'mendeley', or 'word'")
 
     src = Path(input_docx).expanduser().resolve()
     output = Path(output_docx).expanduser()
@@ -590,7 +906,12 @@ def inject_docx_csl_fields(
     ref_map: dict[int, dict[str, Any]] = {}
     if references:
         for idx, item in enumerate(references, 1):
-            num = int(item.get("number") or idx)
+            raw_num = (
+                item.get("number")
+                if (isinstance(item.get("number"), int) and not isinstance(item.get("number"), bool))
+                else item.get("_number")
+            )
+            num = int(raw_num) if (isinstance(raw_num, int) and not isinstance(raw_num, bool)) else idx
             ref_map[num] = normalize_to_csl_item(item, index=num)
 
     with tempfile.TemporaryDirectory(prefix="zotero_cite_docx_") as tmpdir:
@@ -663,9 +984,9 @@ def inject_docx_csl_fields(
         for p in all_paras:
             if id(p) in after_refs_ids or id(p) in bib_para_ids:
                 continue
-            # Skip paragraphs that already contain CSL_CITATION fields
+            # Skip paragraphs that already contain CSL_CITATION or native CITATION fields
             existing_instr = "".join(el.text or "" for el in p.findall(".//w:instrText", NS))
-            if "CSL_CITATION" in existing_instr:
+            if "CSL_CITATION" in existing_instr or "CITATION " in existing_instr:
                 continue
 
             # Walk direct child runs <w:r> of paragraph `p`; coalesce adjacent plain-text runs with identical rPr
@@ -721,14 +1042,20 @@ def inject_docx_csl_fields(
                         nums = expand_citation_numbers(part, max_ref=max_ref)
                         if nums and all(n in ref_map for n in nums):
                             injected_citations += 1
-                            instr = _build_csl_citation_instruction(
-                                numbers=nums,
-                                display_text=part,
-                                ref_map=ref_map,
-                                dialect=dialect,
-                                occurrence_idx=injected_citations,
-                                user_id=user_id,
-                            )
+                            if dialect == "word":
+                                instr = _build_word_citation_instruction(
+                                    numbers=nums,
+                                    ref_map=ref_map,
+                                )
+                            else:
+                                instr = _build_csl_citation_instruction(
+                                    numbers=nums,
+                                    display_text=part,
+                                    ref_map=ref_map,
+                                    dialect=dialect,
+                                    occurrence_idx=injected_citations,
+                                    user_id=user_id,
+                                )
                             new_children.extend(
                                 _make_field_runs(instr, display_text=part, rpr=rpr, lock=lock_fields)
                             )
@@ -741,14 +1068,20 @@ def inject_docx_csl_fields(
             if modified:
                 p[:] = new_children
 
-        # Wrap Bibliography section (`bib_paras`) in a single multi-paragraph CSL_BIBLIOGRAPHY field
+        # Wrap Bibliography section (`bib_paras`) in a single multi-paragraph bibliography complex field
         bib_injected = False
         if bib_paras:
             first_bib = bib_paras[0]
             last_bib = bib_paras[-1]
             existing_bib_instr = "".join(el.text or "" for el in first_bib.findall(".//w:instrText", NS))
-            if "CSL_BIBLIOGRAPHY" not in existing_bib_instr and "ZOTERO_BIBL" not in existing_bib_instr:
-                if dialect == "mendeley":
+            if (
+                "CSL_BIBLIOGRAPHY" not in existing_bib_instr
+                and "ZOTERO_BIBL" not in existing_bib_instr
+                and "BIBLIOGRAPHY" not in existing_bib_instr
+            ):
+                if dialect == "word":
+                    bib_instr = " BIBLIOGRAPHY \\l 1033 "
+                elif dialect == "mendeley":
                     bib_instr = " ADDIN Mendeley Bibliography CSL_BIBLIOGRAPHY "
                 else:
                     bib_instr = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY '
@@ -787,18 +1120,23 @@ def inject_docx_csl_fields(
                     serialized = serialized[: m_ser.end(1)] + missing_ns + serialized[m_ser.end(1) :]
         doc_xml_path.write_bytes(serialized.encode("utf-8"))
 
-        # Update customXml/item1.xml Word bibliography sources if present
+        # Ensure customXml/item1.xml Word bibliography sources & OPC parts
         item1_path = work / "customXml" / "item1.xml"
-        if item1_path.is_file() and ref_map:
+        if dialect == "word":
+            _ensure_word_bibliography_parts(work, ref_map)
+        elif item1_path.is_file() and ref_map:
             existing_item1 = item1_path.read_text(encoding="utf-8", errors="ignore")
             if "Sources" in existing_item1 or "bibliography" in existing_item1:
-                item1_path.write_bytes(_build_word_bibliography_sources_xml(ref_map))
+                _ensure_word_bibliography_parts(work, ref_map)
 
-        # Write docProps/custom.xml and ensure OPC relationships
-        custom_dir = work / "docProps"
-        custom_dir.mkdir(parents=True, exist_ok=True)
-        (custom_dir / "custom.xml").write_bytes(_build_custom_xml_props(dialect=dialect, style_uri=style_uri))
-        _ensure_custom_props_registered(work)
+        # Write docProps/custom.xml (for Zotero/Mendeley) and ensure OPC relationships
+        if dialect in ("zotero", "mendeley"):
+            custom_dir = work / "docProps"
+            custom_dir.mkdir(parents=True, exist_ok=True)
+            (custom_dir / "custom.xml").write_bytes(_build_custom_xml_props(dialect=dialect, style_uri=style_uri))
+            _ensure_custom_props_registered(work)
+        elif (work / "docProps" / "custom.xml").is_file():
+            _ensure_custom_props_registered(work)
 
         with tempfile.TemporaryDirectory(prefix=".zotero-cite-", dir=dst.parent) as output_dir:
             tmp_out = Path(output_dir) / "out.docx"
