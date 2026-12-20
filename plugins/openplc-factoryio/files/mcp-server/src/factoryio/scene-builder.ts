@@ -38,6 +38,10 @@ export interface SceneBuildSpec {
   readCoils?: boolean
   readHoldingRegisters?: boolean
   scaleFactor?: number
+  camera?: {
+    position: { x: number; y: number; z: number }
+    pivot: { x: number; y: number; z: number }
+  }
 }
 
 const xmlParser = new XMLParser({
@@ -161,6 +165,8 @@ function buildObjectXmlFromCatalog(
   xml = xml.replace(/(<Proxy\b[^>]*\bKey=")[^"]+(")/, `$1${newProxyKey}$2`)
   xml = xml.replace(/<Position\b[^/]*\/>/, `<Position X="${spec.position.x}" Y="${y}" Z="${spec.position.z}" />`)
   xml = xml.replace(/<Rotation\b[^/]*\/>/, `<Rotation X="${t.rot.X}" Y="${t.rot.Y}" Z="${t.rot.Z}" W="${t.rot.W}" />`)
+  xml = xml.replace(/<FineRotation>[^<]*<\/FineRotation>/, '<FineRotation>0</FineRotation>')
+  xml = xml.replace(/<FinePosition>[^<]*<\/FinePosition>/, '<FinePosition>0</FinePosition>')
   xml = xml.replace(/<Forward\b[^/]*\/>/, `<Forward X="${t.fwd.X}" Y="${t.fwd.Y}" Z="${t.fwd.Z}" />`)
   xml = xml.replace(/<Up\b[^/]*\/>/, `<Up X="${t.up.X}" Y="${t.up.Y}" Z="${t.up.Z}" />`)
   xml = xml.replace(/<Right\b[^/]*\/>/, `<Right X="${t.right.X}" Y="${t.right.Y}" Z="${t.right.Z}" />`)
@@ -194,13 +200,25 @@ function buildObjectXmlFromCatalog(
 function buildModbusClientBody(
   bindings: ModbusBindingSpec[],
   pinLookup: Map<string, string>,
+  duplicatePins: Set<string>,
   spec: Pick<SceneBuildSpec, 'pointIoOffset' | 'readCoils' | 'readHoldingRegisters' | 'scaleFactor'>,
 ): string {
   const counts = { BitInput: 0, BitOutput: 0, NumericInput: 0, NumericOutput: 0 }
+  const seenSlots = new Set<string>()
   const lines: string[] = []
 
   const sorted = [...bindings].sort((a, b) => a.index - b.index)
   for (const b of sorted) {
+    const slotKey = `${b.kind}:${b.index}`
+    if (seenSlots.has(slotKey)) {
+      throw new Error(`Duplicate Modbus binding slot "${b.kind}${b.index}". Each kind+index slot must be unique.`)
+    }
+    seenSlots.add(slotKey)
+    if (duplicatePins.has(b.pinName)) {
+      throw new Error(
+        `Modbus binding references ambiguous pin "${b.pinName}" (present on multiple objects). Disambiguate with pinRenames.`,
+      )
+    }
     const key = pinLookup.get(b.pinName)
     if (!key) {
       throw new Error(`Modbus binding references unknown pin "${b.pinName}". Available pins: ${[...pinLookup.keys()].join(', ')}`)
@@ -304,26 +322,50 @@ export function buildAndWriteScene(
   }
 
   const pinLookup = new Map<string, string>()
+  const duplicatePins = new Set<string>()
   for (const p of allPins) {
+    if (pinLookup.has(p.name)) {
+      duplicatePins.add(p.name)
+    }
     pinLookup.set(p.name, p.key)
   }
 
-  const modbusBody = buildModbusClientBody(spec.modbusBindings ?? [], pinLookup, spec)
+  const modbusBody = buildModbusClientBody(spec.modbusBindings ?? [], pinLookup, duplicatePins, spec)
   const driversXml = DEFAULT_DRIVERS_HEADER.replace('__MODBUS_CLIENT_BODY__', modbusBody)
 
-  let cameraXml = baseCameraXml
+  let cameraXml = spec.camera ? undefined : baseCameraXml
   if (!cameraXml) {
-    // Object coordinates are in 0.125m (1/8m) voxel units; Camera positions are in meters.
-    const count = Math.max(spec.objects.length, 1)
-    const avgX = spec.objects.reduce((s, o) => s + o.position.x, 0) / count
-    const avgY = spec.objects.reduce((s, o) => s + (o.position.y ?? 2), 0) / count
-    const avgZ = spec.objects.reduce((s, o) => s + o.position.z, 0) / count
-    const pivotX = +(avgX * 0.125).toFixed(3)
-    const pivotY = +(avgY * 0.125 + 0.4).toFixed(3)
-    const pivotZ = +(avgZ * 0.125).toFixed(3)
-    const camX = +(pivotX - 3.5).toFixed(3)
-    const camY = +(pivotY + 2.0).toFixed(3)
-    const camZ = +(pivotZ + 3.5).toFixed(3)
+    let camX: number
+    let camY: number
+    let camZ: number
+    let pivotX: number
+    let pivotY: number
+    let pivotZ: number
+    if (spec.camera) {
+      camX = +spec.camera.position.x.toFixed(3)
+      camY = +spec.camera.position.y.toFixed(3)
+      camZ = +spec.camera.position.z.toFixed(3)
+      pivotX = +spec.camera.pivot.x.toFixed(3)
+      pivotY = +spec.camera.pivot.y.toFixed(3)
+      pivotZ = +spec.camera.pivot.z.toFixed(3)
+    } else {
+      // Object coordinates are in 0.125m (1/8m) voxel units; Camera positions are in meters.
+      const xs = spec.objects.map((o) => o.position.x)
+      const ys = spec.objects.map((o) => o.position.y ?? 2)
+      const zs = spec.objects.map((o) => o.position.z)
+      const minX = xs.length ? Math.min(...xs) : 0
+      const maxX = xs.length ? Math.max(...xs) : 0
+      const maxY = ys.length ? Math.max(...ys) : 2
+      const minZ = zs.length ? Math.min(...zs) : 0
+      const maxZ = zs.length ? Math.max(...zs) : 0
+      const spanMeters = Math.max((maxX - minX) * 0.125, (maxZ - minZ) * 0.125, 4.0)
+      pivotX = +(((minX + maxX) / 2) * 0.125).toFixed(3)
+      pivotY = +((maxY * 0.5) * 0.125 + 0.4).toFixed(3)
+      pivotZ = +(((minZ + maxZ) / 2) * 0.125).toFixed(3)
+      camX = +(pivotX - spanMeters * 0.75).toFixed(3)
+      camY = +(pivotY + spanMeters * 0.55 + 1.0).toFixed(3)
+      camZ = +(pivotZ + spanMeters * 0.75).toFixed(3)
+    }
     cameraXml = [
       `  <Camera>`,
       `    <CameraPosition Name="Camera 0" Type="OrbitCamera">`,

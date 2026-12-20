@@ -211,3 +211,50 @@ test('buildAndWriteScene clears UseForcedValue when clearForcedValues is true', 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('buildAndWriteScene rejects ambiguous pin names, duplicate Modbus slots, and applies custom camera + FineRotation reset', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fio-guard-test-'))
+  try {
+    const dupPinPath = join(dir, 'dup-pin.factoryio')
+    assert.throws(
+      () =>
+        buildAndWriteScene(dupPinPath, {
+          objects: [
+            { prefabName: 'RollerConveyor4M', position: { x: 240, z: 120 }, yaw: 0 },
+            { prefabName: 'RollerConveyor4M', position: { x: 240, z: 152 }, yaw: 0 },
+          ],
+          modbusBindings: [{ kind: 'BitOutput', index: 0, pinName: 'Conveyor' }],
+        }),
+      /ambiguous pin "Conveyor"/,
+    )
+
+    const dupSlotPath = join(dir, 'dup-slot.factoryio')
+    assert.throws(
+      () =>
+        buildAndWriteScene(dupSlotPath, {
+          objects: [
+            { prefabName: 'RollerConveyor4M', position: { x: 240, z: 120 }, yaw: 0, pinRenames: { Conveyor: 'Conv_A' } },
+            { prefabName: 'RollerConveyor4M', position: { x: 240, z: 152 }, yaw: 0, pinRenames: { Conveyor: 'Conv_B' } },
+          ],
+          modbusBindings: [
+            { kind: 'BitOutput', index: 0, pinName: 'Conv_A' },
+            { kind: 'BitOutput', index: 0, pinName: 'Conv_B' },
+          ],
+        }),
+      /Duplicate Modbus binding slot "BitOutput0"/,
+    )
+
+    const camPath = join(dir, 'custom-cam.factoryio')
+    buildAndWriteScene(camPath, {
+      objects: [{ prefabName: 'RollerConveyor4M', position: { x: 240, z: 120 }, yaw: 90, pinRenames: { Conveyor: 'Conv_Main' } }],
+      modbusBindings: [{ kind: 'BitOutput', index: 0, pinName: 'Conv_Main' }],
+      camera: { position: { x: 10, y: 6, z: 12 }, pivot: { x: 30, y: 1, z: 15 } },
+    })
+    const xml = readFileSync(camPath, 'utf-8')
+    assert.match(xml, /<CameraPosition X="10" Y="6" Z="12" \/>/)
+    assert.match(xml, /<PivotPosition X="30" Y="1" Z="15" \/>/)
+    assert.match(xml, /<FineRotation>0<\/FineRotation>/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

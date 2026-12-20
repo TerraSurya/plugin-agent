@@ -33,7 +33,26 @@ plugin/
 
 Like Antigravity's built-in **Swarm** plugin, `orchestra_board` registers a read-only web UI sidecar (`orchestra-ui-sidecar`) with `SIDECAR_UI_ENTRYPOINT_AUX_PANE` and `show_in_toolbar: true`. Once the plugin is enabled, open **Orchestra** from the conversation `+` menu, the header toolbar shortcut icon, or via a `[Orchestra](sidecar://orchestra-platform/orchestra_board/)` pill in chat.
 
-### Installing / Enabling in Antigravity
+### Installing from a different checkout
+
+From the `antigravity/orchestra-platform` directory in the checkout you want Antigravity to run:
+
+```bash
+uv sync --locked
+output="$(mktemp -d)/orchestra-platform"
+uv run --locked python scripts/render_antigravity_plugin.py "$output"
+agy plugin validate "$output" --strict
+agy plugin install "$output"
+```
+
+The generated MCP and sidecar configurations use the same project's Python environment and Orchestra configuration. The renderer uses `ORCHESTRA_CONFIG` when set, then `~/.local/share/orchestra-platform/config.toml`. Pass `--config /path/to/config.toml` to select a different existing file. The plugin uses the data directory and database referenced by that configuration. Use absolute or home-relative paths for the configured data directory and repository roots so both processes can start from any working directory.
+
+For profiles using a custom installed ID such as `pg-orchestra-platform`, pass `--plugin-id pg-orchestra-platform` to the renderer. The rendered manifest and conversation sidecar link use that ID. Use the same ID on subsequent installs to keep the MCP namespace consistent.
+
+If the checkout moves, run `uv sync --locked --reinstall-package orchestra-platform` from its new location, render to a fresh output directory, and reinstall the plugin. Repeat rendering and installation if the configuration file, data directory, or allowed repository roots change, so the sidecar's read permissions match the new settings.
+
+### Existing native installation
+
 
 1. Validate the plugin manifest, MCP config, rules, and skills:
    ```bash

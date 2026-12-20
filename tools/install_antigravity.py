@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Install, list, update, or uninstall plugins in the Antigravity profile."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from plugin_builder import build_plugin, identifier, read_json, write_json
+
+
+def installed_plugins() -> dict:
+    result = subprocess.check_output(["agy", "plugin", "list", "--json"], text=True)
+    return {entry["name"]: entry for entry in json.loads(result)}
+
+
+def list_plugins(installed: dict) -> None:
+    entries = []
+    for entry in installed.values():
+        manifest = Path(entry["path"]) / "plugin.json"
+        display_name = read_json(manifest).get("displayName") if manifest.is_file() else None
+        entries.append({**entry, "displayName": display_name})
+    print(json.dumps(entries, indent=2, ensure_ascii=False))
+
+
+def uninstall(plugin_id: str, installed: dict, dry_run: bool) -> None:
+    if plugin_id not in installed:
+        print(f"{plugin_id} is already absent.")
+        return
+    if dry_run:
+        print(f"Ready to uninstall {plugin_id}.")
+        return
+    subprocess.run(["agy", "plugin", "uninstall", plugin_id], check=True)
+    if plugin_id in installed_plugins():
+        raise ValueError(f"Antigravity still lists {plugin_id} after uninstalling")
+
+
+def install_package(source_id: str, plugin_id: str, installed: dict, *, update: bool, dry_run: bool) -> None:
+    previous = installed.get(plugin_id)
+    if update:
+        if previous is None:
+            raise ValueError(f"{plugin_id} is not installed")
+        marker = Path(previous["path"]) / ".plugin-build.json"
+        if not marker.is_file() or read_json(marker) != {"plugin": source_id, "target": "antigravity"}:
+            raise ValueError(f"{plugin_id} was not installed from the {source_id} Antigravity package")
+    elif previous is not None:
+        print(f"{plugin_id} is already installed at {previous['path']}.")
+        return
+    elif source_id in installed:
+        raise ValueError(f"{source_id} is already installed under its canonical ID")
+
+    root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="plugin-agent-antigravity-") as stage:
+        package = build_plugin(root, source_id, "antigravity", Path(stage))
+        manifest_file = package / "plugin.json"
+        manifest = read_json(manifest_file)
+        if manifest["name"] != plugin_id:
+            manifest["name"] = plugin_id
+            write_json(manifest_file, manifest)
+        subprocess.run(["agy", "plugin", "validate", str(package), "--strict"], check=True)
+
+        if dry_run:
+            action = "update" if update else "install"
+            print(f"Ready to {action} {plugin_id} ({manifest.get('displayName', plugin_id)}).")
+            return
+        subprocess.run(["agy", "plugin", "install", str(package)], check=True)
+        current = installed_plugins().get(plugin_id)
+        if current is None:
+            raise ValueError(f"Antigravity did not list {plugin_id} after installing")
+        installed_manifest = read_json(Path(current["path"]) / "plugin.json")
+        if installed_manifest != manifest:
+            raise ValueError(f"Installed manifest for {plugin_id} differs from the generated package")
+        if previous is not None and current["enabled"] != previous["enabled"]:
+            raise ValueError(f"Antigravity changed the enabled state of {plugin_id} during update")
+        action = "Updated" if update else "Installed"
+        print(f"{action} {plugin_id} at {current['path']}.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plugin", nargs="?", help="Canonical source ID, or installed ID when uninstalling")
+    parser.add_argument("--action", choices=("install", "list", "update", "uninstall"), default="install")
+    parser.add_argument("--plugin-id", help="Use this manifest ID when installing or updating")
+    parser.add_argument("--dry-run", action="store_true", help="Preview without changing the profile")
+    args = parser.parse_args()
+    if args.action == "list" and (args.plugin or args.plugin_id or args.dry_run):
+        parser.error("list takes no plugin, plugin ID, or dry-run option")
+    if args.action != "list" and args.plugin is None:
+        parser.error(f"{args.action} requires a plugin ID")
+    if args.action == "uninstall" and args.plugin_id is not None:
+        parser.error("pass the installed ID as the plugin argument when uninstalling")
+
+    try:
+        installed = installed_plugins()
+        if args.action == "list":
+            list_plugins(installed)
+        elif args.action == "uninstall":
+            uninstall(identifier(args.plugin), installed, args.dry_run)
+        else:
+            source_id = identifier(args.plugin)
+            plugin_id = identifier(args.plugin_id) if args.plugin_id is not None else source_id
+            install_package(source_id, plugin_id, installed, update=args.action == "update", dry_run=args.dry_run)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"Antigravity {args.action} failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

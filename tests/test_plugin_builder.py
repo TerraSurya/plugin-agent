@@ -55,6 +55,40 @@ class BuilderTests(unittest.TestCase):
                          {"first", "second"})
         self.assertFalse((generated / "antigravity/zotero-cite").exists())
 
+    def test_artcraft_packages_keep_names_and_mcp_isolated(self):
+        for app, title in (
+            ("wordcraft", "WordCraft"), ("deckcraft", "DeckCraft"),
+            ("pdfcraft", "PDFCraft"), ("gridcraft", "GridCraft"),
+        ):
+            plugin_id = f"artcraft-{app}"
+            with self.subTest(app=app):
+                package = build_plugin(REPO, plugin_id, "antigravity", self.root / "artcraft")
+                manifest = json.loads((package / "plugin.json").read_text())
+                self.assertEqual(manifest["name"], plugin_id)
+                self.assertEqual(manifest["displayName"], f"PA - ArtCraft - {title}")
+                self.assertEqual([p.name for p in (package / "skills").iterdir()], [plugin_id])
+                servers = json.loads((package / "mcp_config.json").read_text())["mcpServers"]
+                self.assertEqual(list(servers), ["mcp"])
+                self.assertEqual(
+                    {variable["name"] for variable in servers["mcp"]["variables"]},
+                    {"ARTCRAFT_READ_ROOT", "ARTCRAFT_WRITE_ROOT"},
+                )
+
+    def test_display_name_reaches_catalog_and_supported_bundle_interfaces(self):
+        init_plugin(self.root, "branded", ["antigravity", "codex-local", "claude-code"], "PA - Sample - Tool")
+        output = self.root / "labels"
+        antigravity = build_plugin(self.root, "branded", "antigravity", output)
+        codex = build_plugin(self.root, "branded", "codex-local", output)
+        claude = build_plugin(self.root, "branded", "claude-code", output)
+        claude_manifest = json.loads((claude / ".claude-plugin/plugin.json").read_text())
+        self.assertEqual(claude_manifest["displayName"], "PA - Sample - Tool")
+        self.assertEqual(json.loads((antigravity / "plugin.json").read_text())["displayName"],
+                         "PA - Sample - Tool")
+        extension = json.loads((codex / "plugin.json").read_text())["extensions"]["com.openai"]
+        self.assertEqual(extension["interface"]["displayName"], "PA - Sample - Tool")
+        branded = next(entry for entry in catalog(self.root)["plugins"] if entry["name"] == "branded")
+        self.assertEqual(branded["displayName"], "PA - Sample - Tool")
+
     def test_common_content_and_target_changes(self):
         self.write("variants/local/skills/sample/append.md", "Local workflow.")
         self.write("variants/claude-code/skills/sample/frontmatter.json",
