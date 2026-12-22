@@ -18,12 +18,20 @@ The Antigravity Meta Builder still exposes the platform inventory and audit comm
   4. Open a Pull Request targeting `main` using the repository PR template: `gh pr create --base main --template PULL_REQUEST_TEMPLATE.md`
   5. Request review/merge; only run `gh pr merge` after checks pass and approval is given. See `CONTRIBUTING.md` for full details.
 
-## GitHub Discussions, Labels & Issue Types
+## GitHub Discussions, Labels, Issue Types & Issue Fields
 
 - **Mandatory Native Issue Type:** Every Issue MUST have its native GitHub Issue Type set (`Bug`, `Feature`, or `Task`). When creating an issue from the CLI or API, immediately set its type:
   ```bash
   gh api repos/TerraSurya/plugin-agent/issues/<number> -X PATCH -f type=<Bug|Feature|Task>
   ```
+- **Mandatory Account Issue Fields (`Priority` & `Effort`):** Account-level Issue Fields are shared across all `TerraSurya` repositories (and linked into Project #1). Every new Issue MUST set:
+  - **`Priority`:** `Critical`, `High`, `Medium`, or `Low`
+  - **`Effort`:** `XS` (`< 2 hours`), `S` (`<= 1 day`), `M` (`2-3 days`), `L` (`1 week`), or `XL` (`> 1 week` — split into sub-issues)
+  - Query `fieldId` and `singleSelectOptionId` from `repository(owner: "TerraSurya", name: "plugin-agent").issueFields`, then apply via GraphQL `setIssueFieldValue` (works per-field without clearing unrelated fields):
+    ```bash
+    gh api graphql -f query='mutation { setIssueFieldValue(input: { issueId: "<ISSUE_NODE_ID>", issueFields: [ { fieldId: "<PRIORITY_FIELD_ID>", singleSelectOptionId: "<PRIORITY_OPT_ID>" }, { fieldId: "<EFFORT_FIELD_ID>", singleSelectOptionId: "<EFFORT_OPT_ID>" } ] }) { issue { number } } }'
+    ```
+  - Do not recreate `Priority` as a Project-only field or as `priority:*` labels.
 - **Use Existing Labels Only (Discussions, Issues, PRs):** Always check `gh label list --repo TerraSurya/plugin-agent` first and attach **only** labels that already exist in the repository.
 - **Discussions Labeling:** Discussions should rely on existing repository labels (attached via GitHub GraphQL `addLabelsToLabelable`) rather than ad-hoc title tags or creating new discussion categories.
 - **Never Create Labels Unilaterally:** Never run `gh label create` without explicit owner approval. If a relevant label does not exist yet:
