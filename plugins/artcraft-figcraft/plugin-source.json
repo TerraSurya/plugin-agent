@@ -1,0 +1,94 @@
+{
+  "name": "artcraft-figcraft",
+  "displayName": "PA - ArtCraft - FigCraft",
+  "version": "0.1.0",
+  "description": "Design, inspect, audit, prototype, and hand off .figcraft and .fig interface files with FigCraft.",
+  "targets": {
+    "antigravity": {
+      "capabilities": [
+        "UI/UX design, design systems (variables, styles, components, variants), and auto-layout authoring in .figcraft and .fig files",
+        "Design auditing, visual screenshot review, prototyping, multi-format export, and design-to-code handoff with Code Connect"
+      ],
+      "prerequisites": [
+        "figcraft-cli installed on the Antigravity executor",
+        "Two existing directories for read and write access"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "figcraft-cli",
+          "args": [
+            "mcp",
+            "--when-closed",
+            "headless",
+            "--automation-read-root",
+            "${ARTCRAFT_READ_ROOT}",
+            "--automation-write-root",
+            "${ARTCRAFT_WRITE_ROOT}"
+          ],
+          "variables": [
+            {
+              "name": "ARTCRAFT_READ_ROOT",
+              "title": "Read folder",
+              "description": "Absolute path to an existing directory containing source files (.fig, .figcraft, .sketch, .xd, .svg, images)."
+            },
+            {
+              "name": "ARTCRAFT_WRITE_ROOT",
+              "title": "Write folder",
+              "description": "Absolute path to an existing directory for saved .figcraft working copies, .fig exports, and rendered assets."
+            }
+          ]
+        }
+      },
+      "manifest": {
+        "suggestedPrompts": [
+          "Inspect this .fig file, summarize its pages/tokens/components, and save a lossless .figcraft working copy",
+          "Set up a Light/Dark variable design system, button variants, and an auto-layout screen, then run design.audit and screenshot",
+          "Extract design_context, component_mappings, and assets from the selected frame to implement it in code and verify with compare_design"
+        ]
+      }
+    },
+    "codex-local": {
+      "capabilities": [
+        "UI/UX design, design systems, and auto-layout authoring in .figcraft and .fig files via local figcraft-cli MCP",
+        "Design auditing, visual screenshot review, prototyping, multi-format export, and design-to-code handoff with Code Connect"
+      ],
+      "prerequisites": [
+        "figcraft-cli installed on the Codex executor PATH",
+        "Optional ARTCRAFT_READ_ROOT and ARTCRAFT_WRITE_ROOT environment variables (defaults to ~/Documents/ArtCraft/Agents if present, else current working directory)"
+      ],
+      "mcp": {
+        "figcraft": {
+          "type": "stdio",
+          "command": "/bin/sh",
+          "args": [
+            "${PLUGIN_ROOT}/scripts/run-figcraft-codex.sh"
+          ]
+        }
+      },
+      "manifest": {
+        "interface": {
+          "shortDescription": "Design & handoff .fig files",
+          "developerName": "Plugin Agent Team",
+          "category": "Design"
+        }
+      }
+    },
+    "chatgpt-web": {
+      "capabilities": [
+        "Single-file .fig/.figcraft architecture and design system specification workflows",
+        "Design review checklists, figcraft-cli command scripting, and design-to-code handoff guidance"
+      ],
+      "prerequisites": [
+        "Portable skill package for ChatGPT web; use the codex-local or Antigravity package when live figcraft-cli MCP execution is needed"
+      ],
+      "manifest": {
+        "interface": {
+          "shortDescription": "Design & handoff .fig files",
+          "developerName": "Plugin Agent Team",
+          "category": "Design"
+        }
+      }
+    }
+  }
+}
