@@ -57,8 +57,23 @@ Run the relevant checks before pushing:
   ```
 - **Plugin unit tests** for any modified plugin under `antigravity/`, `codex/`, `opencode/`, or `claude-code/`.
 
-## 4. Pull Request & Issue Standards
+## 4. Pull Request, Issue & Discussion Standards
 
 - Use `.github/PULL_REQUEST_TEMPLATE.md` for every PR and link related issues (`Closes #<number>`).
-- Use `.github/ISSUE_TEMPLATE/` when reporting bugs or proposing features.
+- Use `.github/ISSUE_TEMPLATE/` when reporting bugs, proposing features, planning tasks, or drafting RFCs.
 - Keep PRs focused; avoid mixing unrelated changes or committing temporary artifacts.
+
+### Native Issue Types (Required)
+
+Every Issue must have one of the repository's enabled native GitHub Issue Types: **`Bug`**, **`Feature`**, or **`Task`**.
+- Issues created via `.github/ISSUE_TEMPLATE/*.yml` set the type automatically.
+- Issues created via `gh` CLI or API must immediately set the type:
+  ```bash
+  gh api repos/TerraSurya/plugin-agent/issues/<number> -X PATCH -f type=<Bug|Feature|Task>
+  ```
+
+### Discussions & Label Policy
+
+- **Check existing labels first:** Run `gh label list --repo TerraSurya/plugin-agent` before labeling any Discussion, Issue, or PR.
+- **Existing labels only:** Attach only labels that already exist in the repository. Discussions should use existing repository labels (rather than ad-hoc tags or creating new discussion categories).
+- **Propose before creating new labels:** Never create a new label unilaterally (`gh label create`). If a relevant label does not exist, apply the closest existing label and **propose the new label** (`name`, `description`, `color`, and rationale) to the repository owner for approval first.
