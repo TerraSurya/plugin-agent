@@ -54,12 +54,12 @@ Untuk Meta Builder yang terpasang, arahkan MCP ke checkout tepercaya. Tentukan p
 
 Pilih plugin sesuai file yang dikerjakan. Semua paket memakai executable lokal yang sudah terpasang.
 
-| Paket | Nama di Antigravity | Penggunaan |
-| --- | --- | --- |
-| `artcraft-wordcraft` | PA - ArtCraft - WordCraft | DOCX, gaya, tabel, dan render halaman |
-| `artcraft-deckcraft` | PA - ArtCraft - DeckCraft | PPTX, deck, tata letak, dan render slide |
-| `artcraft-pdfcraft` | PA - ArtCraft - PDFCraft | PDF, ekstraksi, penggabungan, dan pemeriksaan halaman |
-| `artcraft-gridcraft` | PA - ArtCraft - GridCraft | XLSX, CSV, sel, rumus, dan tabel |
+| Paket | Nama di Antigravity | Skill | Penggunaan |
+| --- | --- | --- | --- |
+| `artcraft-wordcraft` | PA - ArtCraft - WordCraft | `artcraft-wordcraft`, `wordcraft-document-craft`, `wordcraft-review-and-redline` | DOCX, gaya, tabel, redline/mail-merge, dan render halaman |
+| `artcraft-deckcraft` | PA - ArtCraft - DeckCraft | `artcraft-deckcraft`, `deckcraft-slide-design` | PPTX, deck, master/tema, animasi/transisi, dan render slide |
+| `artcraft-pdfcraft` | PA - ArtCraft - PDFCraft | `artcraft-pdfcraft`, `pdfcraft-redaction-and-compliance`, `pdfcraft-forms-ocr-and-batch` | PDF, redaksi terverifikasi, PDF/A & PDF/UA, form, OCR, dan batch |
+| `artcraft-gridcraft` | PA - ArtCraft - GridCraft | `artcraft-gridcraft`, `gridcraft-modeling-and-formulas`, `gridcraft-analysis-and-charts` | XLSX, CSV, rumus dinamis, tabel, pivot/chart, dan layout cetak |
 
 Contoh pemasangan WordCraft dari root repositori:
 
@@ -72,7 +72,7 @@ Ganti ID paket untuk memasang aplikasi lain. Untuk memasang semuanya, ulangi per
 
 CLI yang dipakai pada pengujian adalah WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, dan GridCraft 0.20.0. GridCraft memerlukan Linux dan Bubblewrap. Di dalam sesi GridCraft, `/input` memetakan folder baca dan `/output` memetakan folder tulis. Gunakan folder hasil terpisah jika file sumber harus tetap terlindungi dari penulisan. Bubblewrap membatasi filesystem dan jaringan untuk proses GridCraft. [Panduan plugin Antigravity](https://antigravity.google/docs/build-plugins/#mcp-servers) · [Panduan CLI GridCraft](https://github.com/storytold/gridcraft/blob/main/docs/cli.md)
 
-Untuk menambah aplikasi ArtCraft, buat satu sumber langsung di `plugins/` dengan ID stabil `artcraft-<app>`, nama tampil `PA - ArtCraft - <App>`, dan skill dengan deskripsi yang menyebut format serta tugasnya. Uji perintah MCP dan batas akses folder pada versi CLI yang didukung sebelum memasukkan aplikasi ke katalog.
+Untuk menambah aplikasi ArtCraft, buat satu sumber langsung di `plugins/` dengan ID stabil `artcraft-<app>`, nama tampil `PA - ArtCraft - <App>`, satu skill inti `artcraft-<app>` (disiplin MCP, batas folder, dan verifikasi), serta skill spesialis atau `references/` opsional sesuai kompleksitas workflow aplikasinya. Uji perintah MCP dan batas akses folder pada versi CLI yang didukung sebelum memasukkan aplikasi ke katalog.
 
 ## Jalur kompatibilitas
 
