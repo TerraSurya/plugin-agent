@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -59,6 +60,7 @@ class BuilderTests(unittest.TestCase):
         for app, title in (
             ("wordcraft", "WordCraft"), ("deckcraft", "DeckCraft"),
             ("pdfcraft", "PDFCraft"), ("gridcraft", "GridCraft"),
+            ("figcraft", "FigCraft"),
         ):
             plugin_id = f"artcraft-{app}"
             with self.subTest(app=app):
@@ -73,6 +75,67 @@ class BuilderTests(unittest.TestCase):
                     {variable["name"] for variable in servers["mcp"]["variables"]},
                     {"ARTCRAFT_READ_ROOT", "ARTCRAFT_WRITE_ROOT"},
                 )
+
+    def test_artcraft_figcraft_supports_codex_local_and_chatgpt_web(self):
+        output = self.root / "figcraft-targets"
+        codex_pkg = build_plugin(REPO, "artcraft-figcraft", "codex-local", output)
+        codex_manifest = json.loads((codex_pkg / "plugin.json").read_text())
+        codex_ext = codex_manifest["extensions"]["com.openai"]
+        self.assertEqual(codex_ext["interface"]["displayName"], "PA - ArtCraft - FigCraft")
+        self.assertLessEqual(len(codex_ext["interface"]["shortDescription"]), 30)
+        self.assertTrue(codex_ext["requires_local_executor"])
+        codex_mcp = json.loads((codex_pkg / "mcp.json").read_text())["mcpServers"]
+        self.assertEqual(list(codex_mcp), ["figcraft"])
+        self.assertEqual(codex_mcp["figcraft"]["type"], "stdio")
+        self.assertEqual(codex_mcp["figcraft"]["args"], ["${PLUGIN_ROOT}/scripts/run-figcraft-codex.sh"])
+        launcher = codex_pkg / "scripts/run-figcraft-codex.sh"
+        self.assertTrue(launcher.is_file())
+        self.assertTrue(os.stat(launcher).st_mode & 0o111)
+        skill_dir = codex_pkg / "skills/artcraft-figcraft"
+        self.assertTrue((skill_dir / "SKILL.md").is_file())
+        for ref in (
+            "single-file-architecture.md",
+            "design-system-and-authoring.md",
+            "design-to-code-and-handoff.md",
+        ):
+            self.assertTrue((skill_dir / "references" / ref).is_file())
+
+        stub_bin = self.root / "stub-bin"
+        stub_bin.mkdir()
+        stub_cli = stub_bin / "figcraft-cli"
+        stub_cli.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+        stub_cli.chmod(0o755)
+        read_dir = self.root / "read"
+        write_dir = self.root / "write"
+        read_dir.mkdir()
+        write_dir.mkdir()
+        base_env = {"PATH": f"{stub_bin}:{os.defpath}", "HOME": str(self.root)}
+        ok_proc = subprocess.run(
+            ["/bin/sh", str(launcher)],
+            env=base_env | {"ARTCRAFT_READ_ROOT": str(read_dir), "ARTCRAFT_WRITE_ROOT": str(write_dir)},
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        self.assertEqual(
+            ok_proc.stdout.splitlines(),
+            ["mcp", "--when-closed", "headless",
+             "--automation-read-root", str(read_dir),
+             "--automation-write-root", str(write_dir)],
+        )
+        bad_proc = subprocess.run(
+            ["/bin/sh", str(launcher)],
+            env=base_env | {"ARTCRAFT_READ_ROOT": "relative/path", "ARTCRAFT_WRITE_ROOT": str(write_dir)},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(bad_proc.returncode, 2)
+
+        web_pkg = build_plugin(REPO, "artcraft-figcraft", "chatgpt-web", output)
+        web_manifest = json.loads((web_pkg / "plugin.json").read_text())
+        web_ext = web_manifest["extensions"]["com.openai"]
+        self.assertEqual(web_ext["interface"]["displayName"], "PA - ArtCraft - FigCraft")
+        self.assertNotIn("requires_local_executor", web_ext)
+        self.assertFalse((web_pkg / "mcp.json").exists())
+        self.assertTrue((web_pkg / "README.md").is_file())
+        self.assertIn("ChatGPT Web", (web_pkg / "skills/artcraft-figcraft/SKILL.md").read_text(encoding="utf-8"))
 
     def test_display_name_reaches_catalog_and_supported_bundle_interfaces(self):
         init_plugin(self.root, "branded", ["antigravity", "codex-local", "claude-code"], "PA - Sample - Tool")
