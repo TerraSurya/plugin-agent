@@ -28,7 +28,7 @@ from orchestra_platform.models import OrchestraError, WorkerName
 def _make_config(
     tmp_path: Path,
     *,
-    codex_bin: str = "/home/surya/.local/bin/codex",
+    codex_bin: str = "codex",
 ) -> OrchestraConfig:
     return OrchestraConfig(
         runtime=RuntimeConfig(data_dir=tmp_path / "data"),

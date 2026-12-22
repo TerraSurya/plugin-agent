@@ -3,7 +3,7 @@ set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 PLUGIN_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
-USER_NAME="${USER:-$(id -un 2>/dev/null || echo surya)}"
+USER_NAME="${USER:-$(id -un 2>/dev/null || echo user)}"
 
 if [ -f "${HOME}/.config/openplc-factoryio/config.env" ]; then
   set -a

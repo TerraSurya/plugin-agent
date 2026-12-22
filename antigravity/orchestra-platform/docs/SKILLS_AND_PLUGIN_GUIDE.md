@@ -56,11 +56,11 @@ If the checkout moves, run `uv sync --locked --reinstall-package orchestra-platf
 
 1. Validate the plugin manifest, MCP config, rules, and skills:
    ```bash
-   agy plugin validate /home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin --strict
+   agy plugin validate $HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin --strict
    ```
 2. Install or symlink `plugin/` into `~/.gemini/config/plugins/orchestra-platform` (or register it via `~/.gemini/config/plugins.json`):
    ```bash
-   ln -sfn /home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin \
+   ln -sfn $HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin \
      ~/.gemini/config/plugins/orchestra-platform
    agy plugin list
    ```

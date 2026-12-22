@@ -10,7 +10,7 @@ Workspace khusus **Google Antigravity** di dalam `plugin-agent/antigravity/`:
 
 ## Cara Kerja Aktivasi Project-Local
 
-Saat Anda membuka `/home/surya/Workspace/projects/plugin-agent/antigravity` di **Google Antigravity**:
+Saat Anda membuka `<repo-root>/antigravity` di **Google Antigravity**:
 
 1. Antigravity otomatis memuat `.agents/plugins/agy-builder/` beserta daftar plugin di `.agents/plugins.json`.
 2. Komponen Builder (`agy-builder`) yang tersedia:
@@ -42,5 +42,5 @@ agy plugin validate ./colab-cli --strict --json
 ## Menjalankan Unit & Integration Tests
 
 ```bash
-python3 -m unittest discover -s /home/surya/Workspace/projects/plugin-agent/antigravity/tests -v
+python3 -m unittest discover -s antigravity/tests -v
 ```

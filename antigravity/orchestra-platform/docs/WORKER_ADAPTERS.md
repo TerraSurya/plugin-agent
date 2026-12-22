@@ -35,7 +35,7 @@ Codex executes as a **one-shot ephemeral CLI** controlled via OS sandboxing and 
 
 - **Command Shape:**
   ```text
-  /home/surya/.local/bin/codex exec --ignore-user-config --cd <wt> \
+  ~/.local/bin/codex exec --ignore-user-config --cd <wt> \
     --sandbox <workspace-write|read-only> -c approval_policy="never" \
     --ephemeral --json --color never \
     [-c sandbox_workspace_write.network_access=<false|true>] \
@@ -87,7 +87,7 @@ Empirical local verification on this workstation (`2026-12-08`) surfaced critica
 | **uv** | `0.13.13` | `/usr/sbin/uv` | Manages `.venv` and `uv.lock`. |
 | **Git** | `2.56.1` | `/usr/sbin/git` | Supports `git worktree` & `git merge-tree --write-tree`. |
 | **Antigravity (`agy`)** | `1.5.25` | `/usr/sbin/agy` | Supports `agy plugin {list,enable,disable,validate}`. |
-| **Codex CLI** | `codex-cli 0.174.0-alpha.17` | `/home/surya/.local/bin/codex` | Auth via `CODEX_HOME` (`Logged in using ChatGPT`); `~/.codex/config.toml` configures 14 personal MCP servers. |
+| **Codex CLI** | `codex-cli 0.174.0-alpha.17` | `~/.local/bin/codex` | Auth via `CODEX_HOME` (`Logged in using ChatGPT`); `~/.codex/config.toml` configures 14 personal MCP servers. |
 | **OpenCode CLI** | `opencode v2.4.5` | `/usr/sbin/opencode` | No auth required for `$0` gateway (`opencode/*`); `~/.config/opencode/opencode.json` configures 14 personal MCP servers. |
 
 ### Verified Doc-vs-Binary Discrepancies (Frozen Adapter Contracts)

@@ -13,7 +13,7 @@ Design, edit, and compile IEC 61131-3 automation projects (`ld`, `st`, `fbd`, `s
 
 ## Prerequisites & Local Discovery
 
-- **CLI Binary:** `/home/surya/.local/bin/openplc-cli` (or `OPENPLC_APPIMAGE_PATH` with `--cli`).
+- **CLI Binary:** `$HOME/.local/bin/openplc-cli` (or `OPENPLC_APPIMAGE_PATH` with `--cli`).
 - **Editor User Data:** `~/.config/open-plc-editor` (`OPENPLC_USER_DATA`).
 - **Workspace Containment:** All `projectPath` arguments must stay inside `OPENPLC_WORKSPACE_ROOT` (defaults to `~/Workspace`).
 - Run `sh <plugin-root>/scripts/check-stack.sh` if CLI discovery fails.

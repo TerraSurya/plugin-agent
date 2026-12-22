@@ -24,7 +24,7 @@ Consult local files inside this plugin before doing any external research:
 
 1. **Clarify Scope & Target Output Directory:**
    - Confirm what capabilities the plugin needs (skills only, rules, custom subagents, lifecycle hooks, stdio/Streamable-HTTP MCP server, interactive MCP App UI, or managed UI sidecar).
-   - Default the target directory to `/home/surya/Workspace/projects/plugin-agent/antigravity/<plugin-name>` unless the user requests another path. Never overwrite `.agents/plugins/agy-builder` or sibling platform folders (`codex/`, `opencode/`, `claude-code/`).
+   - Default the target directory to `<repo-root>/antigravity/<plugin-name>` unless the user requests another path. Never overwrite `.agents/plugins/agy-builder` or sibling platform folders (`codex/`, `opencode/`, `claude-code/`).
 
 2. **Select Architecture & Template:**
    - Keep one coherent purpose per plugin.

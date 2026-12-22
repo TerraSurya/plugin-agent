@@ -23,7 +23,7 @@ Copy the template and adjust `allowed_repo_roots`, `max_concurrent_tasks`, or bi
 
 ```bash
 mkdir -p ~/.local/share/orchestra-platform
-cp /home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform/config/orchestra.example.toml \
+cp $HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform/config/orchestra.example.toml \
    ~/.local/share/orchestra-platform/config.toml
 ```
 
@@ -36,7 +36,7 @@ You can also point `ORCHESTRA_CONFIG` to a custom TOML file.
 OpenCode's `$0` gateway models (`opencode/*-free`, `opencode/big-pickle`) rotate frequently and can hit transient `429` rate limits.
 
 - **On-demand refresh via MCP:** Call `model_catalog_refresh(worker="all")` (or `worker="opencode"`) from Antigravity.
-- **Manual CLI sync:** Run `uv --directory /home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform run --offline python scripts/sync_free_models.py` (supports `--worker opencode|codex|all`, `--json`, and `--timeout-sec`).
+- **Manual CLI sync:** Run `uv --directory $HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform run --offline python scripts/sync_free_models.py` (supports `--worker opencode|codex|all`, `--json`, and `--timeout-sec`).
 - **Scheduled sync (`systemd --user`):** Install and enable `config/systemd/orchestra-model-sync.service` and `config/systemd/orchestra-model-sync.timer` under `~/.config/systemd/user/` so the SQLite `model_catalog` table stays fresh in the background.
 
 ```bash
@@ -94,11 +94,11 @@ systemctl --user status orchestra-model-sync.timer
 
 ## 5. Verification Commands
 
-Run these checks from `/home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform`:
+Run these checks from `$HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform`:
 
 ```bash
 uv run --offline ruff check src tests scripts
 uv run --offline pytest -v
-agy plugin validate /home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin --strict
+agy plugin validate $HOME/Workspace/projects/plugin-agent/antigravity/orchestra-platform/plugin --strict
 uv run --offline python scripts/sync_skills.py --dry-run
 ```

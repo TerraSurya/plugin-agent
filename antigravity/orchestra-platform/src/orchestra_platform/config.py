@@ -47,7 +47,7 @@ class BinariesConfig(BaseModel):
     """Absolute or PATH-resolvable binary locations."""
 
     git: str = "git"
-    codex: str = "/home/surya/.local/bin/codex"
+    codex: str = "codex"
     opencode: str = "/usr/sbin/opencode"
 
 

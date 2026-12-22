@@ -1,0 +1,24 @@
+name: Rencanakan tugas
+description: Implementasi, pengujian, desain, atau dokumentasi dengan hasil terukur.
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cocok untuk sub-issue atau tugas yang siap diambil oleh manusia maupun AI agent lintas platform (beri label `agent-ready` jika spek sudah matang).
+  - type: textarea
+    id: scope
+    attributes:
+      label: Hasil apa yang diperlukan?
+      description: Jelaskan keluaran konkret yang harus selesai.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Bagaimana hasil diverifikasi?
+      description: Sertakan perintah uji, audit, atau kriteria penerimaan.
+  - type: input
+    id: blockers
+    attributes:
+      label: Issue induk, prasyarat, atau keputusan yang masih diperlukan

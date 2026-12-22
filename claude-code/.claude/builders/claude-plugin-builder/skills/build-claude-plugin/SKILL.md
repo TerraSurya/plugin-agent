@@ -20,7 +20,7 @@ Consult bundled references and schemas first:
 
 1. **Clarify Capabilities & Target Path:**
    - Confirm components needed (`skills`, `agents`, `hooks`, `.mcp.json`, `.lsp.json`, `userConfig`).
-   - Default the target directory to `/home/surya/Workspace/projects/plugin-agent/claude-code/<plugin-name>` unless the user requests another path.
+   - Default the target directory to `<repo-root>/claude-code/<plugin-name>` unless the user requests another path.
 
 2. **Scaffold from Template:**
    - Call MCP tool `scaffold_plugin` (or run `python3 .claude/builders/claude-plugin-builder/scripts/scaffold_plugin.py --template <tpl> --name <name>`).

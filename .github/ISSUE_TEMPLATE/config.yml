@@ -1,2 +1,5 @@
 blank_issues_enabled: true
-contact_links: []
+contact_links:
+  - name: Diskusi, RFC & handoff lintas AI/perangkat
+    url: https://github.com/TerraSurya/plugin-agent/discussions
+    about: Gunakan GitHub Discussions untuk ide, riset, desain arsitektur, dan catatan handoff antar sesi.

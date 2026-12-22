@@ -1,5 +1,5 @@
 {
-  "command": "/home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform/.venv/bin/python",
+  "command": "/path/to/plugin-agent/antigravity/orchestra-platform/.venv/bin/python",
   "args": [
     "-m",
     "orchestra_platform.ui_sidecar"
@@ -17,7 +17,7 @@
       "${HOME}/.local/share/uv",
       "${HOME}/.codex",
       "${HOME}/Workspace/projects",
-      "/home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform"
+      "/path/to/plugin-agent/antigravity/orchestra-platform"
     ]
   },
   "ui_config": {

@@ -26,9 +26,11 @@ esac
 server_dir="$source_root/mcp-server"
 if [ -f "$source_root/files/mcp-server/package.json" ]; then
   server_dir="$source_root/files/mcp-server"
+elif [ ! -d "$server_dir" ] && [ -f "$source_root/package.json" ]; then
+  server_dir="$source_root"
 fi
 if [ ! -f "$server_dir/dist/index.js" ]; then
-  printf 'OpenPLC MCP: run npm ci and npm run build in %s or set OPENPLC_FACTORYIO_SOURCE to an absolute trusted plugin directory.\n' "$server_dir" >&2
+  printf 'OpenPLC MCP: clone & build https://github.com/setyanoegraha/openplc-factoryio-mcp locally, then set OPENPLC_FACTORYIO_SOURCE to that directory (checked %s/dist/index.js).\n' "$server_dir" >&2
   exit 1
 fi
 
@@ -77,7 +79,7 @@ if [ -z "$NODE_BIN" ]; then
   exit 1
 fi
 
-USER_NAME="${USER:-$(id -un 2>/dev/null || echo surya)}"
+USER_NAME="${USER:-$(id -un 2>/dev/null || echo user)}"
 
 if [ -z "${OPENPLC_WORKSPACE_ROOT:-}" ]; then
   if [ -d "${HOME}/Workspace" ]; then
