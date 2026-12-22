@@ -7,6 +7,7 @@ Satu sumber untuk setiap plugin. Meta Builder menghasilkan paket Antigravity, Co
 | [Meta Builder](plugins/meta-builder/) | Builder lokal | Builder lokal | — | Builder lokal | Builder lokal |
 | [Colab](plugins/colab/) | CLI | CLI | MCP Google dan OAuth | CLI | CLI |
 | [OpenPLC & Factory I/O](plugins/openplc-factoryio/) | Integrasi native | Inspeksi simulator | — | Inspeksi simulator | Inspeksi simulator |
+| [GitHub](plugins/github/) | Remote MCP + `gh` CLI | Remote MCP + `gh` CLI | — | Remote MCP + `gh` CLI | — |
 | [ArtCraft](#artcraft-di-antigravity) | WordCraft, DeckCraft, PDFCraft, GridCraft | — | — | — | — |
 
 Jalankan dari root checkout dengan Python 3.10 atau lebih baru.

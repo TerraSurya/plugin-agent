@@ -189,6 +189,66 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "web.*stdio"):
             self.build("chatgpt-web")
 
+    def test_streamable_http_mcp_renders_per_target_and_preserves_antigravity_variables(self):
+        config = self.root / "plugins/demo/plugin-source.json"
+        descriptor = json.loads(config.read_text())
+        descriptor["targets"]["codex-local"] = {}
+        variables = [{"name": "API_TOKEN", "title": "API token", "description": "Bearer token."}]
+        descriptor["targets"]["antigravity"]["mcp"] = {
+            "mcp": {
+                "type": "streamable-http",
+                "url": "https://api.example.com/mcp/",
+                "headers": {"Authorization": "Bearer ${API_TOKEN}"},
+                "variables": variables,
+            }
+        }
+        descriptor["targets"]["opencode"]["mcp"] = {
+            "mcp": {
+                "type": "streamable-http",
+                "url": "https://api.example.com/mcp/",
+                "headers": {"Authorization": "Bearer {env:API_TOKEN}"},
+            }
+        }
+        descriptor["targets"]["codex-local"]["mcp"] = {
+            "mcp": {
+                "type": "streamable-http",
+                "url": "https://api.example.com/mcp/",
+                "headers": {"Authorization": "Bearer ${API_TOKEN}"},
+            }
+        }
+        config.write_text(json.dumps(descriptor))
+
+        agy_mcp = json.loads((self.build("antigravity") / "mcp_config.json").read_text())["mcpServers"]["mcp"]
+        self.assertNotIn("type", agy_mcp)
+        self.assertEqual(agy_mcp["url"], "https://api.example.com/mcp/")
+        self.assertEqual(agy_mcp["headers"], {"Authorization": "Bearer ${API_TOKEN}"})
+        self.assertEqual(agy_mcp["variables"], variables)
+
+        oc_mcp = json.loads((self.build("opencode") / "opencode.json").read_text())["mcp"]["servers"]["mcp"]
+        self.assertEqual(oc_mcp["type"], "remote")
+        self.assertEqual(oc_mcp["disabled"], False)
+        self.assertEqual(oc_mcp["headers"], {"Authorization": "Bearer {env:API_TOKEN}"})
+
+        codex_mcp = json.loads((self.build("codex-local") / "mcp.json").read_text())["mcpServers"]["mcp"]
+        self.assertEqual(codex_mcp["type"], "streamable-http")
+        self.assertEqual(codex_mcp["headers"], {"Authorization": "Bearer ${API_TOKEN}"})
+
+    def test_github_plugin_builds_for_all_supported_targets(self):
+        for target in ("antigravity", "codex-local", "opencode"):
+            with self.subTest(target=target):
+                package = build_plugin(REPO, "github", target, self.root / "github")
+                skill_root = ".opencode/skills" if target == "opencode" else "skills"
+                skill = (package / skill_root / "github/SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("tier-matrix-and-workarounds.md", skill)
+                self.assertIn("api-gotchas-and-patterns.md", skill)
+                self.assertIn("ui-only-web-fallback.md", skill)
+                for ref in (
+                    "tier-matrix-and-workarounds.md",
+                    "api-gotchas-and-patterns.md",
+                    "ui-only-web-fallback.md",
+                ):
+                    self.assertTrue((package / skill_root / "github/references" / ref).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

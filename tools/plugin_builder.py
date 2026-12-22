@@ -349,7 +349,10 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
             headers = {"headers": server["headers"]} if "headers" in server else {}
             if target == "opencode":
                 server = {"type": "remote", "url": server["url"], "disabled": False} | headers
-            elif target in ("antigravity", "claude-code"):
+            elif target == "antigravity":
+                extras = {key: server[key] for key in ("variables", "disabled") if key in server}
+                server = {"url": server["url"]} | headers | extras
+            elif target == "claude-code":
                 server = {"type": "http", "url": server["url"]} | headers
         else:
             raise ValueError(f"Unsupported MCP transport for {name}: {transport}")
