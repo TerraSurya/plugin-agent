@@ -72,6 +72,22 @@ Every Issue must have one of the repository's enabled native GitHub Issue Types:
   gh api repos/TerraSurya/plugin-agent/issues/<number> -X PATCH -f type=<Bug|Feature|Task>
   ```
 
+### Account Issue Fields (`Priority` & `Effort`)
+
+`TerraSurya` defines two global Issue Fields shared across all repositories under the account and surfaced directly in Project #1:
+
+| Field | Allowed Values | Purpose |
+|---|---|---|
+| **`Priority`** | `Critical`, `High`, `Medium`, `Low` | Cross-repository triage priority (aligned with GitHub's standard scale) |
+| **`Effort`** | `XS` (`< 2 hours`), `S` (`<= 1 day`), `M` (`2-3 days`), `L` (`1 week`), `XL` (`> 1 week`) | T-shirt complexity sizing (`XL` signals splitting into sub-issues) |
+
+Set Issue Fields on newly created issues via GitHub GraphQL (look up IDs first via `repository(owner: "TerraSurya", name: "plugin-agent").issueFields`):
+```bash
+gh api graphql -f query='{ repository(owner: "TerraSurya", name: "plugin-agent") { issueFields(first: 20) { nodes { ... on IssueFieldSingleSelect { id name options { id name } } } } } }'
+gh api graphql -f query='mutation { setIssueFieldValue(input: { issueId: "<ISSUE_NODE_ID>", issueFields: [ { fieldId: "<PRIORITY_FIELD_ID>", singleSelectOptionId: "<PRIORITY_OPT_ID>" }, { fieldId: "<EFFORT_FIELD_ID>", singleSelectOptionId: "<EFFORT_OPT_ID>" } ] }) { issue { number } } }'
+```
+Keep `Priority` and `Effort` exclusively in Issue Fields — do not duplicate them as `priority:*` labels or Project-only custom fields.
+
 ### Discussions & Label Policy
 
 - **Check existing labels first:** Run `gh label list --repo TerraSurya/plugin-agent` before labeling any Discussion, Issue, or PR.
