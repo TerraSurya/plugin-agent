@@ -56,17 +56,41 @@ class BuilderTests(unittest.TestCase):
         self.assertFalse((generated / "antigravity/zotero-cite").exists())
 
     def test_artcraft_packages_keep_names_and_mcp_isolated(self):
+        expected_skills = {
+            "wordcraft": (
+                ["artcraft-wordcraft", "wordcraft-document-craft", "wordcraft-review-and-redline"],
+                ["wordcraft-document-craft/references/styles-tables-and-references.md"],
+            ),
+            "deckcraft": (
+                ["artcraft-deckcraft", "deckcraft-slide-design"],
+                ["deckcraft-slide-design/references/layout-master-and-motion.md"],
+            ),
+            "pdfcraft": (
+                ["artcraft-pdfcraft", "pdfcraft-forms-ocr-and-batch", "pdfcraft-redaction-and-compliance"],
+                ["pdfcraft-redaction-and-compliance/references/redaction-pdfa-pdfua.md"],
+            ),
+            "gridcraft": (
+                ["artcraft-gridcraft", "gridcraft-analysis-and-charts", "gridcraft-modeling-and-formulas"],
+                ["gridcraft-modeling-and-formulas/references/formula-and-audit-discipline.md"],
+            ),
+        }
         for app, title in (
             ("wordcraft", "WordCraft"), ("deckcraft", "DeckCraft"),
             ("pdfcraft", "PDFCraft"), ("gridcraft", "GridCraft"),
         ):
             plugin_id = f"artcraft-{app}"
+            skills, references = expected_skills[app]
             with self.subTest(app=app):
                 package = build_plugin(REPO, plugin_id, "antigravity", self.root / "artcraft")
                 manifest = json.loads((package / "plugin.json").read_text())
                 self.assertEqual(manifest["name"], plugin_id)
                 self.assertEqual(manifest["displayName"], f"PA - ArtCraft - {title}")
-                self.assertEqual([p.name for p in (package / "skills").iterdir()], [plugin_id])
+                self.assertEqual(len(manifest.get("suggestedPrompts", [])), 3)
+                self.assertEqual(sorted(p.name for p in (package / "skills").iterdir()), skills)
+                for skill_name in skills:
+                    self.assertTrue((package / "skills" / skill_name / "SKILL.md").is_file())
+                for ref in references:
+                    self.assertTrue((package / "skills" / ref).is_file())
                 servers = json.loads((package / "mcp_config.json").read_text())["mcpServers"]
                 self.assertEqual(list(servers), ["mcp"])
                 self.assertEqual(

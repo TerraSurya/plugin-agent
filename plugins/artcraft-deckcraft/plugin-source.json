@@ -6,8 +6,9 @@
   "targets": {
     "antigravity": {
       "capabilities": [
-        "PPTX and DeckCraft presentation editing",
-        "Slide rendering and presentation export"
+        "PPTX and DeckCraft presentation authoring with masters, themes, tables, and SmartArt",
+        "Transitions, animations, accessibility/spelling review, and review comments",
+        "Slide rendering, transition frame checks, and presentation export"
       ],
       "prerequisites": [
         "deckcraft-cli installed on the Antigravity executor",
@@ -40,8 +41,9 @@
       },
       "manifest": {
         "suggestedPrompts": [
-          "Create a presentation from this outline",
-          "Render these slides and check their layout"
+          "Build a clean presentation deck from this outline using consistent slide layouts and visual variety",
+          "Audit and render all slides in this PPTX to fix text clipping, overlap, and contrast issues",
+          "Add subtle slide transitions, speaker review comments, and run an accessibility check"
         ]
       }
     }
