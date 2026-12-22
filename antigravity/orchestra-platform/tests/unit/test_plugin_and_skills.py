@@ -71,7 +71,7 @@ def test_plugin_manifest_and_mcp_config() -> None:
     assert server_def["command"] == "uv"
     assert server_def["args"] == [
         "--directory",
-        "/home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform",
+        "/path/to/plugin-agent/antigravity/orchestra-platform",
         "run",
         "--offline",
         "orchestra-mcp",

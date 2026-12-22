@@ -2,18 +2,19 @@
 
 Antigravity includes the native OpenPLC and Factory I/O authoring and commissioning tools, skills, and commissioning auditor. Codex local, OpenCode, and Claude Code use the simulator inspection gateway. They can read OpenPLC project metadata and POUs, read simulator status and tags, and use the packaged simulator-window capture script.
 
-## Build the MCP server
+## Build the external MCP server (not vendored)
 
-Use Node.js 22 or newer. From the repository root:
+This repository does **not** vendor the third-party `openplc-factoryio-mcp` source because its upstream repository does not publish a redistribution license. Clone and build it locally with Node.js 22 or newer from your own trusted directory:
 
 ~~~sh
-cd plugins/openplc-factoryio/files/mcp-server
+git clone https://github.com/setyanoegraha/openplc-factoryio-mcp.git ~/Workspace/tools/openplc-factoryio-mcp
+cd ~/Workspace/tools/openplc-factoryio-mcp
 npm ci
 npm run build
 npm test
 ~~~
 
-For a built plugin package, run the same npm commands in its bundled `mcp-server/` directory. To use a build you already installed, set `OPENPLC_FACTORYIO_SOURCE` to the absolute path of a trusted checkout's `plugins/openplc-factoryio` directory or the emitted plugin's root. When supplied by the host, the plugin data directory can also contain a `source-path` file with the absolute path. An unbuilt package can use the existing `$XDG_CONFIG_HOME/openplc-factoryio/codex-source` path file, which defaults to `~/.config/openplc-factoryio/codex-source` when `XDG_CONFIG_HOME` is unset.
+Then point the plugin launcher to that directory using `OPENPLC_FACTORYIO_SOURCE` (either directly at the cloned `openplc-factoryio-mcp` directory containing `package.json` and `dist/index.js`, or at a built plugin root containing `mcp-server/dist/index.js`). When supplied by the host, the plugin data directory can also contain a `source-path` file with the absolute path. An unbuilt package can use the existing `$XDG_CONFIG_HOME/openplc-factoryio/codex-source` path file, which defaults to `~/.config/openplc-factoryio/codex-source` when `XDG_CONFIG_HOME` is unset.
 
 The launcher reads `config.env` under `~/.config/openplc-factoryio`, the configured XDG directory when different, and the host plugin data directory. Use `OPENPLC_WORKSPACE_ROOT` to set the allowed root for project paths. The default Factory I/O API URL is `http://127.0.0.1:7410`, configurable with `FACTORYIO_WEB_API_URL`.
 

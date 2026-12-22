@@ -13,7 +13,7 @@ Deploy, run, and live-debug IEC 61131-3 programs on **OpenPLC Runtime v4** (`htt
 
 ## Runtime Startup & Credentials
 
-- **Local Docker Compose Runtime:** Usually located at `/home/surya/Workspace/tools/openplc-runtime/docker-compose.yml` exposing `8443:8443` (HTTPS Runtime API) and `502:502` (Modbus TCP Server).
+- **Local Docker Compose Runtime:** Usually located at `$HOME/Workspace/tools/openplc-runtime/docker-compose.yml` exposing `8443:8443` (HTTPS Runtime API) and `502:502` (Modbus TCP Server).
 - Check readiness with `sh <plugin-root>/scripts/check-stack.sh` or `openplc_build_upload(action="devices")`.
 - **Credentials:** Configure `OPENPLC_USER` and `OPENPLC_PASSWORD` in `~/.config/openplc-factoryio/config.env` (see `config.env.example`). Never pass credentials inline on CLI commands.
 - For a brand-new Runtime v4 container with no user created yet, pass `createUserFirst: true` on the first `upload` or `debug open` call.
@@ -24,7 +24,7 @@ Deploy, run, and live-debug IEC 61131-3 programs on **OpenPLC Runtime v4** (`htt
 ```text
 openplc_build_upload(
   action="upload",
-  projectPath="/home/surya/Workspace/<plc_project>",
+  projectPath="$HOME/Workspace/<plc_project>",
   target="OpenPLC Runtime v4",
   host="127.0.0.1",
   stopRunning=true

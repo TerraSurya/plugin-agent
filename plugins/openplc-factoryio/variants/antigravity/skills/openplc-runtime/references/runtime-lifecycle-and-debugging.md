@@ -1,13 +1,13 @@
 # OpenPLC Runtime v4 Lifecycle & Debugging Reference
 
-## 1. Local Docker Compose Runtime (`/home/surya/Workspace/tools/openplc-runtime`)
+## 1. Local Docker Compose Runtime (`$HOME/Workspace/tools/openplc-runtime`)
 
 - **Service ports:**
   - `8443/tcp` (HTTPS): Runtime v4 API used by `openplc-cli upload` and `openplc-cli debug open`.
   - `502/tcp` (Modbus TCP Server): Used by Factory I/O `ModbusTCPClient`.
 - **Start / inspect local container:**
   ```bash
-  docker compose -f /home/surya/Workspace/tools/openplc-runtime/docker-compose.yml up -d
+  docker compose -f "$HOME/Workspace/tools/openplc-runtime/docker-compose.yml" up -d
   docker logs -f openplc-runtime
   ```
 - **First-time user initialization:**

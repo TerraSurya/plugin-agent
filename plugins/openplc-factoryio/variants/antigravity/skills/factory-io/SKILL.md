@@ -13,9 +13,9 @@ Design, inspect, launch, and commission **Factory I/O v2.5.10** scenes connected
 
 ## Local Wine & Path Layout
 
-- **Launcher:** `/home/surya/Workspace/tools/factory-io/run-factory-io.sh` (`FACTORYIO_BIN`)
-- **App & Built-in Scenes:** `/home/surya/Workspace/tools/factory-io/app/Factory IO/Scenes` (`FACTORYIO_DIR`)
-- **User Docs & `auto.cfg`:** `/home/surya/Workspace/tools/factory-io/pfx/drive_c/users/$USER/Documents/Factory IO` (`FACTORYIO_PREFIX_DOCS`)
+- **Launcher:** `$HOME/Workspace/tools/factory-io/run-factory-io.sh` (`FACTORYIO_BIN`)
+- **App & Built-in Scenes:** `$HOME/Workspace/tools/factory-io/app/Factory IO/Scenes` (`FACTORYIO_DIR`)
+- **User Docs & `auto.cfg`:** `$HOME/Workspace/tools/factory-io/pfx/drive_c/users/$USER/Documents/Factory IO` (`FACTORYIO_PREFIX_DOCS`)
 - **Custom Writes (`My Scenes` or `OPENPLC_WORKSPACE_ROOT`):** Never overwrite built-in `Scenes/`; write cloned or newly built `.factoryio` files to `My Scenes/` or your project directory.
 
 ## Standard Commissioning Workflow

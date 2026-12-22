@@ -92,3 +92,12 @@ python3 .agents/plugins/meta-builder/scripts/audit_builders.py --list --json
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 python3 -m unittest discover -s tests
 ```
+
+## Lisensi
+
+Proyek ini dirilis dengan lisensi ganda **`MIT OR Apache-2.0`**. Kamu bebas memilih salah satu:
+
+- [MIT License](LICENSE-MIT)
+- [Apache License, Version 2.0](LICENSE-APACHE)
+
+Komponen atau server MCP pihak ketiga yang tidak menyertakan izin redistribusi eksplisit **tidak** disalin (*vendored*) ke repositori ini; ikuti panduan setup upstream masing-masing di README plugin terkait.

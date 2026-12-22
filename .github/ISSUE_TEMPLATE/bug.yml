@@ -1,0 +1,25 @@
+name: Laporkan gangguan
+description: Fitur gagal, hasil berbeda dari harapan, atau terjadi regresi.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Saat mengelompokkan issue di Project **Plugin Agent Development**, pilih **Module** sesuai komponen utama yang terdampak.
+        Samarkan path/informasi pribadi dan **jangan** sertakan token atau kredensial.
+  - type: textarea
+    id: result
+    attributes:
+      label: Apa yang terjadi dan apa yang kamu harapkan?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Bagaimana cara mengulanginya?
+      description: Sertakan perintah, target platform, dan bukti yang aman dibagikan.
+  - type: input
+    id: environment
+    attributes:
+      label: Versi dan lingkungan yang relevan
+      placeholder: Contoh — Antigravity, Claude Code, Codex, OpenCode, OS, commit SHA

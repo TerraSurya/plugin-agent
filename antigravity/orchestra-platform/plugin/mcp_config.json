@@ -4,7 +4,7 @@
       "command": "uv",
       "args": [
         "--directory",
-        "/home/surya/Workspace/projects/plugin-agent/antigravity/orchestra-platform",
+        "/path/to/plugin-agent/antigravity/orchestra-platform",
         "run",
         "--offline",
         "orchestra-mcp"

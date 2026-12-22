@@ -19,13 +19,13 @@ codex plugin marketplace add ./codex-local
 
 `COMMIT_SHA` harus sama dengan commit sumber run. Gunakan file `plugin-agent-<target>.tar.gz` yang sesuai. Jalankan petunjuk instalasi target pada [README repo](../README.md#pasang-paket-yang-dibangun) dengan mengganti `dist/plugins/` menjadi direktori ekstraksi. Marketplace Codex berada di `.agents/plugins/marketplace.json` di dalam direktori `codex-local/`.
 
-Setelah ekstraksi OpenPLC & Factory I/O, masuk ke `<target>/openplc-factoryio/mcp-server/` dan jalankan `npm ci` serta `npm run build` dengan Node.js 22 atau lebih baru. Paket membawa source dan lockfile server. Ikuti [panduan Factory I/O](../plugins/openplc-factoryio/files/README.md) untuk konfigurasi simulator.
+Paket OpenPLC & Factory I/O tidak menyertakan salinan kode server MCP pihak ketiga. Ikuti [panduan Factory I/O](../plugins/openplc-factoryio/files/README.md) untuk meng-clone dan membangun server MCP secara lokal serta konfigurasi simulator.
 
 Untuk Zotero Cite, jalankan `agy plugin install ./antigravity/zotero-cite` dari checkout commit atau tag yang sama, lalu [siapkan runtime MCP](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). Untuk Orchestra, ikuti [panduan instalasi native](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) dari checkout itu. Gunakan [renderer Orchestra](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md#installing-from-a-different-checkout) jika checkout berada di lokasi lain. [Issue portabilitas Orchestra #5](https://github.com/TerraSurya/plugin-agent/issues/5)
 
 ## Rilis dengan tag
 
-1. Sebelum membuat tag pertama, periksa hak redistribusi seluruh isi snapshot, termasuk source bundled dan `archive/`. GitHub menyertakan arsip source dari tag. Catat bukti izin di repo, selesaikan [issue OpenPLC #9](https://github.com/TerraSurya/plugin-agent/issues/9), lalu ubah `source-redistribution-approved` menjadi `true` di [kebijakan rilis](../.github/release-policy) melalui PR yang direview. [Arsip GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+1. Sebelum membuat tag pertama, periksa hak redistribusi seluruh isi repositori. Snapshot pihak ketiga OpenPLC MCP dan direktori `archive/` telah dihapus dari `main` dan dibersihkan dari riwayat Git sebelum rilis publik. Pertahankan `source-redistribution-approved=true` di [kebijakan rilis](../.github/release-policy) selama tidak ada kode pihak ketiga tanpa izin yang masuk kembali. [Arsip GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 2. Pilih commit di riwayat `origin/main` dengan workflow **Plugin checks** sukses. Gunakan tag `vMAJOR.MINOR.PATCH`. Naikkan tag project terpisah dari versi masing-masing plugin. Contoh untuk commit terbaru yang sudah diperiksa.
 
    ```sh

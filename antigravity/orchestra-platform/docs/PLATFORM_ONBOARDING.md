@@ -135,7 +135,7 @@ Keep this catalog updated whenever evaluating or integrating a new platform:
 - **Antigravity MCP Docs:** https://antigravity.google/docs/mcp (mirror: https://antigravity.google/docs/mcp.md) & https://antigravity.google/docs/cli/mcp/
 - **Antigravity Plugins, Skills, & Rules:** https://antigravity.google/docs/plugins, https://antigravity.google/docs/build-plugins/, https://antigravity.google/docs/skills, https://antigravity.google/docs/rules
 - **Antigravity IDE Codelab:** https://codelabs.developers.google.com/getting-started-agy-ide
-- **Local Built-in Docs:** `/home/surya/.gemini/antigravity/builtin/skills/agy-customizations/SKILL.md` and `/home/surya/.gemini/antigravity/builtin/skills/antigravity_guide/SKILL.md`
+- **Local Built-in Docs:** `$HOME/.gemini/antigravity/builtin/skills/agy-customizations/SKILL.md` and `$HOME/.gemini/antigravity/builtin/skills/antigravity_guide/SKILL.md`
 
 ### Worker CLIs
 - **OpenAI Codex CLI:** https://learn.chatgpt.com/docs/codex/cli & https://github.com/openai/codex

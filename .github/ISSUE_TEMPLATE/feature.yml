@@ -1,0 +1,24 @@
+name: Usulkan fitur
+description: Kemampuan baru atau peningkatan perilaku untuk Plugin Agent atau Cockpit.
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Untuk brainstorming terbuka atau perbandingan opsi, gunakan **GitHub Discussions** terlebih dahulu.
+        Saat mengelompokkan issue di Project **Plugin Agent Development**, pilih **Module** yang sesuai.
+  - type: textarea
+    id: need
+    attributes:
+      label: Siapa yang mengalami kendala dan apa yang perlu berubah?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Bagaimana pengguna bisa menilai hasilnya?
+      description: Berikan satu contoh alur atau kriteria penerimaan.
+  - type: input
+    id: scope
+    attributes:
+      label: Batasan, target platform, atau issue/discussion terkait

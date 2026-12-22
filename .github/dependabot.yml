@@ -1,9 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /plugins/openplc-factoryio/files/mcp-server
-    schedule:
-      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

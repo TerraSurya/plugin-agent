@@ -28,7 +28,7 @@ blocked_env_prefixes = [
 
 [binaries]
 git = "/usr/sbin/git"
-codex = "/home/surya/.local/bin/codex"
+codex = "codex"
 opencode = "/usr/sbin/opencode"
 
 [workers.codex]
