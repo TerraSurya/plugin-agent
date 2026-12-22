@@ -6,8 +6,9 @@
   "targets": {
     "antigravity": {
       "capabilities": [
-        "PDF inspection, editing, and extraction",
-        "Page rendering and document verification"
+        "PDF inspection, extraction, combining, splitting, comparison, and export",
+        "Permanent redaction with faux-redaction audit, PDF/A, PDF/UA accessibility, and digital signatures",
+        "Interactive forms, OCR, bookmarks/annotations, optimization, and batch processing"
       ],
       "prerequisites": [
         "pdfcraft-cli installed on the Antigravity executor",
@@ -41,8 +42,9 @@
       },
       "manifest": {
         "suggestedPrompts": [
-          "Extract selected pages into a new PDF",
-          "Inspect and render this PDF"
+          "Extract, combine, or reorganize pages from these PDFs and verify the rendered output",
+          "Permanently redact sensitive fields in this PDF, run doc_audit_redactions, and verify text removal",
+          "Run OCR, inspect/fill form fields, or check PDF/UA accessibility compliance on this document"
         ]
       }
     }

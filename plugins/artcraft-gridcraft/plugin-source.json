@@ -6,8 +6,9 @@
   "targets": {
     "antigravity": {
       "capabilities": [
-        "XLSX and CSV inspection and editing",
-        "Formulas, cells, tables, and workbook export"
+        "XLSX and CSV inspection, editing, and format conversion inside Bubblewrap sandbox",
+        "Dynamic formula modeling, structured tables, named ranges, and calc-oracle audits",
+        "Data cleaning, validation, Pivot Tables, charts, and print-ready page layouts"
       ],
       "prerequisites": [
         "gridcraft-cli installed on the Antigravity executor",
@@ -39,8 +40,9 @@
       },
       "manifest": {
         "suggestedPrompts": [
-          "Inspect this workbook and summarize its sheets",
-          "Add a formula and save a copy of this spreadsheet"
+          "Inspect this workbook, summarize its sheets and formulas, and check for formula errors",
+          "Build a dynamic financial or budget model in XLSX using live formulas, tables, and named ranges",
+          "Clean this dataset, add a Pivot Table and summary chart, and format it for print export"
         ]
       }
     }
