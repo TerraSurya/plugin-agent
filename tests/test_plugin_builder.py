@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from plugin_builder import TARGETS, build_plugin, catalog, init_plugin
+from plugin_builder import TARGETS, build_plugin, catalog, init_plugin, scaffold_native
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -218,7 +218,7 @@ class BuilderTests(unittest.TestCase):
     def test_init_builds_for_every_target_and_preserves_existing_source(self):
         source = init_plugin(self.root, "new-skill", list(TARGETS), "New Skill")
         descriptor = source / "plugin-source.json"
-        self.assertEqual(json.loads(descriptor.read_text())["displayName"], "New Skill")
+        self.assertEqual(json.loads(descriptor.read_text())["displayName"], "PA - Plugin Agent - New Skill")
         for target, (_, skill_dir) in TARGETS.items():
             package = build_plugin(self.root, "new-skill", target, self.root / "generated")
             self.assertTrue((package / skill_dir / "new-skill/SKILL.md").is_file())
@@ -226,6 +226,35 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unavailable"):
             init_plugin(self.root, "new-skill", ["opencode"])
         self.assertEqual(descriptor.read_text(), original)
+
+    def test_canonical_and_native_creation_use_the_app_label(self):
+        source = init_plugin(self.root, "app-tool", ["antigravity"], "Tool", app_name="Sample")
+        manifest = json.loads((source / "plugin-source.json").read_text())
+        self.assertEqual(manifest["name"], "app-tool")
+        self.assertEqual(manifest["displayName"], "PA - Sample - Tool")
+        default_source = init_plugin(self.root, "default-tool", ["antigravity"])
+        default_manifest = json.loads((default_source / "plugin-source.json").read_text())
+        self.assertEqual(default_manifest["displayName"], "PA - Plugin Agent - Default Tool")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            init_plugin(self.root, "wrong-app", ["antigravity"], "PA - Other - Tool", app_name="Sample")
+        with tempfile.TemporaryDirectory(prefix="plugin-agent-native-name-") as target:
+            label = 'Panel "A" <Preview>'
+            for profile, template, path in (
+                ("antigravity", "ui-sidecar-plugin", "plugin.json"),
+                ("claude-code", "mcp-lsp-plugin", ".claude-plugin/plugin.json"),
+            ):
+                with self.subTest(profile=profile):
+                    output = Path(target) / profile
+                    result = scaffold_native(REPO, "native-demo", profile, template,
+                                             output, label, app_name="Sample")
+                    self.assertTrue(result["ok"], result)
+                    native = json.loads((output / path).read_text())
+                    self.assertEqual(native["name"], "native-demo")
+                    self.assertEqual(native["displayName"], f"PA - Sample - {label}")
+            view = Path(target) / "antigravity/sidecars/main_panel/index.html"
+            self.assertIn("&lt;Preview&gt;", view.read_text())
+            server = Path(target) / "claude-code/scripts/server.py"
+            compile(server.read_text(), str(server), "exec")
 
     def test_init_rejects_invalid_and_native_names_without_partial_output(self):
         for name, targets in (
@@ -242,7 +271,8 @@ class BuilderTests(unittest.TestCase):
         tools.mkdir()
         shutil.copy2(REPO / "tools/plugin_builder.py", tools)
         calls = [
-            {"plugin": "mcp-skill", "targets": ["opencode", "claude-code"], "display_name": "MCP Skill"},
+            {"plugin": "mcp-skill", "targets": ["opencode", "claude-code"], "app_name": "Demo",
+             "display_name": "MCP Skill"},
             {"plugin": "bad-target", "targets": [{"target": "opencode"}]},
             {"plugin": "mcp-skill", "targets": ["antigravity"]},
         ]
@@ -262,7 +292,9 @@ class BuilderTests(unittest.TestCase):
         self.assertTrue(replies[1]["result"]["isError"])
         self.assertTrue(replies[2]["result"]["isError"])
         source = self.root / "plugins/mcp-skill/plugin-source.json"
-        self.assertEqual(set(json.loads(source.read_text())["targets"]), {"opencode", "claude-code"})
+        manifest = json.loads(source.read_text())
+        self.assertEqual(set(manifest["targets"]), {"opencode", "claude-code"})
+        self.assertEqual(manifest["displayName"], "PA - Demo - MCP Skill")
         self.assertFalse((self.root / "plugins/bad-target").exists())
 
     def test_mcp_uses_host_paths_and_web_disallows_stdio(self):

@@ -14,7 +14,7 @@ Jalankan dari root checkout dengan Python 3.10 atau lebih baru.
 
 ```bash
 python3 tools/plugin_builder.py catalog
-python3 tools/plugin_builder.py init contoh-plugin --display-name "Contoh Plugin" --target antigravity --target codex-local
+python3 tools/plugin_builder.py init contoh-plugin --app-name "Contoh App" --display-name "Contoh Plugin" --target antigravity --target codex-local
 python3 tools/plugin_builder.py check contoh-plugin --target antigravity
 python3 tools/plugin_builder.py build meta-builder --target codex-local
 python3 tools/plugin_builder.py build-all --output-root dist/preview
@@ -23,6 +23,8 @@ python3 tools/plugin_builder.py catalog --verify
 ```
 
 Katalog JSON melaporkan kemampuan, prasyarat, dan cara pasang dari setiap sumber. `--verify` menambahkan hasil validator paket. Uji instalasi dan autentikasi dilakukan di klien tujuan.
+
+Saat membuat plugin, gunakan format nama tampil `PA - Nama App - Nama Plugin`. Isi `--app-name` dengan nama aplikasi atau keluarga dan `--display-name` dengan nama pluginnya. Contoh di atas menghasilkan `PA - Contoh App - Contoh Plugin`. Jika keduanya kosong, builder memakai `Plugin Agent` dan nama yang diambil dari ID. Format ini berlaku pada target yang mendukung nama tampil. ID plugin dan namespace MCP tetap mengikuti `name`.
 
 ## Satu sumber, penyesuaian per target
 
@@ -80,7 +82,7 @@ Untuk menambah aplikasi ArtCraft, buat satu sumber langsung di `plugins/` dengan
 Meta Builder menyediakan `init` untuk sumber bersama dan `scaffold-native` untuk template khusus platform yang sudah ada. Daftar nama template tersedia melalui `list_platform_builders`. Gunakan contoh berikut untuk menghasilkan proyek native dengan struktur dan perilaku template Antigravity yang sama.
 
 ```bash
-python3 tools/plugin_builder.py scaffold-native contoh-sidecar --target antigravity --template ui-sidecar-plugin
+python3 tools/plugin_builder.py scaffold-native contoh-sidecar --app-name "Contoh App" --display-name "Panel" --target antigravity --template ui-sidecar-plugin
 ```
 
 Zotero Cite dan Orchestra terdaftar dalam katalog dengan profil Antigravity. Ikuti panduan instalasi native masing-masing di [Zotero Cite](antigravity/zotero-cite/) dan [Orchestra](antigravity/orchestra-platform/). `check` memvalidasi paket native di lokasi tersebut.
