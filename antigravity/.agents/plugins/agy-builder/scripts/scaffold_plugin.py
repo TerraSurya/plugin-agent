@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import shutil
@@ -122,7 +123,12 @@ def scaffold_plugin(
             continue
         out_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            rendered = _render_text(src_path.read_text(encoding="utf-8"), name, resolved_display)
+            display = resolved_display
+            if src_path.suffix in {".json", ".py"}:
+                display = json.dumps(display, ensure_ascii=False)[1:-1]
+            elif src_path.suffix == ".html":
+                display = html.escape(display)
+            rendered = _render_text(src_path.read_text(encoding="utf-8"), name, display)
             out_path.write_text(rendered, encoding="utf-8")
             shutil.copymode(src_path, out_path)
             if out_path.suffix in {".py", ".sh"}:

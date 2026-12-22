@@ -10,7 +10,7 @@
     "com.openai": {
       "requires_local_executor": true,
       "interface": {
-        "displayName": "Codex Plugin Builder",
+        "displayName": "PA - Codex - Plugin Builder",
         "shortDescription": "Build & validate Codex plugins",
         "longDescription": "Meta-plugin and curated knowledge base for designing, scaffolding, and validating Agent Plugins 1.0, SKILL.md workflows, and MCP servers for OpenAI Codex and ChatGPT.",
         "developerName": "Plugin Agent Team",

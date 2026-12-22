@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-builder",
-  "displayName": "Plugin Builder",
+  "displayName": "PA - Antigravity - Plugin Builder",
   "version": "1.0.0",
   "description": "Design, scaffold, develop, and strictly validate custom Google Antigravity plugins, skills, subagents, rules, hooks, MCP Apps, and UI sidecars.",
   "logo": "assets/logo.svg",
