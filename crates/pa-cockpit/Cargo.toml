@@ -1,0 +1,16 @@
+[package]
+name = "pa-cockpit"
+description = "Standalone Rust desktop Cockpit GUI (Iced 0.14) for Plugin Agent."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+iced.workspace = true
+pa-adapters.workspace = true
+pa-core.workspace = true
+
+[lints]
+workspace = true

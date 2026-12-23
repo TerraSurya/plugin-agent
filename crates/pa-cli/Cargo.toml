@@ -1,0 +1,21 @@
+[package]
+name = "pa-cli"
+description = "Thin CLI for Plugin Agent CI checks, skill inspection, and agent automation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pa"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+pa-adapters.workspace = true
+pa-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
