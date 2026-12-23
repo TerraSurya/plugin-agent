@@ -6,6 +6,7 @@
 
 pub mod error;
 pub mod graph;
+pub mod injector;
 pub mod model;
 pub mod skill;
 pub mod sync;
@@ -13,6 +14,11 @@ pub mod tokens;
 
 pub use error::{CoreError, CoreResult};
 pub use graph::SkillGraph;
+pub use injector::{
+    DesiredInjection, InjectionReport, LOCKFILE_REL_PATH, MANIFEST_REL_PATH,
+    apply_project_injection, inject_paths_frontmatter, load_lockfile, load_manifest,
+    plan_project_injection, save_lockfile, save_manifest, sync_git_info_exclude,
+};
 pub use model::{
     ComponentKind, ComponentSelection, InjectionMode, InjectionStrategy, LockEntry, PlatformTarget,
     ProjectLockfile, ProjectManifest, ProjectWorkspace, ProviderKind, RiskTier, UpstreamSpec,
