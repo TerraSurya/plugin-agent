@@ -18,7 +18,7 @@ rust-version = "1.85"
 pa-core = { path = "crates/pa-core" }
 pa-adapters = { path = "crates/pa-adapters" }
 clap = { version = "4.5", features = ["derive"] }
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "wayland", "x11", "smol"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "wayland", "x11", "smol", "svg"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
