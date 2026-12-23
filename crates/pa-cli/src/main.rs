@@ -7,7 +7,10 @@ use pa_adapters::{
     GitSource, LocalPluginsSource, SourceProvider, adapter_for, index_upstream_tree,
     resolve_head_sha,
 };
-use pa_core::{PlatformTarget, estimate_skill_tokens, parse_skill_markdown, summarize_budget};
+use pa_core::{
+    DesiredInjection, InjectionMode, PlatformTarget, apply_project_injection,
+    estimate_skill_tokens, load_lockfile, parse_skill_markdown, save_lockfile, summarize_budget,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -67,6 +70,33 @@ enum Commands {
         /// Branch or tag to track.
         #[arg(long, default_value = "main")]
         git_ref: String,
+    },
+    /// Inject selected skill(s) from a source checkout into a project's primary folder.
+    Inject {
+        /// Primary folder of the target project workspace.
+        #[arg(long)]
+        project: PathBuf,
+        /// Source checkout root containing indexed skills/rules/agents/hooks.
+        #[arg(long)]
+        source: PathBuf,
+        /// Logical source ID recorded in lockfile.
+        #[arg(long, default_value = "ecc")]
+        source_id: String,
+        /// Target platform (`antigravity`, `claude-code`, `codex`, `opencode`).
+        #[arg(long, default_value = "antigravity")]
+        target: String,
+        /// Component ID(s) to inject (repeatable).
+        #[arg(long = "skill", required = true)]
+        skills: Vec<String>,
+        /// Optional `paths:` glob scope(s) for multi-folder member targeting.
+        #[arg(long = "scope")]
+        scopes: Vec<String>,
+        /// Keep injected files local-only in `.git/info/exclude` instead of `lock.json`.
+        #[arg(long)]
+        overlay: bool,
+        /// Preview diff without modifying files on disk.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -212,6 +242,92 @@ fn run(cli: Cli) -> Result<(), String> {
                     sha,
                     index.components.len(),
                     source.index_path().display()
+                );
+            }
+            Ok(())
+        }
+        Commands::Inject {
+            project,
+            source,
+            source_id,
+            target,
+            skills,
+            scopes,
+            overlay,
+            dry_run,
+        } => {
+            let platform = match target.as_str() {
+                "antigravity" => PlatformTarget::Antigravity,
+                "claude-code" => PlatformTarget::ClaudeCode,
+                "codex" => PlatformTarget::Codex,
+                "opencode" => PlatformTarget::OpenCode,
+                other => return Err(format!("unknown platform target `{other}`")),
+            };
+            let adapter = adapter_for(platform);
+            let commit_sha = resolve_head_sha(&source).ok();
+            let index = index_upstream_tree(&source_id, "local", "main", commit_sha, &source)
+                .map_err(|e| e.to_string())?;
+            let mode = if overlay {
+                InjectionMode::LocalOverlay
+            } else {
+                InjectionMode::TeamCommitted
+            };
+
+            let mut desired = Vec::new();
+            for skill_id in &skills {
+                let comp = index
+                    .components
+                    .iter()
+                    .find(|c| &c.id == skill_id)
+                    .ok_or_else(|| format!("component `{skill_id}` not found in source index"))?;
+                let src_file = source.join(&comp.relative_path);
+                let content = fs::read(&src_file)
+                    .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
+                let target_rel = adapter
+                    .skill_target_path(std::path::Path::new(""), &comp.id)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                desired.push(DesiredInjection {
+                    component_id: comp.id.clone(),
+                    source_id: index.source_id.clone(),
+                    source_url: index.source_url.clone(),
+                    commit_sha: index.commit_sha.clone(),
+                    risk_tier: comp.risk_tier,
+                    mode,
+                    target_rel_path: target_rel,
+                    content,
+                    scope_paths: scopes.clone(),
+                });
+            }
+
+            let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;
+            let report = apply_project_injection(
+                &project,
+                &prev_lock,
+                &std::collections::BTreeMap::new(),
+                &desired,
+                dry_run,
+            )
+            .map_err(|e| e.to_string())?;
+
+            if !dry_run && !overlay {
+                save_lockfile(&project, &report.updated_lockfile).map_err(|e| e.to_string())?;
+            }
+
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "dry_run={} mode={:?} written={} removed={} conflicts={} overlay_excluded={}",
+                    report.dry_run,
+                    mode,
+                    report.written_files.len(),
+                    report.removed_files.len(),
+                    report.skipped_conflicts.len(),
+                    report.excluded_overlay_paths.len()
                 );
             }
             Ok(())
