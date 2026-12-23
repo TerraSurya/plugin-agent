@@ -15,8 +15,8 @@ use crate::controls::{
 };
 use crate::icons;
 use crate::state::{
-    BreakdownCategory, CategoryBreakdown, Cockpit, CreateProjectTab, MainView, Message,
-    OverlayModal, SettingsSection,
+    BreakdownCategory, CATALOG_SEARCH_ID, CategoryBreakdown, Cockpit, CreateProjectTab, MainView,
+    Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection,
 };
 use crate::theme;
 
@@ -31,7 +31,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
             top: 8.0,
             right: 8.0,
             bottom: 8.0,
-            left: 0.0,
+            left: if app.sidebar_collapsed { 8.0 } else { 0.0 },
         })
         .height(Length::Fill);
 
@@ -48,21 +48,63 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
         MainView::DiffAndSync => diff_sync_view(app, budget),
     };
 
-    let main_canvas = container(
-        scrollable(
-            container(
-                container(inner_main)
-                    .max_width(CONTENT_MAX_W)
-                    .width(Length::Fill),
-            )
-            .center_x(Length::Fill)
-            .padding([28, 32]),
+    let main_scroll = scrollable(
+        container(
+            container(inner_main)
+                .max_width(CONTENT_MAX_W)
+                .width(Length::Fill),
         )
-        .height(Length::Fill),
+        .center_x(Length::Fill)
+        .padding([28, 32]),
     )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(theme::inset_canvas_style);
+    .height(Length::Fill);
+
+    let main_body: Element<'_, Message> = if app.sidebar_collapsed {
+        let reopen_bar = container(
+            row![
+                button(
+                    row![
+                        icons::icon(icons::SIDEBAR_TOGGLE, 14.0, theme::FG_MUTED),
+                        text("Sidebar").size(12).color(theme::FG_MUTED),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([5, 10])
+                .style(theme::ghost_button)
+                .on_press(Message::ToggleSidebar),
+                Space::new().width(Length::Fill),
+                icon_btn(
+                    icons::PLUS,
+                    14.0,
+                    theme::FG_MUTED,
+                    Message::OpenCreateProject,
+                ),
+                icon_btn(
+                    icons::SETTINGS,
+                    14.0,
+                    theme::FG_MUTED,
+                    Message::OpenSettings(SettingsSection::General),
+                ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding(iced::Padding {
+            top: 10.0,
+            right: 16.0,
+            bottom: 0.0,
+            left: 16.0,
+        });
+        column![reopen_bar, main_scroll].spacing(0).into()
+    } else {
+        main_scroll.into()
+    };
+
+    let main_canvas = container(main_body)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::inset_canvas_style);
 
     shell = shell.push(main_canvas);
 
@@ -107,21 +149,24 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         icon_btn(
             icons::ARROW_LEFT,
             14.0,
-            theme::FG_SUBTLE,
-            Message::OpenPluginsCatalog
+            if app.nav_back.is_empty() {
+                theme::FG_SUBTLE
+            } else {
+                theme::FG_MUTED
+            },
+            Message::NavigateBack,
         ),
         icon_btn(
             icons::ARROW_RIGHT,
             14.0,
-            theme::FG_SUBTLE,
-            Message::OpenPluginsInstalled
+            if app.nav_forward.is_empty() {
+                theme::FG_SUBTLE
+            } else {
+                theme::FG_MUTED
+            },
+            Message::NavigateForward,
         ),
-        icon_btn(
-            icons::SEARCH,
-            14.0,
-            theme::FG_MUTED,
-            Message::OpenPluginsCatalog
-        ),
+        icon_btn(icons::SEARCH, 14.0, theme::FG_MUTED, Message::FocusSearch),
     ]
     .spacing(4)
     .align_y(Alignment::Center);
@@ -470,6 +515,7 @@ fn plugins_header<'a>(catalog_active: bool) -> Element<'a, Message> {
 fn search_row<'a>(query: &'a str, placeholder: &'a str) -> Element<'a, Message> {
     row![
         text_input(placeholder, query)
+            .id(iced::widget::Id::new(CATALOG_SEARCH_ID))
             .on_input(Message::SearchChanged)
             .padding([9, 14])
             .size(13)
@@ -1486,13 +1532,31 @@ fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
         ),
     };
 
-    container(content)
+    let backdrop_dismissible = matches!(
+        app.overlay,
+        OverlayModal::Settings(_)
+            | OverlayModal::CreateProject
+            | OverlayModal::ProjectContextMenu(_)
+    );
+
+    let absorbed_content: Element<'_, Message> = if backdrop_dismissible {
+        mouse_area(content).on_press(Message::Noop).into()
+    } else {
+        content
+    };
+
+    let backdrop = container(absorbed_content)
         .width(Length::Fill)
         .height(Length::Fill)
         .center_x(Length::Fill)
         .center_y(Length::Fill)
-        .style(theme::backdrop_style)
-        .into()
+        .style(theme::backdrop_style);
+
+    if backdrop_dismissible {
+        mouse_area(backdrop).on_press(Message::CloseOverlay).into()
+    } else {
+        backdrop.into()
+    }
 }
 
 fn project_context_menu<'a>(app: &'a Cockpit, idx: usize) -> Element<'a, Message> {
@@ -1785,6 +1849,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
 
     let mut left_col = column![
         text_input("Search settings", &app.settings_search)
+            .id(iced::widget::Id::new(SETTINGS_SEARCH_ID))
             .on_input(Message::SettingsSearchChanged)
             .padding([7, 10])
             .size(12)
