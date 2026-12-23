@@ -1,0 +1,125 @@
+//! Persistent XDG desktop configuration for `pa-cockpit`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use pa_core::{InjectionMode, PlatformTarget, ProviderKind};
+use serde::{Deserialize, Serialize};
+
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
+/// Expands a leading `~` or `~/` using `$HOME`. Leaves all other paths unchanged.
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if raw == "~"
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home);
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+/// Resolves `$XDG_CONFIG_HOME/plugin-agent/cockpit.toml`, falling back to
+/// `$HOME/.config/plugin-agent/cockpit.toml`.
+pub fn default_config_path() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("plugin-agent").join("cockpit.toml"));
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("plugin-agent")
+                .join("cockpit.toml"),
+        );
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceConfig {
+    pub id: String,
+    pub provider: ProviderKind,
+    pub location: String,
+    pub git_ref: Option<String>,
+    pub enabled: bool,
+    pub pinned_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedProject {
+    pub name: String,
+    pub pinned: bool,
+    pub primary_folder: String,
+    pub member_folders: Vec<String>,
+    pub scope_glob: String,
+    pub injection_mode: InjectionMode,
+    pub target_platform: PlatformTarget,
+    pub selected_ids: BTreeSet<String>,
+    pub budget_limit: usize,
+    #[serde(default)]
+    pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CockpitConfig {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub sources: Vec<SourceConfig>,
+    #[serde(default)]
+    pub projects: Vec<PersistedProject>,
+    #[serde(default)]
+    pub active_project_idx: usize,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub default_mode: InjectionMode,
+    #[serde(default)]
+    pub prompt_tier1: bool,
+    #[serde(default)]
+    pub include_tier3: bool,
+    #[serde(default)]
+    pub conflict_ask: bool,
+    #[serde(default)]
+    pub default_budget_limit: usize,
+}
+
+/// Loads and parses a `CockpitConfig` from disk, returning `None` if missing or invalid.
+pub fn load_config(path: &Path) -> Option<CockpitConfig> {
+    let content = fs::read_to_string(path).ok()?;
+    toml::from_str(&content).ok()
+}
+
+/// Atomically writes `cfg` as pretty TOML (`<file>.tmp` then rename into `path`).
+pub fn save_config(path: &Path, cfg: &CockpitConfig) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+
+    let encoded = toml::to_string_pretty(cfg)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+
+    let tmp_name = format!(
+        "{}.tmp",
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| String::from("cockpit.toml"))
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    fs::write(&tmp_path, encoded)?;
+    fs::rename(&tmp_path, path)
+}
