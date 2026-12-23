@@ -1,0 +1,28 @@
+# Documentation Index
+
+Peta cepat dokumentasi di `docs/` agar manusia dan AI agent dapat langsung membedakan dokumen aktif dari catatan perencanaan historis.
+
+## Active Documentation
+
+| Path | Isi |
+| --- | --- |
+| [`design/`](design/) | Single-file FigCraft Source of Truth (`plugin-agent.figcraft`), exported `tokens.json`, `figcraft.connect.json`, dan panduan `design/README.md`. |
+| [`releases.md`](releases.md) | Panduan artifact CI, GitHub Releases, dan rollback. |
+| [`upstream-maintenance.md`](upstream-maintenance.md) | Panduan pemeliharaan skill, MCP, CLI, atau aset dari upstream eksternal. |
+
+## Architecture Decisions & Planning Hub (GitHub)
+
+Keputusan arsitektur lintas platform & perangkat disimpan sebagai single source of truth di GitHub:
+
+- [Project #1 — Plugin Agent Development](https://github.com/users/TerraSurya/projects/1)
+- [Discussion #36 — Cockpit Rust, ECC Upstream Adapter, Multi-Folder Skill Injector & Riset Hemat Token](https://github.com/TerraSurya/plugin-agent/discussions/36)
+- [Discussion #37 — Model Package Manager & Sync Engine untuk Komponen Pihak Ketiga](https://github.com/TerraSurya/plugin-agent/discussions/37)
+- [Discussion #47 — Desain UI/UX `pa-cockpit` v0.1.0 & Artefak FigCraft](https://github.com/TerraSurya/plugin-agent/discussions/47)
+
+## Historical / Planning Notes
+
+Catatan lama dipertahankan di lokasi semula agar tautan internal tidak patah:
+
+- [`plugin-audit.md`](plugin-audit.md) — audit paket plugin awal sebelum go-public.
+- [`unified-builder-plan.md`](unified-builder-plan.md) — rencana penyatuan builder lintas platform.
+- [`superpowers/plans/2026-12-10-colab-and-factoryio.md`](superpowers/plans/2026-12-10-colab-and-factoryio.md) — catatan rencana pilot Colab & Factory I/O.
