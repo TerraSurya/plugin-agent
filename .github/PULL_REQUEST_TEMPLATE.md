@@ -14,6 +14,13 @@
 - [ ] Refactor (`refactor`)
 - [ ] Chore / tooling / CI (`chore`)
 
+## PR Metadata (Required)
+
+- [ ] **Milestone** set to match the target release (e.g. `v0.1.0 - Cockpit MVP & ECC Multi-Folder Skill Injector`).
+- [ ] **Labels** attached using existing repository labels only.
+- [ ] **Assignee** set (e.g. `@me`).
+- [ ] Linked to related issue (`Closes #<number>`) so it appears in Project #1 without duplicating issue cards.
+
 ## Verification Checklist
 
 - [ ] Changes are on a dedicated branch (not committed directly to `main`).
