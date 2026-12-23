@@ -52,7 +52,8 @@ fn map_shortcut(
     status: event::Status,
 ) -> Option<Message> {
     if matches!(key, keyboard::Key::Named(Named::Escape))
-        || matches!(physical_key, Physical::Code(Code::Escape))
+        || (matches!(key, keyboard::Key::Unidentified)
+            && matches!(physical_key, Physical::Code(Code::Escape)))
     {
         return Some(Message::DismissTop);
     }
@@ -100,12 +101,15 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use pa_adapters::{DiscoveredComponent, UpstreamIndex};
-    use pa_core::{ComponentKind, ProviderKind, RiskTier};
+    use pa_core::{
+        BudgetWarning, ComponentKind, InjectionMode, PlatformTarget, ProviderKind, RiskTier,
+        load_lockfile, load_manifest,
+    };
 
-    use crate::config::{expand_tilde, load_config};
+    use crate::config::{SourceConfig, expand_tilde, load_config};
     use crate::state::{
         BreakdownCategory, Cockpit, CreateProjectTab, MainView, Message, OverlayModal,
-        SettingsSection,
+        SettingsSection, is_component_selected, make_selection_key,
     };
 
     struct TempConfigGuard {
@@ -266,7 +270,11 @@ mod tests {
             plugins_dir.to_string_lossy().into_owned(),
         ));
         let _ = app.update(Message::ReloadSource);
-        assert!(app.index.as_ref().is_some_and(|i| !i.components.is_empty()));
+        assert!(
+            app.source_indices
+                .values()
+                .any(|i| !i.components.is_empty())
+        );
 
         let _ = app.update(Message::OpenCreateProject);
         assert_eq!(app.overlay, OverlayModal::CreateProject);
@@ -338,6 +346,23 @@ mod tests {
             event::Status::Captured,
         );
         assert!(matches!(esc, Some(Message::DismissTop)));
+
+        // Virtual keyboards sending keycode 1 with a real logical key must not map to Escape.
+        let non_esc = super::map_shortcut(
+            &keyboard::Key::Character("a".into()),
+            Physical::Code(Code::Escape),
+            keyboard::Modifiers::empty(),
+            event::Status::Ignored,
+        );
+        assert!(non_esc.is_none());
+
+        let fallback_esc = super::map_shortcut(
+            &keyboard::Key::Unidentified,
+            Physical::Code(Code::Escape),
+            keyboard::Modifiers::empty(),
+            event::Status::Ignored,
+        );
+        assert!(matches!(fallback_esc, Some(Message::DismissTop)));
         let _ = app.update(Message::DismissTop);
         assert_eq!(app.overlay, OverlayModal::None);
         assert_eq!(app.inspected_id.as_deref(), Some("demo"));
@@ -397,21 +422,35 @@ mod tests {
     fn toggles_catalog_filter_and_filters_by_kind() {
         let cfg = TempConfigGuard::new("catalog-filter");
         let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
-        app.index = Some(UpstreamIndex {
-            schema_version: 1,
-            source_id: String::from("test-src"),
-            source_url: String::from("https://example.invalid/repo.git"),
-            git_ref: String::from("main"),
-            commit_sha: Some(String::from("1234567890abcdef")),
-            components: vec![
-                make_component("skill-a", ComponentKind::Skill),
-                make_component("rule-a", ComponentKind::Rule),
-                make_component("agent-a", ComponentKind::Agent),
-                make_component("hook-a", ComponentKind::Hook),
-                make_component("cmd-a", ComponentKind::Command),
-                make_component("mcp-a", ComponentKind::McpServer),
-            ],
+        app.sources.push(SourceConfig {
+            id: String::from("test-src"),
+            provider: ProviderKind::Local,
+            location: String::from("/tmp/test-src"),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
         });
+        app.source_roots
+            .insert(String::from("test-src"), PathBuf::from("/tmp/test-src"));
+        app.source_indices.clear();
+        app.source_indices.insert(
+            String::from("test-src"),
+            UpstreamIndex {
+                schema_version: 1,
+                source_id: String::from("test-src"),
+                source_url: String::from("https://example.invalid/repo.git"),
+                git_ref: String::from("main"),
+                commit_sha: Some(String::from("1234567890abcdef")),
+                components: vec![
+                    make_component("skill-a", ComponentKind::Skill),
+                    make_component("rule-a", ComponentKind::Rule),
+                    make_component("agent-a", ComponentKind::Agent),
+                    make_component("hook-a", ComponentKind::Hook),
+                    make_component("cmd-a", ComponentKind::Command),
+                    make_component("mcp-a", ComponentKind::McpServer),
+                ],
+            },
+        );
 
         assert!(!app.catalog_filter_open);
         let _ = app.update(Message::ToggleCatalogFilter);
@@ -512,5 +551,563 @@ mod tests {
         assert_eq!(app.active_project().expect("active").budget_limit, 32_000);
         let saved = load_config(&cfg.path).expect("persisted budget");
         assert_eq!(saved.default_budget_limit, 32_000);
+    }
+
+    fn write_test_file(path: &std::path::Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("mkdir parent");
+        }
+        fs::write(path, content).expect("write test file");
+    }
+
+    fn temp_workspace_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "pa-cockpit-ws-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("mkdir temp workspace");
+        dir
+    }
+
+    fn run_git_ok(repo: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .status()
+            .expect("spawn git");
+        assert!(
+            status.success(),
+            "git {args:?} failed in {}",
+            repo.display()
+        );
+    }
+
+    #[test]
+    fn multi_source_catalog_and_source_filter_and_local_git_fetch() {
+        let ws = temp_workspace_dir("multi-source");
+        let cfg_path = ws.join("cockpit.toml");
+        let local_src = ws.join("local-src");
+        let origin_repo = ws.join("origin-git");
+        let cache_dir = ws.join("cache");
+
+        write_test_file(
+            &local_src.join("skills/local-skill/SKILL.md"),
+            "---\nname: local-skill\ndescription: Local test skill\n---\n# Local Skill\n",
+        );
+
+        write_test_file(
+            &origin_repo.join("skills/git-skill/SKILL.md"),
+            "---\nname: git-skill\ndescription: Git test skill\n---\n# Git Skill\n",
+        );
+        run_git_ok(&origin_repo, &["init", "-b", "main"]);
+        run_git_ok(
+            &origin_repo,
+            &["config", "user.email", "test@example.invalid"],
+        );
+        run_git_ok(&origin_repo, &["config", "user.name", "PA Test"]);
+        run_git_ok(&origin_repo, &["add", "."]);
+        run_git_ok(&origin_repo, &["commit", "-m", "initial skill"]);
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources.clear();
+        app.source_indices.clear();
+        app.source_roots.clear();
+
+        // Add local source
+        let _ = app.update(Message::ToggleNewSourceIsGit); // -> local
+        let _ = app.update(Message::NewSourceIdChanged("local-src".into()));
+        let _ = app.update(Message::NewSourceLocationChanged(
+            local_src.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddSource);
+
+        // Add local git origin source (fetched offline into temp cache dir)
+        let _ = app.update(Message::ToggleNewSourceIsGit); // -> git
+        let _ = app.update(Message::NewSourceIdChanged("git-src".into()));
+        let _ = app.update(Message::NewSourceLocationChanged(
+            origin_repo.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::NewSourceGitRefChanged("main".into()));
+        let _ = app.update(Message::AddSource);
+        assert!(app.status_message.contains("click Fetch"));
+
+        app.fetch_git_source_with_cache_root("git-src", &cache_dir);
+        assert!(app.status_message.contains("Fetched 'git-src'"));
+        assert!(
+            app.sources
+                .iter()
+                .find(|s| s.id == "git-src")
+                .is_some_and(|s| s.pinned_sha.is_some())
+        );
+
+        let all_ids: Vec<&str> = app
+            .filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert!(all_ids.contains(&"local-skill"));
+        assert!(all_ids.contains(&"git-skill"));
+
+        let _ = app.update(Message::SetSourceFilter(Some("local-src".into())));
+        let local_only: Vec<&str> = app
+            .filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(local_only, vec!["local-skill"]);
+
+        let _ = app.update(Message::SetSourceFilter(Some("git-src".into())));
+        let git_only: Vec<&str> = app
+            .filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(git_only, vec!["git-skill"]);
+
+        let _ = app.update(Message::SetSourceFilter(None));
+        assert_eq!(app.filtered_components().len(), 2);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn blocks_unsupported_component_on_antigravity() {
+        let ws = temp_workspace_dir("unsupported-gate");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("src");
+        let project_dir = ws.join("project");
+        fs::create_dir_all(&project_dir).expect("mkdir project");
+        write_test_file(
+            &src_dir.join("commands/audit.md"),
+            "---\nname: audit\ndescription: Audit command\n---\nRun audit\n",
+        );
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            project_dir.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        // Antigravity default rejects commands
+        let (cmd_source, cmd_id) = {
+            let cmd_comp = app
+                .filtered_components()
+                .into_iter()
+                .find(|c| c.kind == ComponentKind::Command)
+                .expect("indexed command");
+            (cmd_comp.source_id.clone(), cmd_comp.id.clone())
+        };
+        let key = make_selection_key(&cmd_source, &cmd_id);
+        let _ = app.update(Message::RequestToggleComponent(key.clone()));
+        assert!(app.status_message.contains("unsupported on antigravity"));
+        assert!(
+            app.active_project()
+                .expect("active")
+                .selected_ids
+                .is_empty()
+        );
+
+        // Switching to Claude Code allows command selection (prompts Tier 1 approval when enabled)
+        let _ = app.update(Message::SelectPlatform(PlatformTarget::ClaudeCode));
+        let _ = app.update(Message::RequestToggleComponent(key.clone()));
+        if app.overlay == OverlayModal::Tier1Approval(key.clone()) {
+            let _ = app.update(Message::ApproveTier1(key.clone()));
+        }
+        assert!(is_component_selected(
+            app.active_project().expect("active"),
+            "local",
+            &cmd_id
+        ));
+
+        // Switching back to Antigravity refuses to sync, but allows removing it!
+        let _ = app.update(Message::SelectPlatform(PlatformTarget::Antigravity));
+        let _ = app.update(Message::ApplySync);
+        assert!(app.status_message.contains("Cannot sync"));
+        let _ = app.update(Message::RequestToggleComponent(key));
+        assert!(
+            app.active_project()
+                .expect("active")
+                .selected_ids
+                .is_empty()
+        );
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn hybrid_multifolder_sync_manifest_overlay_and_removal_to_zero() {
+        let ws = temp_workspace_dir("hybrid-multifolder");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("src");
+        let primary = ws.join("mono");
+        let subfolder = primary.join("apps/web");
+        let sibling = ws.join("sibling-repo");
+
+        fs::create_dir_all(primary.join(".git/info")).expect("mkdir primary .git");
+        fs::create_dir_all(&subfolder).expect("mkdir subfolder");
+        fs::create_dir_all(sibling.join(".git/info")).expect("mkdir sibling .git");
+
+        write_test_file(
+            &src_dir.join("skills/my-skill/SKILL.md"),
+            "---\nname: my-skill\ndescription: Hybrid skill\n---\n# Hybrid\n",
+        );
+        write_test_file(
+            &src_dir.join("skills/my-skill/references/guide.md"),
+            "# Reference Guide\n",
+        );
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            primary.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            subfolder.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            sibling.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let key = make_selection_key("local", "my-skill");
+        let _ = app.update(Message::RequestToggleComponent(key.clone()));
+
+        // TeamCommitted sync writes manifest.toml, lock.json, scoped primary, unscoped sibling, and references/
+        let _ = app.update(Message::ApplySync);
+        assert!(primary.join(".plugin-agent/manifest.toml").is_file());
+        assert!(primary.join(".plugin-agent/lock.json").is_file());
+        assert!(sibling.join(".plugin-agent/manifest.toml").is_file());
+        assert!(sibling.join(".plugin-agent/lock.json").is_file());
+
+        let primary_manifest = load_manifest(&primary).expect("primary manifest");
+        assert_eq!(primary_manifest.components.len(), 1);
+        assert_eq!(
+            primary_manifest.components[0].paths,
+            vec!["apps/web/**".to_string()]
+        );
+
+        let primary_skill =
+            fs::read_to_string(primary.join(".agents/skills/my-skill/SKILL.md")).expect("primary");
+        assert!(primary_skill.contains("apps/web/**"));
+        assert!(
+            primary
+                .join(".agents/skills/my-skill/references/guide.md")
+                .is_file()
+        );
+
+        let sibling_skill =
+            fs::read_to_string(sibling.join(".agents/skills/my-skill/SKILL.md")).expect("sibling");
+        assert!(!sibling_skill.contains("apps/web/**"));
+        assert!(
+            sibling
+                .join(".agents/skills/my-skill/references/guide.md")
+                .is_file()
+        );
+
+        // LocalOverlay populates excluded_overlay_paths and overlay_hashes
+        let _ = app.update(Message::SelectMode(InjectionMode::LocalOverlay));
+        let _ = app.update(Message::ApplySync);
+        let multi = app
+            .active_project()
+            .and_then(|p| p.last_multi_report.as_ref())
+            .expect("multi report");
+        assert_eq!(multi.targets.len(), 2);
+        assert!(
+            multi
+                .targets
+                .iter()
+                .all(|t| !t.report.excluded_overlay_paths.is_empty())
+        );
+        assert!(
+            !app.active_project()
+                .expect("active")
+                .overlay_hashes
+                .is_empty()
+        );
+
+        // Removal to zero deletes emitted files from both targets and clears lockfile/overlay hashes
+        let _ = app.update(Message::RequestToggleComponent(key));
+        assert!(
+            app.active_project()
+                .expect("active")
+                .selected_ids
+                .is_empty()
+        );
+        let _ = app.update(Message::ApplySync);
+        assert!(!primary.join(".agents/skills/my-skill/SKILL.md").exists());
+        assert!(
+            !primary
+                .join(".agents/skills/my-skill/references/guide.md")
+                .exists()
+        );
+        assert!(!sibling.join(".agents/skills/my-skill/SKILL.md").exists());
+        assert!(
+            !sibling
+                .join(".agents/skills/my-skill/references/guide.md")
+                .exists()
+        );
+        assert!(
+            load_lockfile(&primary)
+                .expect("primary lock")
+                .entries
+                .is_empty()
+        );
+        assert!(
+            load_lockfile(&sibling)
+                .expect("sibling lock")
+                .entries
+                .is_empty()
+        );
+        assert!(
+            load_manifest(&primary)
+                .expect("primary manifest after cleanup")
+                .components
+                .is_empty()
+        );
+        assert!(
+            load_manifest(&sibling)
+                .expect("sibling manifest after cleanup")
+                .components
+                .is_empty()
+        );
+        let primary_exclude =
+            fs::read_to_string(primary.join(".git/info/exclude")).expect("primary exclude");
+        assert!(!primary_exclude.contains("# BEGIN plugin-agent local overlay"));
+        assert!(!primary_exclude.contains("my-skill"));
+        let sibling_exclude =
+            fs::read_to_string(sibling.join(".git/info/exclude")).expect("sibling exclude");
+        assert!(!sibling_exclude.contains("# BEGIN plugin-agent local overlay"));
+        assert!(!sibling_exclude.contains("my-skill"));
+        assert!(
+            app.active_project()
+                .expect("active")
+                .overlay_hashes
+                .is_empty()
+        );
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn overlay_conflict_omits_untracked_and_retains_tracked_hash_on_removal() {
+        let ws = temp_workspace_dir("overlay-conflict");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("src");
+        let proj = ws.join("proj");
+        fs::create_dir_all(proj.join(".git/info")).expect("mkdir .git/info");
+
+        write_test_file(
+            &src_dir.join("skills/ov-skill/SKILL.md"),
+            "---\nname: ov-skill\ndescription: Overlay v1\n---\n# V1\n",
+        );
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            proj.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+        let _ = app.update(Message::SelectMode(InjectionMode::LocalOverlay));
+
+        let key = make_selection_key("local", "ov-skill");
+        let _ = app.update(Message::RequestToggleComponent(key.clone()));
+
+        let target_skill = proj.join(".agents/skills/ov-skill/SKILL.md");
+        let target_key = proj.to_string_lossy().into_owned();
+        let rel = ".agents/skills/ov-skill/SKILL.md";
+
+        // 1. Pre-existing untracked file on disk conflicts and must NOT be recorded in overlay_hashes.
+        write_test_file(&target_skill, "user pre-existing content\n");
+        let _ = app.update(Message::ApplySync);
+        assert_eq!(
+            fs::read_to_string(&target_skill).expect("read"),
+            "user pre-existing content\n"
+        );
+        assert!(
+            app.active_project()
+                .expect("active")
+                .overlay_hashes
+                .get(&target_key)
+                .and_then(|m| m.get(rel))
+                .is_none()
+        );
+
+        // 2. Remove pre-existing file, sync cleanly, then edit on disk and remove-to-zero.
+        fs::remove_file(&target_skill).expect("rm");
+        let _ = app.update(Message::ApplySync);
+        let tracked_hash = app
+            .active_project()
+            .expect("active")
+            .overlay_hashes
+            .get(&target_key)
+            .and_then(|m| m.get(rel))
+            .cloned()
+            .expect("tracked overlay hash");
+
+        write_test_file(&target_skill, "user local edit\n");
+        let _ = app.update(Message::RequestToggleComponent(key));
+        let _ = app.update(Message::ApplySync);
+        assert_eq!(
+            fs::read_to_string(&target_skill).expect("read edited"),
+            "user local edit\n"
+        );
+        assert_eq!(
+            app.active_project()
+                .expect("active")
+                .overlay_hashes
+                .get(&target_key)
+                .and_then(|m| m.get(rel))
+                .map(String::as_str),
+            Some(tracked_hash.as_str())
+        );
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn boot_with_config_path_isolates_git_cache_from_real_xdg() {
+        let ws = temp_workspace_dir("isolated-cache");
+        let cfg_path = ws.join("cockpit.toml");
+        let app = Cockpit::boot_with_config_path(Some(cfg_path));
+        assert_eq!(app.cache_root, Some(ws.join("sources-cache")));
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn compute_preview_counts_non_skill_tokens_and_overlapping_scopes() {
+        let ws = temp_workspace_dir("preview-tokens-overlap");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("src");
+        let proj_dir = ws.join("proj");
+        fs::create_dir_all(&proj_dir).expect("mkdir proj");
+
+        write_test_file(
+            &src_dir.join("skills/skill-one/SKILL.md"),
+            "---\nname: skill-one\ndescription: First skill\npaths:\n  - \"crates/**\"\n---\nBody text one\n",
+        );
+        write_test_file(
+            &src_dir.join("rules/rule-one.md"),
+            "---\nname: rule-one\ndescription: Overlapping rule\npaths:\n  - \"crates/**\"\n---\nAlways apply this rule across crates to verify token counting.\n",
+        );
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            proj_dir.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let skill_key = make_selection_key("local", "skill-one");
+        let rule_comp = app
+            .filtered_components()
+            .into_iter()
+            .find(|c| c.kind == ComponentKind::Rule)
+            .expect("indexed rule");
+        let rule_key = make_selection_key(&rule_comp.source_id, &rule_comp.id);
+
+        let _ = app.update(Message::RequestToggleComponent(skill_key));
+        let (_, _, bd_skill_only) = app.compute_preview();
+        let skill_tokens = bd_skill_only.skills_tokens;
+        assert!(skill_tokens > 0);
+
+        let _ = app.update(Message::RequestToggleComponent(rule_key));
+        let (_, summary, bd) = app.compute_preview();
+        assert!(bd.rules_tokens > 0);
+        assert!(summary.tier1_always_on_tokens >= bd.rules_tokens);
+        assert_eq!(
+            summary.total_active_tokens,
+            summary.tier1_always_on_tokens + summary.tier2_on_demand_tokens
+        );
+        assert!(summary.warnings.iter().any(|w| matches!(
+            w,
+            BudgetWarning::OverlappingScopes { shared_scope, .. } if shared_scope == "crates/**"
+        )));
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn settings_search_filters_sections() {
+        let cfg = TempConfigGuard::new("settings-search");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            "/tmp/pa-alpha-proj".into(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let _ = app.update(Message::SettingsSearchChanged("git".into()));
+        let m = crate::views::matching_settings_sections(&app);
+        assert!(!m.general);
+        assert!(m.safety.is_empty());
+        assert!(m.git_cache);
+        assert!(m.projects.is_empty());
+
+        let _ = app.update(Message::SettingsSearchChanged("alpha".into()));
+        let m = crate::views::matching_settings_sections(&app);
+        assert!(!m.general);
+        assert!(!m.git_cache);
+        assert_eq!(m.projects, vec![0]);
+
+        let _ = app.update(Message::SettingsSearchChanged("context".into()));
+        let m = crate::views::matching_settings_sections(&app);
+        assert_eq!(m.safety, vec![SettingsSection::TokenLimits]);
+
+        let _ = app.update(Message::SettingsSearchChanged("".into()));
+        let m = crate::views::matching_settings_sections(&app);
+        assert!(m.general && m.git_cache && m.safety.len() == 3 && m.projects == vec![0]);
     }
 }

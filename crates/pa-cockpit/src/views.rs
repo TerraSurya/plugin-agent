@@ -1,14 +1,19 @@
 //! Antigravity-aligned v2.1 views, right inspector drawer, popovers, and modals.
 
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
 use iced::widget::{
     Space, button, column, container, mouse_area, row, rule, scrollable, text, text_input,
 };
 use iced::{Alignment, Color, Element, Length};
-use pa_adapters::{DEFAULT_ECC_REPO_URL, DiscoveredComponent};
+use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{
-    BudgetWarning, ComponentKind, InjectionMode, PlatformTarget, RiskTier, SyncActionKind,
+    BudgetWarning, ComponentKind, InjectionMode, MemberFolderKind, PlatformTarget, ProviderKind,
+    RiskTier, SyncActionKind, classify_member_folders,
 };
 
+use crate::config::expand_tilde;
 use crate::controls::{
     dot_label, pill, progress_bar, segmented_switcher, selectable_mode_card, source_tile,
     stacked_progress_bar, toggle_switch,
@@ -16,7 +21,8 @@ use crate::controls::{
 use crate::icons;
 use crate::state::{
     BreakdownCategory, CATALOG_SEARCH_ID, CategoryBreakdown, Cockpit, CreateProjectTab, MainView,
-    Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection,
+    Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection, is_component_selected,
+    make_selection_key,
 };
 use crate::theme;
 
@@ -109,12 +115,14 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
 
     // Optional Right Contextual Inspector Drawer (360px)
     if let Some(id) = &app.inspected_id
-        && let Some(comp) = app
-            .index
-            .as_ref()
-            .and_then(|idx| idx.components.iter().find(|c| &c.id == id))
+        && let Some((_, _, idx, comp)) = app.resolve_component(id)
     {
-        shell = shell.push(inspector_drawer(app, comp, preview));
+        shell = shell.push(inspector_drawer(
+            app,
+            comp,
+            idx.commit_sha.as_deref(),
+            preview,
+        ));
     }
 
     let base = container(shell)
@@ -267,28 +275,46 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         Some((icons::REFRESH_SHA, Message::ReloadSource)),
     ));
     if app.sources_expanded {
-        let short_sha = app
-            .index
-            .as_ref()
-            .and_then(|i| i.commit_sha.as_deref())
-            .map(|s| &s[..s.len().min(7)])
-            .unwrap_or("offline");
-        let dot_color = if app.index.is_some() {
-            theme::CAT_SKILLS
-        } else {
-            theme::FG_SUBTLE
-        };
-        col = col.push(
-            column![
-                container(dot_label(
-                    dot_color,
-                    format!("{} @ {short_sha}", app.source_path)
-                ))
-                .padding([3, 10]),
-                container(dot_label(theme::FG_SUBTLE, "ecc upstream (pin ready)")).padding([3, 10]),
-            ]
-            .spacing(2),
-        );
+        let mut src_col = column![].spacing(2);
+        for src in &app.sources {
+            let indexed = src.enabled && app.source_indices.contains_key(&src.id);
+            let dot_color = if indexed {
+                theme::CAT_SKILLS
+            } else {
+                theme::FG_SUBTLE
+            };
+            let sha_text = if !src.enabled {
+                String::from("disabled")
+            } else if let Some(idx) = app.source_indices.get(&src.id) {
+                if let Some(sha) = idx.commit_sha.as_deref() {
+                    format!("@ {}", &sha[..sha.len().min(7)])
+                } else {
+                    String::from("local")
+                }
+            } else if src.provider == ProviderKind::Git {
+                String::from("not fetched")
+            } else {
+                String::from("offline")
+            };
+            let action_msg = if src.provider == ProviderKind::Git {
+                Message::FetchGitSource(src.id.clone())
+            } else {
+                Message::ReloadSource
+            };
+            src_col = src_col.push(
+                container(
+                    row![
+                        container(dot_label(dot_color, format!("{} · {sha_text}", src.id)))
+                            .width(Length::Fill),
+                        icon_btn(icons::REFRESH_SHA, 12.0, theme::FG_SUBTLE, action_msg),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([2, 8]),
+            );
+        }
+        col = col.push(src_col);
     }
 
     col = col.push(Space::new().height(Length::Fill));
@@ -384,11 +410,7 @@ fn project_sidebar_item<'a>(
         return main_btn.into();
     }
 
-    let pending_writes = p
-        .last_report
-        .as_ref()
-        .map(|r| r.written_files.len())
-        .unwrap_or(0);
+    let pending_writes = project_pending_changes(p);
     let sub = column![
         sub_link(
             "Overview & Folders",
@@ -477,11 +499,22 @@ fn icon_btn<'a>(
     color: Color,
     msg: Message,
 ) -> Element<'a, Message> {
-    button(icons::icon(bytes, size, color))
+    icon_btn_opt(bytes, size, color, Some(msg))
+}
+
+fn icon_btn_opt<'a>(
+    bytes: &'static [u8],
+    size: f32,
+    color: Color,
+    msg: Option<Message>,
+) -> Element<'a, Message> {
+    let mut btn = button(icons::icon(bytes, size, color))
         .padding(4)
-        .style(theme::ghost_button)
-        .on_press(msg)
-        .into()
+        .style(theme::ghost_button);
+    if let Some(m) = msg {
+        btn = btn.on_press(m);
+    }
+    btn.into()
 }
 
 fn plugins_header<'a>(catalog_active: bool) -> Element<'a, Message> {
@@ -534,7 +567,8 @@ fn search_row<'a>(
 }
 
 fn catalog_search_block<'a>(app: &'a Cockpit, placeholder: &'a str) -> Element<'a, Message> {
-    let filter_active = app.catalog_filter_open || app.kind_filter.is_some();
+    let filter_active =
+        app.catalog_filter_open || app.kind_filter.is_some() || app.source_filter.is_some();
     let mut block = column![search_row(&app.search_query, placeholder, filter_active)].spacing(10);
 
     if app.catalog_filter_open {
@@ -567,10 +601,44 @@ fn catalog_search_block<'a>(app: &'a Cockpit, placeholder: &'a str) -> Element<'
                 .on_press(Message::SetKindFilter(target)),
             );
         }
+
+        let mut source_chip_row = row![].spacing(4).align_y(Alignment::Center);
+        let all_src_active = app.source_filter.is_none();
+        source_chip_row = source_chip_row.push(
+            button(text("All Sources").size(12).color(if all_src_active {
+                theme::FG
+            } else {
+                theme::FG_MUTED
+            }))
+            .padding([5, 12])
+            .style(theme::segmented_item_button(all_src_active))
+            .on_press(Message::SetSourceFilter(None)),
+        );
+        for src in &app.sources {
+            let active = app.source_filter.as_deref() == Some(src.id.as_str());
+            source_chip_row = source_chip_row.push(
+                button(text(&src.id).size(12).color(if active {
+                    theme::FG
+                } else {
+                    theme::FG_MUTED
+                }))
+                .padding([5, 12])
+                .style(theme::segmented_item_button(active))
+                .on_press(Message::SetSourceFilter(Some(src.id.clone()))),
+            );
+        }
+
         block = block.push(
-            container(chip_row)
-                .padding(3)
-                .style(theme::segmented_track_style),
+            row![
+                container(chip_row)
+                    .padding(3)
+                    .style(theme::segmented_track_style),
+                container(source_chip_row)
+                    .padding(3)
+                    .style(theme::segmented_track_style),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
     }
 
@@ -579,12 +647,12 @@ fn catalog_search_block<'a>(app: &'a Cockpit, placeholder: &'a str) -> Element<'
 
 fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
     let items = app.filtered_components();
-    let short_sha = app
-        .index
-        .as_ref()
-        .and_then(|i| i.commit_sha.as_deref())
-        .map(|s| &s[..s.len().min(7)])
-        .unwrap_or("unversioned");
+    let total_indexed: usize = app
+        .source_indices
+        .values()
+        .map(|i| i.components.len())
+        .sum();
+    let source_count = app.source_indices.len();
 
     let limit = if app.catalog_expanded {
         items.len()
@@ -614,8 +682,8 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
                 .size(15)
                 .color(theme::FG),
             text(format!(
-                "Indexed from '{}' @ {short_sha} · ECC upstream ready: {DEFAULT_ECC_REPO_URL}",
-                app.source_path
+                "{total_indexed} item(s) indexed across {source_count} source(s) · showing {}",
+                items.len()
             ))
             .size(12)
             .color(theme::FG_MUTED),
@@ -689,20 +757,55 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
 }
 
 fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Element<'a, Message> {
+    let comp_key = make_selection_key(&comp.source_id, &comp.id);
     let selected = app
         .active_project()
-        .is_some_and(|p| p.selected_ids.contains(&comp.id));
-    let inspected = app.inspected_id.as_deref() == Some(comp.id.as_str());
-    let (code, t_bg, t_fg) = component_tile_spec(comp.kind);
+        .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
+    let inspected = app.inspected_id.as_deref() == Some(comp_key.as_str());
+    let unsupported = app
+        .active_project()
+        .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
+    let blocked = unsupported.is_some() && !selected;
+    let (code, t_bg, t_fg) = if blocked {
+        let (c, _, _) = component_tile_spec(comp.kind);
+        (c, theme::TRACK_BG, theme::FG_SUBTLE)
+    } else {
+        component_tile_spec(comp.kind)
+    };
+    let title_color = if blocked { theme::FG_SUBTLE } else { theme::FG };
+    let desc_color = if blocked {
+        Color {
+            a: 0.6,
+            ..theme::FG_SUBTLE
+        }
+    } else {
+        theme::FG_MUTED
+    };
+    let (src_bg, src_fg) = if blocked {
+        (theme::TRACK_BG, theme::FG_SUBTLE)
+    } else {
+        theme::PILL_PLUGIN
+    };
 
-    let mut title_row = row![text(&comp.id).size(13).color(theme::FG)]
-        .spacing(6)
-        .align_y(Alignment::Center);
+    let mut title_row = row![
+        text(&comp.id).size(13).color(title_color),
+        pill(&comp.source_id, src_bg, src_fg, None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
     if selected {
         title_row = title_row.push(pill(
             "Injected",
             theme::PILL_GLOBAL.0,
             theme::PILL_GLOBAL.1,
+            None,
+        ));
+    }
+    if unsupported.is_some() {
+        title_row = title_row.push(pill(
+            "Unsupported",
+            theme::PILL_WARN.0,
+            theme::PILL_WARN.1,
             None,
         ));
     }
@@ -722,11 +825,7 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
         RiskTier::Tier0Declarative => {}
     }
 
-    let action_icon = if selected {
-        icons::MORE_VERTICAL
-    } else {
-        icons::PLUS
-    };
+    let action_icon = if selected { icons::CLOSE } else { icons::PLUS };
 
     let body = button(
         row![
@@ -735,15 +834,23 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
                 title_row,
                 text(truncate(&comp.description, 44))
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(desc_color),
             ]
             .spacing(2)
             .width(Length::Fill),
-            icon_btn(
+            icon_btn_opt(
                 action_icon,
                 16.0,
-                theme::FG_MUTED,
-                Message::RequestToggleComponent(comp.id.clone()),
+                if blocked {
+                    theme::BORDER_STRONG
+                } else {
+                    theme::FG_MUTED
+                },
+                if blocked {
+                    None
+                } else {
+                    Some(Message::RequestToggleComponent(comp_key.clone()))
+                },
             ),
         ]
         .spacing(12)
@@ -752,7 +859,7 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
     .padding([8, 6])
     .width(Length::FillPortion(1))
     .style(theme::borderless_row_button(inspected))
-    .on_press(Message::InspectComponent(comp.id.clone()));
+    .on_press(Message::InspectComponent(comp_key));
 
     body.into()
 }
@@ -780,37 +887,81 @@ fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
         .filter(|c| matches!(c.kind, ComponentKind::Hook | ComponentKind::Command))
         .collect();
 
+    let mut bundle_row = row![].spacing(24);
+    let shown_sources: Vec<_> = app.sources.iter().take(2).collect();
+    if shown_sources.is_empty() {
+        bundle_row = bundle_row.push(bundle_tile(
+            "SRC",
+            theme::PILL_LOCAL.0,
+            theme::PILL_LOCAL.1,
+            "No sources configured",
+            "Add a local directory or Git repo in Settings → Git & Cache",
+            "Setup",
+            Message::OpenSettings(SettingsSection::GitCache),
+            icons::SETTINGS,
+            Message::OpenSettings(SettingsSection::GitCache),
+        ));
+    } else {
+        for src in &shown_sources {
+            let (code, bg, fg, badge, action_msg) = match src.provider {
+                ProviderKind::Git => {
+                    let badge = if app.source_indices.contains_key(&src.id) {
+                        "Cached"
+                    } else {
+                        "Fetch"
+                    };
+                    (
+                        "GIT",
+                        theme::PILL_GLOBAL.0,
+                        theme::PILL_GLOBAL.1,
+                        badge,
+                        Message::FetchGitSource(src.id.clone()),
+                    )
+                }
+                _ => (
+                    "LCL",
+                    theme::PILL_LOCAL.0,
+                    theme::PILL_LOCAL.1,
+                    "Local",
+                    Message::ReloadSource,
+                ),
+            };
+            let count = app
+                .source_indices
+                .get(&src.id)
+                .map(|i| i.components.len())
+                .unwrap_or(0);
+            let desc = if !src.enabled {
+                String::from("Disabled")
+            } else if app.source_indices.contains_key(&src.id) {
+                format!("{} · {count} item(s)", truncate(&src.location, 32))
+            } else {
+                format!("{} · not fetched", truncate(&src.location, 32))
+            };
+            bundle_row = bundle_row.push(bundle_tile(
+                code,
+                bg,
+                fg,
+                &src.id,
+                &desc,
+                badge,
+                Message::OpenSettings(SettingsSection::GitCache),
+                icons::REFRESH_SHA,
+                action_msg,
+            ));
+        }
+        if shown_sources.len() == 1 {
+            bundle_row = bundle_row.push(Space::new().width(Length::FillPortion(1)));
+        }
+    }
+
     let mut content = column![
         plugins_header(false),
         catalog_search_block(
             app,
             "Filter installed bundles, skills, agents, MCP servers..."
         ),
-        row![
-            bundle_tile(
-                "LCL",
-                theme::PILL_LOCAL.0,
-                theme::PILL_LOCAL.1,
-                "Local Workspace Plugins",
-                &format!("Indexed from '{}' · {} items", app.source_path, all.len()),
-                "Built In",
-                Message::OpenSettings(SettingsSection::GitCache),
-                icons::REFRESH_SHA,
-                Message::ReloadSource,
-            ),
-            bundle_tile(
-                "ECC",
-                theme::PILL_GLOBAL.0,
-                theme::PILL_GLOBAL.1,
-                "ECC Upstream Bundle",
-                "affaan-m/everything-claude-code (git pin ready)",
-                "Ready",
-                Message::OpenSettings(SettingsSection::GitCache),
-                icons::SETTINGS,
-                Message::OpenSettings(SettingsSection::GitCache),
-            ),
-        ]
-        .spacing(24),
+        bundle_row,
         accordion_section(
             app,
             "Skills & Rules",
@@ -929,40 +1080,80 @@ fn accordion_section<'a>(
 
     let mut list = column![hdr].spacing(4);
     for comp in items {
+        let comp_key = make_selection_key(&comp.source_id, &comp.id);
         let selected = app
             .active_project()
-            .is_some_and(|p| p.selected_ids.contains(&comp.id));
-        let (b_lbl, (b_bg, b_fg)) = if selected {
+            .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
+        let unsupported = app
+            .active_project()
+            .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
+        let blocked = unsupported.is_some() && !selected;
+        let (b_lbl, (b_bg, b_fg)) = if blocked {
+            ("Blocked", (theme::TRACK_BG, theme::FG_SUBTLE))
+        } else if selected {
             ("Team", theme::PILL_TEAM)
         } else {
             ("Global", theme::PILL_GLOBAL)
         };
-        list = list.push(
-            button(
-                row![
-                    text(format!("/{}", comp.id))
-                        .size(12)
-                        .color(theme::FG)
-                        .width(Length::Fixed(200.0)),
-                    pill(b_lbl, b_bg, b_fg, None),
-                    text(truncate(&comp.description, 58))
-                        .size(12)
-                        .color(theme::FG_MUTED)
-                        .width(Length::Fill),
-                    icon_btn(
-                        if selected { icons::CLOSE } else { icons::PLUS },
-                        14.0,
-                        theme::FG_MUTED,
-                        Message::RequestToggleComponent(comp.id.clone()),
-                    ),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+        let (src_bg, src_fg) = if blocked {
+            (theme::TRACK_BG, theme::FG_SUBTLE)
+        } else {
+            theme::PILL_PLUGIN
+        };
+        let desc_color = if blocked {
+            Color {
+                a: 0.6,
+                ..theme::FG_SUBTLE
+            }
+        } else {
+            theme::FG_MUTED
+        };
+        let mut row_content = row![
+            text(format!("/{}", comp.id))
+                .size(12)
+                .color(if blocked { theme::FG_SUBTLE } else { theme::FG })
+                .width(Length::Fixed(180.0)),
+            pill(&comp.source_id, src_bg, src_fg, None),
+            pill(b_lbl, b_bg, b_fg, None),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if unsupported.is_some() {
+            row_content = row_content.push(pill(
+                "Unsupported",
+                theme::PILL_WARN.0,
+                theme::PILL_WARN.1,
+                None,
+            ));
+        }
+        row_content = row_content
+            .push(
+                text(truncate(&comp.description, 48))
+                    .size(12)
+                    .color(desc_color)
+                    .width(Length::Fill),
             )
-            .padding([6, 4])
-            .width(Length::Fill)
-            .style(theme::borderless_row_button(false))
-            .on_press(Message::InspectComponent(comp.id.clone())),
+            .push(icon_btn_opt(
+                if selected { icons::CLOSE } else { icons::PLUS },
+                14.0,
+                if blocked {
+                    theme::BORDER_STRONG
+                } else {
+                    theme::FG_MUTED
+                },
+                if blocked {
+                    None
+                } else {
+                    Some(Message::RequestToggleComponent(comp_key.clone()))
+                },
+            ));
+
+        list = list.push(
+            button(row_content)
+                .padding([6, 4])
+                .width(Length::Fill)
+                .style(theme::borderless_row_button(false))
+                .on_press(Message::InspectComponent(comp_key)),
         );
     }
     list.into()
@@ -987,16 +1178,31 @@ fn no_project_selected_view<'a>() -> Element<'a, Message> {
     .into()
 }
 
+fn project_pending_changes(project: &crate::state::ProjectEntry) -> usize {
+    project
+        .last_multi_report
+        .as_ref()
+        .map(|mr| {
+            mr.targets
+                .iter()
+                .map(|t| t.report.written_files.len() + t.report.removed_files.len())
+                .sum()
+        })
+        .or_else(|| {
+            project
+                .last_report
+                .as_ref()
+                .map(|r| r.written_files.len() + r.removed_files.len())
+        })
+        .unwrap_or(0)
+}
+
 fn project_header<'a>(
     app: &'a Cockpit,
     project: &'a crate::state::ProjectEntry,
     subtitle: &'a str,
 ) -> Element<'a, Message> {
-    let pending_writes = project
-        .last_report
-        .as_ref()
-        .map(|r| r.written_files.len())
-        .unwrap_or(0);
+    let pending_writes = project_pending_changes(project);
     let diff_lbl = format!("Diff ({pending_writes})");
 
     row![
@@ -1085,7 +1291,31 @@ fn project_workspace_view<'a>(
         )
         .padding([11, 16]),
     );
+    let primary_expanded = expand_tilde(project.primary_folder.trim());
+    let expanded_members: Vec<PathBuf> = project
+        .member_folders
+        .iter()
+        .map(|m| expand_tilde(m.trim()))
+        .collect();
+    let classified = classify_member_folders(&primary_expanded, &expanded_members);
+
     for (i, m) in project.member_folders.iter().enumerate() {
+        let member_expanded = expand_tilde(m.trim());
+        let badge_text = classified
+            .iter()
+            .find(|(p, _)| p == &member_expanded)
+            .map(|(_, kind)| match kind {
+                MemberFolderKind::MonorepoSubfolder { rel_glob } => {
+                    format!("Subfolder · paths: {rel_glob}")
+                }
+                MemberFolderKind::ExternalTarget {
+                    is_git_repo: true, ..
+                } => String::from("External Repo · Independent"),
+                MemberFolderKind::ExternalTarget {
+                    is_git_repo: false, ..
+                } => String::from("External Folder · Independent"),
+            })
+            .unwrap_or_else(|| String::from("Member"));
         folder_rows = folder_rows.push(thin_divider());
         folder_rows = folder_rows.push(
             container(
@@ -1095,7 +1325,7 @@ fn project_workspace_view<'a>(
                         .size(13)
                         .color(theme::FG)
                         .width(Length::Fill),
-                    pill("Member", theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, None),
+                    pill(badge_text, theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, None),
                     icon_btn(
                         icons::CLOSE,
                         13.0,
@@ -1286,10 +1516,8 @@ fn project_workspace_view<'a>(
             if idx > 0 {
                 skills_card = skills_card.push(thin_divider());
             }
-            let comp = app
-                .index
-                .as_ref()
-                .and_then(|i| i.components.iter().find(|c| &c.id == id));
+            let comp = app.resolve_component(id).map(|(_, _, _, c)| c);
+            let display_id = comp.map(|c| c.id.as_str()).unwrap_or(id.as_str());
             let desc = comp
                 .map(|c| c.description.as_str())
                 .unwrap_or("Selected workspace component");
@@ -1297,27 +1525,39 @@ fn project_workspace_view<'a>(
                 "Source: {}",
                 comp.map(|c| c.source_id.as_str()).unwrap_or("unknown")
             );
+            let unsupported =
+                comp.and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
             let (s_lbl, (s_bg, s_fg)) = match project.injection_mode {
                 InjectionMode::TeamCommitted => ("Team", theme::PILL_TEAM),
                 InjectionMode::LocalOverlay => ("Local", theme::PILL_LOCAL),
             };
+            let mut item_row = row![
+                text(display_id).size(13).color(theme::FG),
+                pill(s_lbl, s_bg, s_fg, None),
+                pill(source_lbl, theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1, None),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if unsupported.is_some() {
+                item_row = item_row.push(pill(
+                    "Unsupported",
+                    theme::PILL_WARN.0,
+                    theme::PILL_WARN.1,
+                    None,
+                ));
+            }
+            item_row = item_row
+                .push(Space::new().width(Length::Fill))
+                .push(icon_btn(
+                    icons::COPY,
+                    13.0,
+                    theme::FG_SUBTLE,
+                    Message::CopyComponentId(id.clone()),
+                ));
             skills_card = skills_card.push(
                 button(
                     column![
-                        row![
-                            text(id).size(13).color(theme::FG),
-                            pill(s_lbl, s_bg, s_fg, None),
-                            pill(source_lbl, theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1, None),
-                            Space::new().width(Length::Fill),
-                            icon_btn(
-                                icons::COPY,
-                                13.0,
-                                theme::FG_SUBTLE,
-                                Message::CopyComponentId(id.clone()),
-                            ),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
+                        item_row,
                         text(truncate(desc, 88)).size(12).color(theme::FG_MUTED),
                     ]
                     .spacing(4),
@@ -1372,11 +1612,6 @@ fn project_injected_view<'a>(
         InjectionMode::LocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
     };
     let scope_display = project.scope_glob.trim();
-    let short_sha = app
-        .index
-        .as_ref()
-        .and_then(|i| i.commit_sha.as_deref())
-        .map(|s| &s[..s.len().min(7)]);
 
     let mut summary_pills = row![
         pill(
@@ -1441,10 +1676,14 @@ fn project_injected_view<'a>(
             if idx > 0 {
                 rows = rows.push(thin_divider());
             }
-            let comp = app
-                .index
-                .as_ref()
-                .and_then(|i| i.components.iter().find(|c| &c.id == id));
+            let resolved = app.resolve_component(id);
+            let comp = resolved.map(|(_, _, _, c)| c);
+            let short_sha = resolved
+                .and_then(|(_, _, idx, _)| idx.commit_sha.as_deref())
+                .map(|s| &s[..s.len().min(7)]);
+            let display_id = comp.map(|c| c.id.as_str()).unwrap_or(id.as_str());
+            let unsupported =
+                comp.and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
             let (code, t_bg, t_fg) = comp.map(|c| component_tile_spec(c.kind)).unwrap_or((
                 "CMP",
                 theme::TRACK_BG,
@@ -1456,14 +1695,22 @@ fn project_injected_view<'a>(
             );
             let desc = comp
                 .map(|c| c.description.as_str())
-                .unwrap_or("Not found in the currently indexed source.");
+                .unwrap_or("Not found in the currently indexed sources.");
 
             let mut meta_row = row![
-                text(id).size(13).color(theme::FG),
+                text(display_id).size(13).color(theme::FG),
                 pill(source_lbl, theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1, None),
             ]
             .spacing(6)
             .align_y(Alignment::Center);
+            if unsupported.is_some() {
+                meta_row = meta_row.push(pill(
+                    "Unsupported",
+                    theme::PILL_WARN.0,
+                    theme::PILL_WARN.1,
+                    None,
+                ));
+            }
             if let Some(sha) = short_sha {
                 meta_row = meta_row.push(pill(
                     format!("@ {sha}"),
@@ -1613,66 +1860,89 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
             .color(theme::FG_MUTED)
             .into();
     };
-    let report = project.last_report.as_ref();
 
-    let mut changes = column![].spacing(0);
-    if let Some(rep) = report {
-        if rep.plan.changes.is_empty() {
-            changes = changes.push(
+    let mut target_cards = column![].spacing(12);
+    let mut excluded_paths = BTreeSet::new();
+
+    if let Some(multi) = &project.last_multi_report {
+        for target_res in &multi.targets {
+            for p in &target_res.report.excluded_overlay_paths {
+                excluded_paths.insert(p.clone());
+            }
+            let heading = if target_res.is_primary {
+                format!("Primary · {}", target_res.target_root.display())
+            } else {
+                format!("External Target · {}", target_res.target_root.display())
+            };
+            let scope_lbl = if target_res.effective_scopes.is_empty() {
+                String::from("paths: all files")
+            } else {
+                format!("paths: {}", target_res.effective_scopes.join(", "))
+            };
+            target_cards = target_cards.push(diff_target_card(
+                heading,
+                scope_lbl,
+                &target_res.report.plan.changes,
+            ));
+        }
+    } else if let Some(rep) = &project.last_report {
+        for p in &rep.excluded_overlay_paths {
+            excluded_paths.insert(p.clone());
+        }
+        target_cards = target_cards.push(diff_target_card(
+            format!("Primary · {}", project.primary_folder),
+            if project.scope_glob.trim().is_empty() {
+                String::from("paths: all files")
+            } else {
+                format!("paths: {}", project.scope_glob.trim())
+            },
+            &rep.plan.changes,
+        ));
+    } else {
+        if project.injection_mode == InjectionMode::LocalOverlay {
+            let adapter = adapter_for(project.target_platform);
+            let (_, target_keys) = app.resolve_selected_with_deps(project);
+            for key in &target_keys {
+                if let Some((_, _, _, comp)) = app.resolve_component(key)
+                    && let Some(rel) = adapter.target_path_for(Path::new(""), comp.kind, &comp.id)
+                {
+                    excluded_paths.insert(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        target_cards = target_cards.push(
+            container(
                 container(
-                    text("Everything is in sync — zero pending file writes.")
+                    text("Click Preview Dry-Run to inspect atomic changes before writing to disk.")
                         .size(12)
                         .color(theme::FG_MUTED),
                 )
                 .padding([14, 16]),
-            );
-        } else {
-            for (i, ch) in rep.plan.changes.iter().enumerate() {
-                if i > 0 {
-                    changes = changes.push(thin_divider());
-                }
-                let (badge, (bg, fg)) = match ch.action {
-                    SyncActionKind::Create | SyncActionKind::Update => {
-                        ("WRITE", theme::PILL_GLOBAL)
-                    }
-                    SyncActionKind::Remove => ("REMOVE", theme::PILL_WARN),
-                    SyncActionKind::ConflictLocalModified => ("CONFLICT", theme::PILL_DANGER),
-                    SyncActionKind::Unchanged => ("CLEAN", theme::PILL_TEAM),
-                };
-                changes = changes.push(
-                    container(
-                        row![
-                            text(ch.relative_path.clone())
-                                .size(12)
-                                .color(theme::FG)
-                                .width(Length::Fill),
-                            pill(badge, bg, fg, None),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([11, 16]),
-                );
-            }
-        }
-    } else {
-        changes = changes.push(
-            container(
-                text("Click Preview Dry-Run to inspect atomic changes before writing to disk.")
-                    .size(12)
-                    .color(theme::FG_MUTED),
             )
-            .padding([14, 16]),
+            .width(Length::Fill)
+            .style(theme::grouped_card_style),
         );
     }
+
+    let exclude_preview = if excluded_paths.is_empty() {
+        String::from("No local overlay files excluded.")
+    } else {
+        let mut lines = vec![String::from("# BEGIN plugin-agent local overlay (managed)")];
+        lines.extend(excluded_paths);
+        lines.push(String::from("# END plugin-agent local overlay"));
+        lines.join("\n")
+    };
 
     column![
         row![
             column![
                 text("Diff & Sync Preview").size(22).color(theme::FG),
-                text(format!("{} · atomic write to manifest.toml & lock.json", project.name))
-                    .size(12)
-                    .color(theme::FG_MUTED),
+                text(format!(
+                    "{} · atomic write to manifest.toml & lock.json",
+                    project.name
+                ))
+                .size(12)
+                .color(theme::FG_MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -1687,19 +1957,15 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
         ]
         .spacing(10)
         .align_y(Alignment::Center),
-        container(changes)
-            .width(Length::Fill)
-            .style(theme::grouped_card_style),
+        target_cards,
         column![
-            text("MANAGED .git/info/exclude (LOCAL OVERLAY)").size(10).color(theme::FG_SUBTLE),
-            container(
-                text("# BEGIN plugin-agent managed\n.agents/skills/<local-overlay-id>/\n# END plugin-agent managed")
-                    .size(11)
-                    .color(theme::FG_MUTED),
-            )
-            .padding(12)
-            .width(Length::Fill)
-            .style(theme::code_box_style),
+            text("MANAGED .git/info/exclude (LOCAL OVERLAY)")
+                .size(10)
+                .color(theme::FG_SUBTLE),
+            container(text(exclude_preview).size(11).color(theme::FG_MUTED))
+                .padding(12)
+                .width(Length::Fill)
+                .style(theme::code_box_style),
         ]
         .spacing(6),
     ]
@@ -1707,14 +1973,77 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
     .into()
 }
 
+fn diff_target_card<'a>(
+    heading: String,
+    scope_lbl: String,
+    plan_changes: &'a [pa_core::PlannedFileChange],
+) -> Element<'a, Message> {
+    let mut rows = column![].spacing(0);
+    if plan_changes.is_empty() {
+        rows = rows.push(
+            container(
+                text("Everything is in sync — zero pending file writes.")
+                    .size(12)
+                    .color(theme::FG_MUTED),
+            )
+            .padding([12, 16]),
+        );
+    } else {
+        for (i, ch) in plan_changes.iter().enumerate() {
+            if i > 0 {
+                rows = rows.push(thin_divider());
+            }
+            let (badge, (bg, fg)) = match ch.action {
+                SyncActionKind::Create | SyncActionKind::Update => ("WRITE", theme::PILL_GLOBAL),
+                SyncActionKind::Remove => ("REMOVE", theme::PILL_WARN),
+                SyncActionKind::ConflictLocalModified => ("CONFLICT", theme::PILL_DANGER),
+                SyncActionKind::Unchanged => ("CLEAN", theme::PILL_TEAM),
+            };
+            rows = rows.push(
+                container(
+                    row![
+                        text(ch.relative_path.clone())
+                            .size(12)
+                            .color(theme::FG)
+                            .width(Length::Fill),
+                        pill(badge, bg, fg, None),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([10, 16]),
+            );
+        }
+    }
+
+    column![
+        row![
+            text(heading).size(13).color(theme::FG).width(Length::Fill),
+            pill(scope_lbl, theme::TRACK_BG, theme::FG_MUTED, None),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        container(rows)
+            .width(Length::Fill)
+            .style(theme::grouped_card_style),
+    ]
+    .spacing(6)
+    .into()
+}
+
 fn inspector_drawer<'a>(
     app: &'a Cockpit,
     comp: &'a DiscoveredComponent,
+    source_sha: Option<&'a str>,
     preview: Option<pa_core::GraphPreview>,
 ) -> Element<'a, Message> {
+    let comp_key = make_selection_key(&comp.source_id, &comp.id);
     let selected = app
         .active_project()
-        .is_some_and(|p| p.selected_ids.contains(&comp.id));
+        .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
+    let unsupported_reason = app
+        .active_project()
+        .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
     let (code, t_bg, t_fg) = component_tile_spec(comp.kind);
     let (risk_lbl, (r_bg, r_fg)) = match comp.risk_tier {
         RiskTier::Tier0Declarative => ("Tier 0 · Text", theme::PILL_LOCAL),
@@ -1722,46 +2051,94 @@ fn inspector_drawer<'a>(
         RiskTier::Tier2Runtime => ("Tier 2 · Runtime", theme::PILL_DANGER),
     };
     let deps_count = preview.map(|p| p.transitive_additions.len()).unwrap_or(0);
-    let sha_short = app
-        .index
-        .as_ref()
-        .and_then(|i| i.commit_sha.as_deref())
+    let sha_short = source_sha
         .map(|s| &s[..s.len().min(7)])
         .unwrap_or("unversioned");
 
+    let mut badges = row![
+        pill(risk_lbl, r_bg, r_fg, None),
+        pill(
+            &comp.source_id,
+            theme::PILL_PLUGIN.0,
+            theme::PILL_PLUGIN.1,
+            None
+        ),
+        pill(
+            format!("@ {sha_short}"),
+            theme::TRACK_BG,
+            theme::FG_MUTED,
+            None
+        ),
+    ]
+    .spacing(6);
+    if unsupported_reason.is_some() {
+        badges = badges.push(pill(
+            "Unsupported",
+            theme::PILL_WARN.0,
+            theme::PILL_WARN.1,
+            None,
+        ));
+    }
+
+    let mut body_col = column![
+        row![
+            source_tile(code, t_bg, t_fg, 28.0),
+            text(&comp.id).size(14).color(theme::FG).width(Length::Fill),
+            icon_btn(
+                icons::CLOSE,
+                15.0,
+                theme::FG_SUBTLE,
+                Message::CloseInspector
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+        badges,
+        thin_divider(),
+        text(&comp.description).size(12).color(theme::FG_MUTED),
+    ]
+    .spacing(14);
+
+    if let Some(reason) = unsupported_reason {
+        body_col = body_col.push(
+            container(
+                row![
+                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::TIER1_AMBER),
+                    text(reason).size(11).color(theme::TIER1_AMBER),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(10)
+            .width(Length::Fill)
+            .style(theme::code_box_style),
+        );
+    }
+
+    let blocked = unsupported_reason.is_some() && !selected;
     let cta_lbl = if selected {
         "Remove from Project"
+    } else if blocked {
+        "Unsupported on Platform"
     } else {
         "Inject to Project"
     };
 
-    container(
-        column![
-            row![
-                source_tile(code, t_bg, t_fg, 28.0),
-                text(&comp.id).size(14).color(theme::FG).width(Length::Fill),
-                icon_btn(
-                    icons::CLOSE,
-                    15.0,
-                    theme::FG_SUBTLE,
-                    Message::CloseInspector
-                ),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            row![
-                pill(risk_lbl, r_bg, r_fg, None),
-                pill(
-                    format!("@ {sha_short}"),
-                    theme::PILL_PLUGIN.0,
-                    theme::PILL_PLUGIN.1,
-                    None
-                ),
-            ]
-            .spacing(6),
-            thin_divider(),
-            text(&comp.description).size(12).color(theme::FG_MUTED),
-            thin_divider(),
+    let mut cta_btn = button(text(cta_lbl).size(12))
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(if selected || blocked {
+            theme::secondary_button
+        } else {
+            theme::primary_button
+        });
+    if !blocked {
+        cta_btn = cta_btn.on_press(Message::RequestToggleComponent(comp_key));
+    }
+
+    body_col = body_col
+        .push(thin_divider())
+        .push(
             column![
                 text("RELATIVE SOURCE PATH")
                     .size(10)
@@ -1776,6 +2153,8 @@ fn inspector_drawer<'a>(
                 .style(theme::code_box_style),
             ]
             .spacing(6),
+        )
+        .push(
             column![
                 text(format!("TRANSITIVE DEPENDENCIES ({deps_count})"))
                     .size(10)
@@ -1789,24 +2168,16 @@ fn inspector_drawer<'a>(
                 .color(theme::FG_MUTED),
             ]
             .spacing(4),
-            Space::new().height(Length::Fill),
-            button(text(cta_lbl).size(12))
-                .padding([10, 14])
-                .width(Length::Fill)
-                .style(if selected {
-                    theme::secondary_button
-                } else {
-                    theme::primary_button
-                })
-                .on_press(Message::RequestToggleComponent(comp.id.clone())),
-        ]
-        .spacing(14),
-    )
-    .padding([20, 16])
-    .width(Length::Fixed(340.0))
-    .height(Length::Fill)
-    .style(theme::drawer_style)
-    .into()
+        )
+        .push(Space::new().height(Length::Fill))
+        .push(cta_btn);
+
+    container(body_col)
+        .padding([20, 16])
+        .width(Length::Fixed(340.0))
+        .height(Length::Fill)
+        .style(theme::drawer_style)
+        .into()
 }
 
 fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
@@ -2146,13 +2517,51 @@ fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
     .into()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettingsNavMatches {
+    pub general: bool,
+    pub safety: Vec<SettingsSection>,
+    pub git_cache: bool,
+    pub projects: Vec<usize>,
+}
+
+pub(crate) fn matching_settings_sections(app: &Cockpit) -> SettingsNavMatches {
+    let q = app.settings_search.trim().to_ascii_lowercase();
+    let matches_query = |label: &str| q.is_empty() || label.to_ascii_lowercase().contains(&q);
+
+    let general = matches_query("General");
+    let safety = [
+        ("Defaults", SettingsSection::Defaults),
+        ("Permissions & Tiers", SettingsSection::Permissions),
+        ("Context Limits", SettingsSection::TokenLimits),
+    ]
+    .into_iter()
+    .filter(|(label, _)| matches_query(label))
+    .map(|(_, sec)| sec)
+    .collect();
+    let git_cache = matches_query("Git & Cache") || matches_query("Sources");
+    let projects = app
+        .projects
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| matches_query(&p.name))
+        .map(|(idx, _)| idx)
+        .collect();
+
+    SettingsNavMatches {
+        general,
+        safety,
+        git_cache,
+        projects,
+    }
+}
+
 fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, Message> {
     let nav_btn = |ic, label: &'a str, sec: SettingsSection| -> Element<'a, Message> {
         nav_row(ic, label, active == sec, Message::OpenSettings(sec))
     };
 
-    let q = app.settings_search.trim().to_ascii_lowercase();
-    let matches_query = |label: &str| q.is_empty() || label.to_ascii_lowercase().contains(&q);
+    let matched = matching_settings_sections(app);
 
     let mut left_col = column![
         text_input("Search settings", &app.settings_search)
@@ -2166,7 +2575,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
 
     let mut any_match = false;
 
-    if matches_query("General") {
+    if matched.general {
         any_match = true;
         left_col = left_col.push(text("PREFERENCES").size(10).color(theme::FG_SUBTLE));
         left_col = left_col.push(nav_btn(
@@ -2176,32 +2585,21 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
         ));
     }
 
-    let safety_items: [(&[u8], &str, SettingsSection); 3] = [
-        (icons::FOLDER, "Defaults", SettingsSection::Defaults),
-        (
-            icons::RULE_SHIELD,
-            "Permissions & Tiers",
-            SettingsSection::Permissions,
-        ),
-        (
-            icons::HOOK_BOLT,
-            "Context Limits",
-            SettingsSection::TokenLimits,
-        ),
-    ];
-    let matched_safety: Vec<_> = safety_items
-        .into_iter()
-        .filter(|(_, label, _)| matches_query(label))
-        .collect();
-    if !matched_safety.is_empty() {
+    if !matched.safety.is_empty() {
         any_match = true;
         left_col = left_col.push(text("INJECTION & SAFETY").size(10).color(theme::FG_SUBTLE));
-        for (ic, label, sec) in matched_safety {
+        for sec in matched.safety {
+            let (ic, label) = match sec {
+                SettingsSection::Defaults => (icons::FOLDER, "Defaults"),
+                SettingsSection::Permissions => (icons::RULE_SHIELD, "Permissions & Tiers"),
+                SettingsSection::TokenLimits => (icons::HOOK_BOLT, "Context Limits"),
+                _ => continue,
+            };
             left_col = left_col.push(nav_btn(ic, label, sec));
         }
     }
 
-    if matches_query("Git & Cache") || matches_query("Sources") {
+    if matched.git_cache {
         any_match = true;
         left_col = left_col.push(text("SYSTEM").size(10).color(theme::FG_SUBTLE));
         left_col = left_col.push(nav_btn(
@@ -2211,16 +2609,11 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
         ));
     }
 
-    let matched_projects: Vec<_> = app
-        .projects
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| matches_query(&p.name))
-        .collect();
-    if !matched_projects.is_empty() {
+    if !matched.projects.is_empty() {
         any_match = true;
         left_col = left_col.push(text("PROJECTS").size(10).color(theme::FG_SUBTLE));
-        for (idx, p) in matched_projects {
+        for idx in matched.projects {
+            let p = &app.projects[idx];
             left_col = left_col.push(nav_row(
                 if p.pinned {
                     icons::FOLDER_PRIMARY
@@ -2359,32 +2752,218 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
                 text("Project not found.").size(13).color(theme::FG_MUTED).into()
             }
         }
-        SettingsSection::GitCache => column![
-            text("Git & Local Sources").size(20).color(theme::FG),
-            text("Configure the local directory scanned for skills, rules, agents, MCP servers, and hooks.")
-                .size(12)
-                .color(theme::FG_MUTED),
-            container(
+        SettingsSection::GitCache => {
+            let mut src_rows = column![].spacing(0);
+            if app.sources.is_empty() {
+                src_rows = src_rows.push(
+                    container(
+                        text("No sources registered yet. Add a local folder or Git repository below.")
+                            .size(12)
+                            .color(theme::FG_MUTED),
+                    )
+                    .padding([12, 16]),
+                );
+            } else {
+                for (i, src) in app.sources.iter().enumerate() {
+                    if i > 0 {
+                        src_rows = src_rows.push(thin_divider());
+                    }
+                    let (prov_lbl, (p_bg, p_fg)) = match src.provider {
+                        ProviderKind::Git => ("Git", theme::PILL_GLOBAL),
+                        ProviderKind::Local => ("Local", theme::PILL_LOCAL),
+                        _ => ("Other", theme::PILL_LOCAL),
+                    };
+                    let sha_badge = if !src.enabled {
+                        String::from("disabled")
+                    } else if let Some(sha) = app
+                        .source_indices
+                        .get(&src.id)
+                        .and_then(|idx| idx.commit_sha.as_deref())
+                        .or(src.pinned_sha.as_deref())
+                    {
+                        format!("@ {}", &sha[..sha.len().min(7)])
+                    } else if app.source_indices.contains_key(&src.id) {
+                        String::from("indexed")
+                    } else if src.provider == ProviderKind::Git {
+                        String::from("not fetched")
+                    } else {
+                        String::from("offline")
+                    };
+                    let (action_lbl, action_msg) = if src.provider == ProviderKind::Git {
+                        (
+                            if app.source_indices.contains_key(&src.id) {
+                                "Update"
+                            } else {
+                                "Fetch"
+                            },
+                            Message::FetchGitSource(src.id.clone()),
+                        )
+                    } else {
+                        ("Reload", Message::ReloadSource)
+                    };
+                    src_rows = src_rows.push(
+                        container(
+                            row![
+                                toggle_switch(
+                                    src.enabled,
+                                    Message::ToggleSourceEnabled(src.id.clone())
+                                ),
+                                column![
+                                    row![
+                                        text(&src.id).size(13).color(theme::FG),
+                                        pill(prov_lbl, p_bg, p_fg, None),
+                                        pill(
+                                            sha_badge,
+                                            theme::TRACK_BG,
+                                            theme::FG_MUTED,
+                                            None
+                                        ),
+                                    ]
+                                    .spacing(6)
+                                    .align_y(Alignment::Center),
+                                    text(truncate(&src.location, 48))
+                                        .size(11)
+                                        .color(theme::FG_MUTED),
+                                ]
+                                .spacing(2)
+                                .width(Length::Fill),
+                                button(text(action_lbl).size(11))
+                                    .padding([6, 12])
+                                    .style(theme::secondary_button)
+                                    .on_press(action_msg),
+                                icon_btn(
+                                    icons::TRASH,
+                                    13.0,
+                                    theme::DANGER_FG,
+                                    Message::RemoveSource(src.id.clone()),
+                                ),
+                            ]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([12, 16]),
+                    );
+                }
+            }
+
+            let mut add_fields = column![
                 row![
-                    text_input("plugins", &app.source_path)
-                        .on_input(Message::SourcePathChanged)
-                        .padding([8, 12])
-                        .size(12)
-                        .width(Length::Fill)
-                        .style(theme::plain_input),
-                    button(text("Reload Index").size(12))
-                        .padding([8, 14])
-                        .style(theme::primary_button)
-                        .on_press(Message::ReloadSource),
+                    text("Add Source").size(13).color(theme::FG),
+                    Space::new().width(Length::Fill),
+                    segmented_switcher(vec![
+                        (
+                            "Git Repo".into(),
+                            app.new_source_is_git,
+                            if app.new_source_is_git {
+                                Message::Noop
+                            } else {
+                                Message::ToggleNewSourceIsGit
+                            },
+                        ),
+                        (
+                            "Local Dir".into(),
+                            !app.new_source_is_git,
+                            if app.new_source_is_git {
+                                Message::ToggleNewSourceIsGit
+                            } else {
+                                Message::Noop
+                            },
+                        ),
+                    ]),
                 ]
-                .spacing(10),
-            )
-            .padding(16)
-            .width(Length::Fill)
-            .style(theme::grouped_card_style),
-        ]
-        .spacing(16)
-        .into(),
+                .align_y(Alignment::Center),
+                row![
+                    text_input("Source ID (e.g. team-skills)", &app.new_source_id)
+                        .on_input(Message::NewSourceIdChanged)
+                        .padding([7, 10])
+                        .size(12)
+                        .width(Length::Fixed(180.0))
+                        .style(theme::plain_input),
+                    text_input(
+                        if app.new_source_is_git {
+                            "https://github.com/org/repo.git"
+                        } else {
+                            "~/my-plugins"
+                        },
+                        &app.new_source_location,
+                    )
+                    .on_input(Message::NewSourceLocationChanged)
+                    .padding([7, 10])
+                    .size(12)
+                    .width(Length::Fill)
+                    .style(theme::plain_input),
+                ]
+                .spacing(8),
+            ]
+            .spacing(10);
+
+            if app.new_source_is_git {
+                add_fields = add_fields.push(
+                    row![
+                        text_input("Branch / ref (default: main)", &app.new_source_git_ref)
+                            .on_input(Message::NewSourceGitRefChanged)
+                            .padding([7, 10])
+                            .size(12)
+                            .width(Length::Fill)
+                            .style(theme::plain_input),
+                        button(text("Add Source").size(12))
+                            .padding([7, 14])
+                            .style(theme::primary_button)
+                            .on_press(Message::AddSource),
+                    ]
+                    .spacing(8),
+                );
+            } else {
+                add_fields = add_fields.push(
+                    row![
+                        Space::new().width(Length::Fill),
+                        button(text("Add Source").size(12))
+                            .padding([7, 14])
+                            .style(theme::primary_button)
+                            .on_press(Message::AddSource),
+                    ]
+                    .spacing(8),
+                );
+            }
+
+            column![
+                text("Git & Local Sources").size(20).color(theme::FG),
+                text("Manage local plugin directories and shallow-fetched upstream Git repositories. Boot is always offline-safe.")
+                    .size(12)
+                    .color(theme::FG_MUTED),
+                container(src_rows)
+                    .width(Length::Fill)
+                    .style(theme::grouped_card_style),
+                container(add_fields)
+                    .padding(16)
+                    .width(Length::Fill)
+                    .style(theme::grouped_card_style),
+                column![
+                    text("Local Source Quick Edit").size(12).color(theme::FG_MUTED),
+                    container(
+                        row![
+                            text_input("plugins", &app.source_path)
+                                .on_input(Message::SourcePathChanged)
+                                .padding([8, 12])
+                                .size(12)
+                                .width(Length::Fill)
+                                .style(theme::plain_input),
+                            button(text("Reload All").size(12))
+                                .padding([8, 14])
+                                .style(theme::secondary_button)
+                                .on_press(Message::ReloadSource),
+                        ]
+                        .spacing(10),
+                    )
+                    .padding(12)
+                    .width(Length::Fill)
+                    .style(theme::grouped_card_style),
+                ]
+                .spacing(6),
+            ]
+            .spacing(14)
+            .into()
+        }
         SettingsSection::General => {
             let config_path_lbl = app
                 .config_path
@@ -2491,7 +3070,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
                     ),
                     thin_divider(),
                     container(
-                        text("Note: preference is persisted to cockpit.toml for conflict prompts. Full sync policy enforcement lands in PR 3 (#63).")
+                        text("Note: locally modified files are never clobbered during sync and are surfaced as conflicts.")
                             .size(11)
                             .color(theme::FG_SUBTLE),
                     )

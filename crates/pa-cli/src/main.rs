@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use pa_adapters::{
-    GitSource, LocalPluginsSource, SourceProvider, adapter_for, index_upstream_tree,
-    resolve_head_sha,
+    GitSource, LocalPluginsSource, SourceProvider, adapter_for, collect_component_emitted_files,
+    index_upstream_tree, resolve_head_sha,
 };
 use pa_core::{
     BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget, apply_project_injection,
@@ -95,6 +95,9 @@ enum Commands {
         /// Keep injected files local-only in `.git/info/exclude` instead of `lock.json`.
         #[arg(long)]
         overlay: bool,
+        /// Include executable files under `scripts/` for selected skills.
+        #[arg(long)]
+        include_scripts: bool,
         /// Preview diff without modifying files on disk.
         #[arg(long)]
         dry_run: bool,
@@ -269,6 +272,7 @@ fn run(cli: Cli) -> Result<(), String> {
             skills,
             scopes,
             overlay,
+            include_scripts,
             dry_run,
         } => {
             let platform = match target.as_str() {
@@ -296,23 +300,27 @@ fn run(cli: Cli) -> Result<(), String> {
                     .find(|c| &c.id == skill_id)
                     .ok_or_else(|| format!("component `{skill_id}` not found in source index"))?;
                 let src_file = source.join(&comp.relative_path);
-                let content = fs::read(&src_file)
-                    .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
-                let target_rel = adapter
-                    .skill_target_path(std::path::Path::new(""), &comp.id)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                desired.push(DesiredInjection {
-                    component_id: comp.id.clone(),
-                    source_id: index.source_id.clone(),
-                    source_url: index.source_url.clone(),
-                    commit_sha: index.commit_sha.clone(),
-                    risk_tier: comp.risk_tier,
-                    mode,
-                    target_rel_path: target_rel,
-                    content,
-                    scope_paths: scopes.clone(),
-                });
+                let emitted = collect_component_emitted_files(
+                    adapter.as_ref(),
+                    comp.kind,
+                    &comp.id,
+                    &src_file,
+                    include_scripts,
+                )
+                .map_err(|e| e.to_string())?;
+                for (target_rel, content) in emitted {
+                    desired.push(DesiredInjection {
+                        component_id: comp.id.clone(),
+                        source_id: index.source_id.clone(),
+                        source_url: index.source_url.clone(),
+                        commit_sha: index.commit_sha.clone(),
+                        risk_tier: comp.risk_tier,
+                        mode,
+                        target_rel_path: target_rel,
+                        content,
+                        scope_paths: scopes.clone(),
+                    });
+                }
             }
 
             let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;

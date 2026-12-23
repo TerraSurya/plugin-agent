@@ -8,14 +8,17 @@ use std::process::Command;
 use iced::Task;
 use iced::widget::{Id, operation};
 use pa_adapters::{
-    DEFAULT_ECC_REPO_URL, DiscoveredComponent, UpstreamIndex, adapter_for, index_upstream_tree,
-    resolve_head_sha,
+    DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
+    collect_component_emitted_files, index_upstream_tree, resolve_head_sha, validate_source_id,
+    xdg_sources_cache_dir,
 };
 use pa_core::{
-    BudgetSummary, BudgetWarning, ComponentKind, DesiredInjection, GraphPreview, InjectionMode,
-    InjectionReport, PlatformTarget, ProviderKind, RiskTier, apply_project_injection,
-    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, save_lockfile,
-    summarize_budget,
+    BudgetSummary, BudgetWarning, ComponentKind, ComponentSelection, DesiredInjection,
+    GraphPreview, InjectionMode, InjectionReport, MemberFolderKind, MultiTargetInjectionReport,
+    PlatformTarget, ProviderKind, RiskTier, UpstreamSpec, apply_multi_target_injection,
+    build_project_manifest, classify_member_folders, detect_overlapping_scopes,
+    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, parse_skill_markdown,
+    sha256_hex, summarize_budget,
 };
 
 use crate::config::{self, CONFIG_SCHEMA_VERSION, CockpitConfig, PersistedProject, SourceConfig};
@@ -71,6 +74,17 @@ pub enum OverlayModal {
     Tier2Bootstrap(String),
 }
 
+/// Builds a canonical composite selection key (`"<source_id>::<comp_id>"`).
+pub fn make_selection_key(source_id: &str, comp_id: &str) -> String {
+    format!("{source_id}::{comp_id}")
+}
+
+/// Checks whether a component from `source_id` is selected (supports composite keys and legacy bare IDs).
+pub fn is_component_selected(project: &ProjectEntry, source_id: &str, comp_id: &str) -> bool {
+    let composite = make_selection_key(source_id, comp_id);
+    project.selected_ids.contains(&composite) || project.selected_ids.contains(comp_id)
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectEntry {
     pub name: String,
@@ -84,6 +98,7 @@ pub struct ProjectEntry {
     pub budget_limit: usize,
     pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
     pub last_report: Option<InjectionReport>,
+    pub last_multi_report: Option<MultiTargetInjectionReport>,
 }
 
 impl ProjectEntry {
@@ -100,6 +115,7 @@ impl ProjectEntry {
             budget_limit: DEFAULT_CONTEXT_LIMIT,
             overlay_hashes: BTreeMap::new(),
             last_report: None,
+            last_multi_report: None,
         }
     }
 
@@ -120,6 +136,7 @@ impl ProjectEntry {
             },
             overlay_hashes: p.overlay_hashes,
             last_report: None,
+            last_multi_report: None,
         }
     }
 
@@ -199,8 +216,17 @@ pub enum Message {
     SearchChanged(String),
     ToggleCatalogFilter,
     SetKindFilter(Option<ComponentKind>),
+    SetSourceFilter(Option<String>),
     SourcePathChanged(String),
     ReloadSource,
+    FetchGitSource(String),
+    ToggleSourceEnabled(String),
+    RemoveSource(String),
+    NewSourceIdChanged(String),
+    NewSourceLocationChanged(String),
+    NewSourceGitRefChanged(String),
+    ToggleNewSourceIsGit,
+    AddSource,
     InspectComponent(String),
     CloseInspector,
     CopyComponentId(String),
@@ -238,6 +264,7 @@ pub enum Message {
 #[derive(Debug)]
 pub struct Cockpit {
     pub config_path: Option<PathBuf>,
+    pub cache_root: Option<PathBuf>,
     pub sources: Vec<SourceConfig>,
 
     pub view: MainView,
@@ -254,7 +281,13 @@ pub struct Cockpit {
     pub search_query: String,
     pub catalog_filter_open: bool,
     pub kind_filter: Option<ComponentKind>,
-    pub index: Option<UpstreamIndex>,
+    pub source_filter: Option<String>,
+    pub source_indices: BTreeMap<String, UpstreamIndex>,
+    pub source_roots: BTreeMap<String, PathBuf>,
+    pub new_source_id: String,
+    pub new_source_location: String,
+    pub new_source_git_ref: String,
+    pub new_source_is_git: bool,
     pub inspected_id: Option<String>,
     pub catalog_expanded: bool,
 
@@ -321,10 +354,22 @@ fn first_local_source_path(sources: &[SourceConfig]) -> String {
 
 impl Cockpit {
     pub fn boot() -> Self {
-        Self::boot_with_config_path(config::default_config_path())
+        Self::boot_with_paths(config::default_config_path(), xdg_sources_cache_dir().ok())
     }
 
+    /// Boots Cockpit using an explicit config path and an isolated sibling `sources-cache`
+    /// directory so tests never read or write the real `$XDG_CACHE_HOME`.
+    #[cfg(test)]
     pub fn boot_with_config_path(config_path: Option<PathBuf>) -> Self {
+        let isolated_cache = config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|dir| dir.join("sources-cache"));
+        Self::boot_with_paths(config_path, isolated_cache)
+    }
+
+    pub fn boot_with_paths(config_path: Option<PathBuf>, cache_root: Option<PathBuf>) -> Self {
         let loaded = config_path.as_deref().and_then(config::load_config);
 
         let (
@@ -387,6 +432,7 @@ impl Cockpit {
 
         let mut app = Self {
             config_path,
+            cache_root,
             sources,
             view: MainView::PluginsCatalog,
             nav_back: Vec::new(),
@@ -401,7 +447,13 @@ impl Cockpit {
             search_query: String::new(),
             catalog_filter_open: false,
             kind_filter: None,
-            index: None,
+            source_filter: None,
+            source_indices: BTreeMap::new(),
+            source_roots: BTreeMap::new(),
+            new_source_id: String::new(),
+            new_source_location: String::new(),
+            new_source_git_ref: String::new(),
+            new_source_is_git: true,
             inspected_id: None,
             catalog_expanded: false,
             acc_skills_open: true,
@@ -495,35 +547,167 @@ impl Cockpit {
         self.projects.get_mut(self.active_project_idx)
     }
 
+    pub fn resolve_component(
+        &self,
+        key: &str,
+    ) -> Option<(&SourceConfig, &Path, &UpstreamIndex, &DiscoveredComponent)> {
+        if let Some((source_id, comp_id)) = key.split_once("::") {
+            let src = self.sources.iter().find(|s| s.id == source_id)?;
+            let root = self.source_roots.get(source_id)?.as_path();
+            let idx = self.source_indices.get(source_id)?;
+            let comp = idx.components.iter().find(|c| c.id == comp_id)?;
+            return Some((src, root, idx, comp));
+        }
+        for (source_id, idx) in &self.source_indices {
+            if let Some(comp) = idx.components.iter().find(|c| c.id == key) {
+                let src = self.sources.iter().find(|s| &s.id == source_id)?;
+                let root = self.source_roots.get(source_id)?.as_path();
+                return Some((src, root, idx, comp));
+            }
+        }
+        None
+    }
+
     pub fn reload_source_index(&mut self) {
-        let root = config::expand_tilde(self.source_path.trim());
-        let sha = resolve_head_sha(&root).ok();
-        match index_upstream_tree("local", &self.source_path, "main", sha, &root) {
-            Ok(idx) => {
+        self.reload_all_sources();
+    }
+
+    /// Offline-safe reload of all enabled local and already-cached Git sources.
+    /// Never runs network `git clone` or `git fetch`.
+    pub fn reload_all_sources(&mut self) {
+        self.source_indices.clear();
+        self.source_roots.clear();
+        let mut total_items = 0usize;
+        let mut loaded_sources = 0usize;
+
+        for src in &mut self.sources {
+            if !src.enabled {
+                continue;
+            }
+            match src.provider {
+                ProviderKind::Local => {
+                    let root = config::expand_tilde(src.location.trim());
+                    let sha = resolve_head_sha(&root).ok();
+                    let git_ref = src.git_ref.as_deref().unwrap_or("main");
+                    if let Ok(idx) =
+                        index_upstream_tree(&src.id, &src.location, git_ref, sha, &root)
+                    {
+                        if let Some(commit) = &idx.commit_sha {
+                            src.pinned_sha = Some(commit.clone());
+                        }
+                        total_items += idx.components.len();
+                        loaded_sources += 1;
+                        self.source_indices.insert(src.id.clone(), idx);
+                        self.source_roots.insert(src.id.clone(), root);
+                    }
+                }
+                ProviderKind::Git => {
+                    let Some(cache_root) = &self.cache_root else {
+                        continue;
+                    };
+                    let git_ref = src.git_ref.as_deref().unwrap_or("main");
+                    let Ok(git_src) = GitSource::new(&src.id, &src.location, git_ref, cache_root)
+                    else {
+                        continue;
+                    };
+                    let checkout = git_src.checkout_dir();
+                    // Strictly offline-safe: never clone or fetch during boot/reload.
+                    if !checkout.exists() {
+                        continue;
+                    }
+                    let loaded = UpstreamIndex::load_json(&git_src.index_path())
+                        .or_else(|_| git_src.build_and_save_index());
+                    if let Ok(idx) = loaded {
+                        if let Some(commit) = &idx.commit_sha {
+                            src.pinned_sha = Some(commit.clone());
+                        }
+                        total_items += idx.components.len();
+                        loaded_sources += 1;
+                        self.source_indices.insert(src.id.clone(), idx);
+                        self.source_roots.insert(src.id.clone(), checkout);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        self.status_message = if loaded_sources == 0 {
+            String::from("No indexed sources yet — configure or fetch a source in Settings.")
+        } else {
+            format!("Indexed {total_items} item(s) across {loaded_sources} source(s)")
+        };
+    }
+
+    /// Performs a shallow clone/fetch and rebuilds `index.json` inside `cache_root`.
+    pub fn fetch_git_source_with_cache_root(&mut self, source_id: &str, cache_root: &Path) {
+        let Some((location, git_ref)) = self
+            .sources
+            .iter()
+            .find(|s| s.id == source_id && s.provider == ProviderKind::Git)
+            .map(|s| {
+                (
+                    s.location.clone(),
+                    s.git_ref
+                        .clone()
+                        .filter(|r| !r.trim().is_empty())
+                        .unwrap_or_else(|| String::from("main")),
+                )
+            })
+        else {
+            self.status_message = format!("Git source '{source_id}' not found.");
+            return;
+        };
+
+        let git_src = match GitSource::new(source_id, &location, &git_ref, cache_root) {
+            Ok(g) => g,
+            Err(err) => {
+                self.status_message = format!("Invalid Git source '{source_id}': {err}");
+                return;
+            }
+        };
+
+        let sha = match git_src.fetch_shallow() {
+            Ok(sha) => sha,
+            Err(err) => {
+                self.status_message = format!("Failed fetching '{source_id}': {err}");
+                return;
+            }
+        };
+
+        match git_src.build_and_save_index() {
+            Ok(mut idx) => {
+                if idx.commit_sha.is_none() {
+                    idx.commit_sha = Some(sha.clone());
+                }
                 let count = idx.components.len();
-                let short_sha = idx
-                    .commit_sha
-                    .as_deref()
-                    .map(|s| &s[..s.len().min(7)])
-                    .unwrap_or("unversioned");
-                self.status_message = format!("Indexed {count} item(s) @ {short_sha}");
-                self.index = Some(idx);
+                let short_sha = &sha[..sha.len().min(7)];
+                if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
+                    src.pinned_sha = Some(sha.clone());
+                    src.enabled = true;
+                }
+                self.source_roots
+                    .insert(source_id.to_string(), git_src.checkout_dir());
+                self.source_indices.insert(source_id.to_string(), idx);
+                self.persist();
+                self.status_message =
+                    format!("Fetched '{source_id}' @ {short_sha} ({count} item(s))");
             }
             Err(err) => {
-                self.status_message = format!("Offline / source unavailable: {err}");
-                self.index = None;
+                self.status_message = format!("Failed indexing '{source_id}': {err}");
             }
         }
     }
 
     pub fn filtered_components(&self) -> Vec<&DiscoveredComponent> {
-        let Some(index) = &self.index else {
-            return Vec::new();
-        };
         let q = self.search_query.trim().to_ascii_lowercase();
-        index
-            .components
+        self.source_indices
             .iter()
+            .filter(|(src_id, _)| {
+                self.source_filter
+                    .as_deref()
+                    .is_none_or(|f| f == src_id.as_str())
+            })
+            .flat_map(|(_, idx)| idx.components.iter())
             .filter(|c| {
                 let kind_match = match self.kind_filter {
                     None => true,
@@ -535,9 +719,92 @@ impl Cockpit {
                 kind_match
                     && (q.is_empty()
                         || c.id.to_ascii_lowercase().contains(&q)
+                        || c.source_id.to_ascii_lowercase().contains(&q)
                         || c.description.to_ascii_lowercase().contains(&q))
             })
             .collect()
+    }
+
+    pub fn resolve_selected_with_deps(
+        &self,
+        project: &ProjectEntry,
+    ) -> (Option<GraphPreview>, Vec<String>) {
+        let mut skills_by_source: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut non_skill_keys: Vec<String> = Vec::new();
+
+        for raw_key in &project.selected_ids {
+            if let Some((src, _, _, comp)) = self.resolve_component(raw_key) {
+                if comp.kind == ComponentKind::Skill {
+                    skills_by_source
+                        .entry(src.id.clone())
+                        .or_default()
+                        .push(comp.id.clone());
+                } else {
+                    non_skill_keys.push(make_selection_key(&src.id, &comp.id));
+                }
+            }
+        }
+
+        let mut merged_requested = Vec::new();
+        let mut merged_resolved = Vec::new();
+        let mut merged_transitive = Vec::new();
+        let mut merged_edges = Vec::new();
+        let mut ordered_keys = Vec::new();
+        let mut seen = BTreeSet::new();
+
+        for (source_id, requested_skills) in &skills_by_source {
+            let Some(idx) = self.source_indices.get(source_id) else {
+                continue;
+            };
+            let graph = idx.to_skill_graph();
+            if let Ok(gp) = graph.preview_selection(requested_skills) {
+                for id in &gp.requested {
+                    merged_requested.push(make_selection_key(source_id, id));
+                }
+                for id in &gp.resolved_order {
+                    let key = make_selection_key(source_id, id);
+                    if seen.insert(key.clone()) {
+                        ordered_keys.push(key.clone());
+                    }
+                    merged_resolved.push(key);
+                }
+                for pulled in &gp.transitive_additions {
+                    merged_transitive.push(make_selection_key(source_id, pulled));
+                }
+                for (from, to) in &gp.edges {
+                    merged_edges.push((
+                        make_selection_key(source_id, from),
+                        make_selection_key(source_id, to),
+                    ));
+                }
+            } else {
+                for id in requested_skills {
+                    let key = make_selection_key(source_id, id);
+                    if seen.insert(key.clone()) {
+                        ordered_keys.push(key);
+                    }
+                }
+            }
+        }
+
+        for key in non_skill_keys {
+            if seen.insert(key.clone()) {
+                ordered_keys.push(key);
+            }
+        }
+
+        let preview = if merged_resolved.is_empty() {
+            None
+        } else {
+            Some(GraphPreview {
+                requested: merged_requested,
+                resolved_order: merged_resolved,
+                transitive_additions: merged_transitive,
+                edges: merged_edges,
+            })
+        };
+
+        (preview, ordered_keys)
     }
 
     pub fn compute_preview(&self) -> (Option<GraphPreview>, BudgetSummary, CategoryBreakdown) {
@@ -549,94 +816,94 @@ impl Cockpit {
                 breakdown,
             );
         };
-        let Some(index) = &self.index else {
+        if self.source_indices.is_empty() {
             return (
                 None,
                 summarize_budget(&[], Some(project.budget_limit)),
                 breakdown,
             );
-        };
+        }
 
-        let requested: Vec<String> = project
-            .selected_ids
-            .iter()
-            .filter(|id| {
-                index
-                    .components
-                    .iter()
-                    .any(|c| &c.id == *id && c.kind == ComponentKind::Skill)
-            })
-            .cloned()
-            .collect();
+        let (preview, resolved_keys) = self.resolve_selected_with_deps(project);
 
-        let graph = index.to_skill_graph();
-        let preview = if requested.is_empty() {
-            None
-        } else {
-            graph.preview_selection(&requested).ok()
-        };
-        let resolved: BTreeSet<String> = preview
-            .as_ref()
-            .map(|p| p.resolved_order.iter().cloned().collect())
-            .unwrap_or_else(|| project.selected_ids.clone());
-
-        let src_root = config::expand_tilde(self.source_path.trim());
         let mut estimates = Vec::new();
+        let mut extra_tier1_tokens = 0usize;
+        let mut extra_tier2_tokens = 0usize;
         let mut extra_warnings = Vec::new();
+        let mut scope_items: Vec<(String, Vec<String>)> = Vec::new();
+        let mut seen = BTreeSet::new();
 
-        for id in project.selected_ids.iter().chain(resolved.iter()) {
-            // Avoid double-counting items present in both sets
-            let already = breakdown.rules_items.iter().any(|(k, _)| k == id)
-                || breakdown.skills_items.iter().any(|(k, _)| k == id)
-                || breakdown.mcp_items.iter().any(|(k, _)| k == id)
-                || breakdown.hooks_items.iter().any(|(k, _)| k == id);
-            if already {
+        for key in &resolved_keys {
+            if !seen.insert(key.clone()) {
                 continue;
             }
-            if let Some(comp) = index.components.iter().find(|c| &c.id == id) {
-                let full_path = src_root.join(&comp.relative_path);
-                let tok = match comp.kind {
-                    ComponentKind::Skill => match estimate_skill_dir_tokens(&full_path) {
-                        Ok(rep) => {
-                            let active = rep.estimate.total_tokens
-                                + if self.include_tier3 {
-                                    rep.estimate.tier3_references_tokens
-                                } else {
-                                    0
-                                };
-                            extra_warnings.extend(rep.warnings);
-                            estimates.push(rep.estimate);
-                            active
+            let Some((_, src_root, _, comp)) = self.resolve_component(key) else {
+                continue;
+            };
+            let full_path = src_root.join(&comp.relative_path);
+            let tok = match comp.kind {
+                ComponentKind::Skill => match estimate_skill_dir_tokens(&full_path) {
+                    Ok(rep) => {
+                        let active = rep.estimate.total_tokens
+                            + if self.include_tier3 {
+                                rep.estimate.tier3_references_tokens
+                            } else {
+                                0
+                            };
+                        if !rep.paths.is_empty() {
+                            scope_items.push((key.clone(), rep.paths));
                         }
-                        Err(_) => estimate_text_tokens(&comp.description),
-                    },
-                    _ => {
-                        let content = fs::read_to_string(&full_path).unwrap_or_default();
-                        estimate_text_tokens(&content).max(estimate_text_tokens(&comp.description))
+                        extra_warnings.extend(rep.warnings);
+                        estimates.push(rep.estimate);
+                        active
                     }
-                };
+                    Err(_) => {
+                        let fallback = estimate_text_tokens(&comp.description);
+                        extra_tier2_tokens += fallback;
+                        fallback
+                    }
+                },
+                ComponentKind::Rule => {
+                    let content = fs::read_to_string(&full_path).unwrap_or_default();
+                    if let Ok(doc) = parse_skill_markdown(&content)
+                        && !doc.paths.is_empty()
+                    {
+                        scope_items.push((key.clone(), doc.paths));
+                    }
+                    let t =
+                        estimate_text_tokens(&content).max(estimate_text_tokens(&comp.description));
+                    extra_tier1_tokens += t;
+                    t
+                }
+                _ => {
+                    let content = fs::read_to_string(&full_path).unwrap_or_default();
+                    let t =
+                        estimate_text_tokens(&content).max(estimate_text_tokens(&comp.description));
+                    extra_tier2_tokens += t;
+                    t
+                }
+            };
 
-                match comp.kind {
-                    ComponentKind::Rule => {
-                        breakdown.rules_tokens += tok;
-                        breakdown.rules_items.push((comp.id.clone(), tok));
-                    }
-                    ComponentKind::Skill => {
-                        breakdown.skills_tokens += tok;
-                        breakdown.skills_items.push((comp.id.clone(), tok));
-                    }
-                    ComponentKind::McpServer => {
-                        breakdown.mcp_tokens += tok;
-                        breakdown.mcp_items.push((comp.id.clone(), tok));
-                    }
-                    ComponentKind::Hook | ComponentKind::Command => {
-                        breakdown.hooks_tokens += tok;
-                        breakdown.hooks_items.push((comp.id.clone(), tok));
-                    }
-                    ComponentKind::Agent => {
-                        breakdown.skills_tokens += tok;
-                        breakdown.skills_items.push((comp.id.clone(), tok));
-                    }
+            match comp.kind {
+                ComponentKind::Rule => {
+                    breakdown.rules_tokens += tok;
+                    breakdown.rules_items.push((comp.id.clone(), tok));
+                }
+                ComponentKind::Skill => {
+                    breakdown.skills_tokens += tok;
+                    breakdown.skills_items.push((comp.id.clone(), tok));
+                }
+                ComponentKind::McpServer => {
+                    breakdown.mcp_tokens += tok;
+                    breakdown.mcp_items.push((comp.id.clone(), tok));
+                }
+                ComponentKind::Hook | ComponentKind::Command => {
+                    breakdown.hooks_tokens += tok;
+                    breakdown.hooks_items.push((comp.id.clone(), tok));
+                }
+                ComponentKind::Agent => {
+                    breakdown.skills_tokens += tok;
+                    breakdown.skills_items.push((comp.id.clone(), tok));
                 }
             }
         }
@@ -657,102 +924,267 @@ impl Cockpit {
         }
 
         let mut summary = summarize_budget(&estimates, Some(project.budget_limit));
+        summary.tier1_always_on_tokens += extra_tier1_tokens;
+        summary.tier2_on_demand_tokens += extra_tier2_tokens;
+        summary.total_active_tokens =
+            summary.tier1_always_on_tokens + summary.tier2_on_demand_tokens;
+        summary.over_budget = summary
+            .budget_limit
+            .is_some_and(|limit| summary.total_active_tokens > limit);
+        if summary.over_budget
+            && let Some(limit) = summary.budget_limit
+            && !summary
+                .warnings
+                .iter()
+                .any(|w| matches!(w, BudgetWarning::OverBudget { .. }))
+        {
+            summary.warnings.push(BudgetWarning::OverBudget {
+                total_active_tokens: summary.total_active_tokens,
+                budget_limit: limit,
+            });
+        }
         summary.warnings.extend(extra_warnings);
+        summary
+            .warnings
+            .extend(detect_overlapping_scopes(&scope_items, false));
         (preview, summary, breakdown)
     }
 
     pub fn run_injection(&mut self, dry_run: bool) {
-        let Some(index) = &self.index else {
-            self.status_message = String::from("Load a valid source directory before syncing.");
+        let Some(project) = self.active_project().cloned() else {
             return;
         };
-        let (preview, _, _) = self.compute_preview();
-        let Some(project) = self.active_project() else {
-            return;
-        };
-        if project.selected_ids.is_empty() {
-            self.status_message = String::from("Select at least one skill/rule in Plugins first.");
-            return;
-        }
 
-        let project_path = config::expand_tilde(project.primary_folder.trim());
-        let src_root = config::expand_tilde(self.source_path.trim());
-        let adapter = adapter_for(project.target_platform);
-        let scope_paths: Vec<String> = project
+        let primary_path = config::expand_tilde(project.primary_folder.trim());
+        let member_paths: Vec<PathBuf> = project
+            .member_folders
+            .iter()
+            .map(|m| config::expand_tilde(m.trim()))
+            .collect();
+        let explicit_scopes: Vec<String> = project
             .scope_glob
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from)
             .collect();
-        let target_mode = project.injection_mode;
-        let target_ids: Vec<String> = preview
-            .map(|p| p.resolved_order)
-            .unwrap_or_else(|| project.selected_ids.iter().cloned().collect());
 
-        let mut desired = Vec::new();
-        for id in &target_ids {
-            if let Some(comp) = index.components.iter().find(|c| &c.id == id) {
-                let full_src = src_root.join(&comp.relative_path);
-                let Ok(content) = fs::read(&full_src) else {
-                    self.status_message = format!("Failed reading {}", full_src.display());
-                    return;
-                };
-                let target_rel = adapter
-                    .skill_target_path(Path::new(""), &comp.id)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                desired.push(DesiredInjection {
-                    component_id: comp.id.clone(),
-                    source_id: index.source_id.clone(),
-                    source_url: index.source_url.clone(),
-                    commit_sha: index.commit_sha.clone(),
-                    risk_tier: comp.risk_tier,
-                    mode: target_mode,
-                    target_rel_path: target_rel,
-                    content,
-                    scope_paths: scope_paths.clone(),
-                });
+        // Check whether removal-to-zero cleanup is needed on primary or any external target.
+        let mut has_existing_lock_entries = load_lockfile(&primary_path)
+            .map(|l| !l.entries.is_empty())
+            .unwrap_or(false);
+        if !has_existing_lock_entries {
+            for (_, kind) in classify_member_folders(&primary_path, &member_paths) {
+                if let MemberFolderKind::ExternalTarget { root, .. } = kind
+                    && load_lockfile(&root)
+                        .map(|l| !l.entries.is_empty())
+                        .unwrap_or(false)
+                {
+                    has_existing_lock_entries = true;
+                    break;
+                }
             }
         }
+        let has_existing_overlays = project.overlay_hashes.values().any(|m| !m.is_empty());
 
-        let prev_lock = match load_lockfile(&project_path) {
-            Ok(lock) => lock,
-            Err(err) => {
-                self.status_message = format!("Failed reading lockfile: {err}");
+        if project.selected_ids.is_empty() && !has_existing_lock_entries && !has_existing_overlays {
+            self.status_message = String::from("Select at least one skill/rule in Plugins first.");
+            return;
+        }
+        if !project.selected_ids.is_empty() && self.source_indices.is_empty() {
+            self.status_message = String::from("Load a valid source directory before syncing.");
+            return;
+        }
+
+        let adapter = adapter_for(project.target_platform);
+        let (_, target_keys) = self.resolve_selected_with_deps(&project);
+        let target_mode = project.injection_mode;
+
+        let mut desired = Vec::new();
+        let mut upstreams_map: BTreeMap<String, UpstreamSpec> = BTreeMap::new();
+        let mut selections = Vec::new();
+
+        for key in &target_keys {
+            let Some((src, src_root, idx, comp)) = self.resolve_component(key) else {
+                continue;
+            };
+            if let Some(reason) = adapter.unsupported_reason(comp.kind) {
+                self.status_message = format!(
+                    "Cannot sync: '{}' ({:?}) is unsupported on {}: {reason}",
+                    comp.id,
+                    comp.kind,
+                    project.target_platform.as_str()
+                );
                 return;
             }
-        };
+            let full_src = src_root.join(&comp.relative_path);
+            let include_scripts = is_component_selected(&project, &comp.source_id, &comp.id);
+            let emitted = match collect_component_emitted_files(
+                adapter.as_ref(),
+                comp.kind,
+                &comp.id,
+                &full_src,
+                include_scripts,
+            ) {
+                Ok(files) => files,
+                Err(err) => {
+                    self.status_message = format!("Failed collecting '{}': {err}", comp.id);
+                    return;
+                }
+            };
 
-        match apply_project_injection(
-            &project_path,
-            &prev_lock,
-            &BTreeMap::new(),
+            for (target_rel_path, content) in emitted {
+                desired.push(DesiredInjection {
+                    component_id: comp.id.clone(),
+                    source_id: idx.source_id.clone(),
+                    source_url: idx.source_url.clone(),
+                    commit_sha: idx.commit_sha.clone(),
+                    risk_tier: comp.risk_tier,
+                    mode: target_mode,
+                    target_rel_path,
+                    content,
+                    scope_paths: Vec::new(),
+                });
+            }
+
+            upstreams_map
+                .entry(src.id.clone())
+                .or_insert_with(|| UpstreamSpec {
+                    id: src.id.clone(),
+                    provider: src.provider,
+                    url: src.location.clone(),
+                    git_ref: src.git_ref.clone(),
+                    risk_tier: comp.risk_tier,
+                    license: None,
+                });
+            selections.push(ComponentSelection {
+                id: comp.id.clone(),
+                source_id: src.id.clone(),
+                kind: comp.kind,
+                mode: target_mode,
+                paths: Vec::new(),
+            });
+        }
+
+        let manifest = build_project_manifest(
+            Some(project.budget_limit),
+            upstreams_map.into_values().collect(),
+            selections,
+        );
+
+        match apply_multi_target_injection(
+            &primary_path,
+            &member_paths,
+            &explicit_scopes,
             &desired,
+            &project.overlay_hashes,
+            Some(&manifest),
             dry_run,
         ) {
-            Ok(report) => {
-                if !dry_run && target_mode == InjectionMode::TeamCommitted {
-                    let _ = save_lockfile(&project_path, &report.updated_lockfile);
+            Ok(multi_report) => {
+                let target_count = multi_report.targets.len();
+                let writes: usize = multi_report
+                    .targets
+                    .iter()
+                    .map(|t| t.report.written_files.len())
+                    .sum();
+                let removals: usize = multi_report
+                    .targets
+                    .iter()
+                    .map(|t| t.report.removed_files.len())
+                    .sum();
+                let overlays: usize = multi_report
+                    .targets
+                    .iter()
+                    .map(|t| t.report.excluded_overlay_paths.len())
+                    .sum();
+                let conflicts: usize = multi_report
+                    .targets
+                    .iter()
+                    .map(|t| t.report.skipped_conflicts.len())
+                    .sum();
+
+                let primary_report = multi_report
+                    .targets
+                    .iter()
+                    .find(|t| t.is_primary)
+                    .map(|t| t.report.clone());
+
+                if let Some(p) = self.active_project_mut() {
+                    if !dry_run {
+                        for target_res in &multi_report.targets {
+                            let target_key = target_res.target_root.to_string_lossy().into_owned();
+                            let prev_for_target = p.overlay_hashes.get(&target_key);
+                            let skipped_set: BTreeSet<&str> = target_res
+                                .report
+                                .skipped_conflicts
+                                .iter()
+                                .map(String::as_str)
+                                .collect();
+                            let mut next_hashes = BTreeMap::new();
+                            for d in &desired {
+                                if d.mode != InjectionMode::LocalOverlay {
+                                    continue;
+                                }
+                                if skipped_set.contains(d.target_rel_path.as_str()) {
+                                    if let Some(prev_hash) =
+                                        prev_for_target.and_then(|m| m.get(&d.target_rel_path))
+                                    {
+                                        next_hashes
+                                            .insert(d.target_rel_path.clone(), prev_hash.clone());
+                                    }
+                                    continue;
+                                }
+                                let mut scoped = d.clone();
+                                scoped.scope_paths = target_res.effective_scopes.clone();
+                                next_hashes.insert(
+                                    d.target_rel_path.clone(),
+                                    sha256_hex(&scoped.rendered_bytes()),
+                                );
+                            }
+                            if let Some(prev_map) = prev_for_target {
+                                for (rel, prev_hash) in prev_map {
+                                    if skipped_set.contains(rel.as_str())
+                                        && !next_hashes.contains_key(rel)
+                                    {
+                                        next_hashes.insert(rel.clone(), prev_hash.clone());
+                                    }
+                                }
+                            }
+                            if next_hashes.is_empty() {
+                                p.overlay_hashes.remove(&target_key);
+                            } else {
+                                p.overlay_hashes.insert(target_key, next_hashes);
+                            }
+                        }
+                    }
+                    p.last_report = primary_report;
+                    p.last_multi_report = Some(multi_report);
                 }
+
+                if !dry_run {
+                    self.persist();
+                }
+
                 self.status_message = if dry_run {
+                    if conflicts > 0 {
+                        format!(
+                            "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s) (kept local)"
+                        )
+                    } else {
+                        format!(
+                            "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s)"
+                        )
+                    }
+                } else if conflicts > 0 {
                     format!(
-                        "Dry-run: {} write(s), {} removal(s), {} conflict(s)",
-                        report.written_files.len(),
-                        report.removed_files.len(),
-                        report.skipped_conflicts.len()
+                        "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s) kept local"
                     )
                 } else {
                     format!(
-                        "Synced: {} written, {} local overlay, {} conflict(s)",
-                        report.written_files.len(),
-                        report.excluded_overlay_paths.len(),
-                        report.skipped_conflicts.len()
+                        "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s)"
                     )
                 };
-                if let Some(p) = self.active_project_mut() {
-                    p.last_report = Some(report);
-                }
             }
             Err(err) => {
                 self.status_message = format!("Sync failed: {err}");
@@ -760,13 +1192,25 @@ impl Cockpit {
         }
     }
 
-    pub fn toggle_component_unchecked(&mut self, id: &str) {
+    fn invalidate_active_reports(&mut self) {
         if let Some(p) = self.active_project_mut() {
-            if !p.selected_ids.remove(id) {
-                p.selected_ids.insert(id.to_string());
-            }
+            p.last_report = None;
+            p.last_multi_report = None;
         }
-        self.inspected_id = Some(id.to_string());
+    }
+
+    pub fn toggle_component_unchecked(&mut self, key: &str) {
+        let bare_id = key.split_once("::").map(|(_, comp_id)| comp_id);
+        if let Some(p) = self.active_project_mut() {
+            let removed_composite = p.selected_ids.remove(key);
+            let removed_bare = bare_id.is_some_and(|b| p.selected_ids.remove(b));
+            if !removed_composite && !removed_bare {
+                p.selected_ids.insert(key.to_string());
+            }
+            p.last_report = None;
+            p.last_multi_report = None;
+        }
+        self.inspected_id = Some(key.to_string());
         self.persist();
     }
 
@@ -850,8 +1294,12 @@ impl Cockpit {
             }
             Message::CopyProjectName(idx) => {
                 if let Some(p) = self.projects.get(idx) {
-                    copy_to_clipboard(&p.name);
-                    self.status_message = format!("Copied project name '{}'", p.name);
+                    if copy_to_clipboard(&p.name) {
+                        self.status_message = format!("Copied project name '{}'", p.name);
+                    } else {
+                        self.status_message =
+                            format!("Clipboard unavailable — failed to copy '{}'", p.name);
+                    }
                 }
                 self.overlay = OverlayModal::None;
             }
@@ -1004,6 +1452,9 @@ impl Cockpit {
             Message::SetKindFilter(kind) => {
                 self.kind_filter = kind;
             }
+            Message::SetSourceFilter(source_id) => {
+                self.source_filter = source_id;
+            }
             Message::SourcePathChanged(v) => {
                 self.source_path = v;
                 self.sync_local_source_path();
@@ -1011,14 +1462,102 @@ impl Cockpit {
             }
             Message::ReloadSource => {
                 self.sync_local_source_path();
-                self.reload_source_index();
+                self.reload_all_sources();
                 self.persist();
+            }
+            Message::FetchGitSource(source_id) => {
+                let cache_root = match &self.cache_root {
+                    Some(root) => Ok(root.clone()),
+                    None => xdg_sources_cache_dir(),
+                };
+                match cache_root {
+                    Ok(cache_root) => {
+                        self.fetch_git_source_with_cache_root(&source_id, &cache_root)
+                    }
+                    Err(err) => {
+                        self.status_message = format!("Failed resolving cache dir: {err}");
+                    }
+                }
+            }
+            Message::ToggleSourceEnabled(source_id) => {
+                if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
+                    src.enabled = !src.enabled;
+                }
+                self.reload_all_sources();
+                self.persist();
+            }
+            Message::RemoveSource(source_id) => {
+                let before = self.sources.len();
+                self.sources.retain(|s| s.id != source_id);
+                if self.sources.len() != before {
+                    if self.source_filter.as_deref() == Some(source_id.as_str()) {
+                        self.source_filter = None;
+                    }
+                    self.reload_all_sources();
+                    self.persist();
+                }
+            }
+            Message::NewSourceIdChanged(v) => self.new_source_id = v,
+            Message::NewSourceLocationChanged(v) => self.new_source_location = v,
+            Message::NewSourceGitRefChanged(v) => self.new_source_git_ref = v,
+            Message::ToggleNewSourceIsGit => self.new_source_is_git = !self.new_source_is_git,
+            Message::AddSource => {
+                let id = self.new_source_id.trim().to_string();
+                let location = self.new_source_location.trim().to_string();
+                if let Err(err) = validate_source_id(&id) {
+                    self.status_message = format!("Invalid source ID '{id}': {err}");
+                    return Task::none();
+                }
+                if self.sources.iter().any(|s| s.id == id) {
+                    self.status_message = format!("Source ID '{id}' already exists.");
+                    return Task::none();
+                }
+                if location.is_empty() {
+                    self.status_message = String::from("Enter a local path or Git repository URL.");
+                    return Task::none();
+                }
+                let is_git = self.new_source_is_git;
+                let provider = if is_git {
+                    ProviderKind::Git
+                } else {
+                    ProviderKind::Local
+                };
+                let git_ref = if is_git {
+                    let r = self.new_source_git_ref.trim();
+                    Some(if r.is_empty() {
+                        String::from("main")
+                    } else {
+                        r.to_string()
+                    })
+                } else {
+                    None
+                };
+                self.sources.push(SourceConfig {
+                    id: id.clone(),
+                    provider,
+                    location,
+                    git_ref,
+                    enabled: true,
+                    pinned_sha: None,
+                });
+                self.new_source_id.clear();
+                self.new_source_location.clear();
+                self.new_source_git_ref.clear();
+                self.reload_all_sources();
+                self.persist();
+                if is_git {
+                    self.status_message =
+                        format!("Added Git source '{id}' — click Fetch to download.");
+                }
             }
             Message::InspectComponent(id) => self.inspected_id = Some(id),
             Message::CloseInspector => self.inspected_id = None,
             Message::CopyComponentId(id) => {
-                copy_to_clipboard(&id);
-                self.status_message = format!("Copied component ID '{id}'");
+                if copy_to_clipboard(&id) {
+                    self.status_message = format!("Copied component ID '{id}'");
+                } else {
+                    self.status_message = format!("Clipboard unavailable — failed to copy '{id}'");
+                }
             }
             Message::RequestToggleComponent(id) => {
                 if self.projects.is_empty() {
@@ -1030,19 +1569,31 @@ impl Cockpit {
                     self.overlay = OverlayModal::CreateProject;
                     return Task::none();
                 }
-                let already_selected = self
-                    .active_project()
-                    .is_some_and(|p| p.selected_ids.contains(&id));
+                let already_selected = self.active_project().is_some_and(|p| {
+                    p.selected_ids.contains(&id)
+                        || id
+                            .split_once("::")
+                            .is_some_and(|(_, bare)| p.selected_ids.contains(bare))
+                });
                 if already_selected {
                     self.toggle_component_unchecked(&id);
                     return Task::none();
                 }
-                let risk = self
-                    .index
-                    .as_ref()
-                    .and_then(|idx| idx.components.iter().find(|c| c.id == id))
-                    .map(|c| c.risk_tier);
-                match risk {
+                let resolved = self
+                    .resolve_component(&id)
+                    .map(|(_, _, _, c)| (c.id.clone(), c.kind, c.risk_tier));
+                if let Some((comp_id, kind, _)) = &resolved
+                    && let Some(project) = self.active_project()
+                    && let Some(reason) =
+                        adapter_for(project.target_platform).unsupported_reason(*kind)
+                {
+                    self.status_message = format!(
+                        "'{comp_id}' is unsupported on {}: {reason}",
+                        project.target_platform.as_str()
+                    );
+                    return Task::none();
+                }
+                match resolved.map(|(_, _, risk)| risk) {
                     Some(RiskTier::Tier1Executable) if self.prompt_tier1 => {
                         self.overlay = OverlayModal::Tier1Approval(id);
                     }
@@ -1077,6 +1628,8 @@ impl Cockpit {
                         && !p.member_folders.contains(&expanded)
                     {
                         p.member_folders.push(expanded);
+                        p.last_report = None;
+                        p.last_multi_report = None;
                     }
                     self.persist();
                 } else {
@@ -1093,6 +1646,8 @@ impl Cockpit {
                         && !p.member_folders.contains(&expanded)
                     {
                         p.member_folders.push(expanded);
+                        p.last_report = None;
+                        p.last_multi_report = None;
                     }
                     self.member_input.clear();
                     self.persist();
@@ -1103,12 +1658,16 @@ impl Cockpit {
                     && idx < p.member_folders.len()
                 {
                     p.member_folders.remove(idx);
+                    p.last_report = None;
+                    p.last_multi_report = None;
                 }
                 self.persist();
             }
             Message::ScopeGlobChanged(v) => {
                 if let Some(p) = self.active_project_mut() {
                     p.scope_glob = v;
+                    p.last_report = None;
+                    p.last_multi_report = None;
                 }
                 self.persist();
             }
@@ -1116,12 +1675,14 @@ impl Cockpit {
                 if let Some(p) = self.active_project_mut() {
                     p.target_platform = t;
                 }
+                self.invalidate_active_reports();
                 self.persist();
             }
             Message::SelectMode(m) => {
                 if let Some(p) = self.active_project_mut() {
                     p.injection_mode = m;
                 }
+                self.invalidate_active_reports();
                 self.persist();
             }
             Message::ToggleBreakdown(cat) => {
@@ -1192,15 +1753,22 @@ fn pick_folder_native() -> Option<String> {
     None
 }
 
-fn copy_to_clipboard(value: &str) {
-    if let Ok(mut child) = Command::new("wl-copy")
+#[cfg(test)]
+fn copy_to_clipboard(_value: &str) -> bool {
+    true
+}
+
+#[cfg(not(test))]
+fn copy_to_clipboard(value: &str) -> bool {
+    let Ok(mut child) = Command::new("wl-copy")
         .stdin(std::process::Stdio::piped())
         .spawn()
-    {
-        use std::io::Write;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(value.as_bytes());
-        }
-        let _ = child.wait();
+    else {
+        return false;
+    };
+    use std::io::Write;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(value.as_bytes());
     }
+    child.wait().is_ok_and(|s| s.success())
 }

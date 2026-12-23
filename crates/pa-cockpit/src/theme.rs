@@ -277,15 +277,16 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => ACTIVE,
-        _ => FOOTER_BTN,
+    let (bg, text_color, border_color) = match status {
+        button::Status::Hovered | button::Status::Pressed => (ACTIVE, FG, BORDER),
+        button::Status::Disabled => (CARD, FG_SUBTLE, BORDER_SUBTLE),
+        _ => (FOOTER_BTN, FG, BORDER),
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG,
+        text_color,
         border: Border {
-            color: BORDER,
+            color: border_color,
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -362,13 +363,14 @@ pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => ACTIVE,
-        _ => Color::TRANSPARENT,
+    let (bg, text_color) = match status {
+        button::Status::Hovered | button::Status::Pressed => (ACTIVE, FG_MUTED),
+        button::Status::Disabled => (Color::TRANSPARENT, BORDER_STRONG),
+        _ => (Color::TRANSPARENT, FG_MUTED),
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG_MUTED,
+        text_color,
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,

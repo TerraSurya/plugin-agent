@@ -302,7 +302,8 @@ pub fn index_upstream_tree(
             let raw = read_text(&path)?;
             if let Ok(doc) = parse_skill_markdown(&raw) {
                 let skill_dir = path.parent().unwrap_or(root);
-                let has_scripts = skill_dir.join("scripts").is_dir();
+                let has_scripts = fs::symlink_metadata(skill_dir.join("scripts"))
+                    .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir());
                 let hash = hash_directory_deterministic(skill_dir)?;
                 let tokens = estimate_skill_tokens(&doc);
                 skill_bodies.insert(doc.name.clone(), doc.body.clone());
@@ -471,13 +472,24 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> AdapterResult<()> {
     })?;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(AdapterError::Io { path, source });
+            }
+        };
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if matches!(name, ".git" | "target" | "node_modules" | "__pycache__") {
                 continue;
             }
             collect_files(&path, out)?;
-        } else {
+        } else if file_type.is_file() {
             out.push(path);
         }
     }
@@ -677,6 +689,44 @@ mod tests {
             index_v1.components[0].content_hash,
             index_v2.components[0].content_hash
         );
+
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_upstream_tree_skips_symlinks() {
+        let work = unique_temp_dir("pa_git_symlink_escape");
+        let root = work.join("source");
+        let outside = work.join("outside");
+        write_file(
+            &outside.join("skills/escaped/SKILL.md"),
+            "---\nname: escaped\ndescription: Secret outside\n---\nSecret\n",
+        );
+        write_file(&outside.join("rule-secret.md"), "# Secret Rule\n");
+        write_file(
+            &root.join("skills/legit/SKILL.md"),
+            "---\nname: legit\ndescription: Safe skill\n---\nSafe body\n",
+        );
+        fs::create_dir_all(root.join("rules")).expect("mkdir rules");
+        fs::create_dir_all(root.join("skills/linked-file")).expect("mkdir linked-file");
+        std::os::unix::fs::symlink(
+            outside.join("skills/escaped"),
+            root.join("skills/linked-dir"),
+        )
+        .expect("symlink dir");
+        std::os::unix::fs::symlink(
+            outside.join("skills/escaped/SKILL.md"),
+            root.join("skills/linked-file/SKILL.md"),
+        )
+        .expect("symlink SKILL.md");
+        std::os::unix::fs::symlink(outside.join("rule-secret.md"), root.join("rules/secret.md"))
+            .expect("symlink rule");
+
+        let index =
+            index_upstream_tree("demo", "local", "main", None, &root).expect("index upstream");
+        let ids: Vec<&str> = index.components.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["legit"]);
 
         let _ = fs::remove_dir_all(&work);
     }
