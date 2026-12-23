@@ -2,16 +2,15 @@ use std::path::PathBuf;
 
 use pa_core::ProviderKind;
 
-use crate::local::LocalPluginsSource;
+use crate::git::{GitSource, UpstreamIndex, index_upstream_tree, resolve_head_sha};
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
 
 pub const DEFAULT_ECC_REPO_URL: &str = "https://github.com/affaan-m/everything-claude-code";
 
-/// Upstream adapter descriptor for Everything Claude Code (ECC).
+/// Read-only upstream adapter for Everything Claude Code (ECC).
 ///
-/// Full shallow git fetch & SHA/hash indexing will be implemented in Issue #41.
-/// When pointed at an already-cloned local cache directory, `discover()` scans
-/// its `SKILL.md` entries via [`LocalPluginsSource`].
+/// Supports shallow Git clone/fetch into `$XDG_CACHE_HOME/plugin-agent/sources/ecc`
+/// (zero Node/npm dependency) as well as offline indexing against an explicit `cache_dir`.
 #[derive(Debug, Clone)]
 pub struct EccUpstreamSource {
     id: String,
@@ -42,6 +41,29 @@ impl EccUpstreamSource {
     pub fn git_ref(&self) -> &str {
         &self.git_ref
     }
+
+    /// Performs a shallow clone/fetch into the XDG cache root and returns the resolved commit SHA.
+    pub fn fetch_to_xdg_cache(&self) -> AdapterResult<(GitSource, String)> {
+        let git = GitSource::from_xdg(&self.id, &self.repo_url, &self.git_ref)?;
+        let sha = git.fetch_shallow()?;
+        Ok((git, sha))
+    }
+
+    /// Indexes all ECC skills, rules, agents, commands, and hooks with exact SHA and hashes.
+    pub fn build_index(&self) -> AdapterResult<UpstreamIndex> {
+        if let Some(cache_dir) = &self.cache_dir {
+            let commit_sha = resolve_head_sha(cache_dir).ok();
+            return index_upstream_tree(
+                &self.id,
+                &self.repo_url,
+                &self.git_ref,
+                commit_sha,
+                cache_dir,
+            );
+        }
+        let git = GitSource::from_xdg(&self.id, &self.repo_url, &self.git_ref)?;
+        git.build_and_save_index()
+    }
 }
 
 impl Default for EccUpstreamSource {
@@ -60,12 +82,16 @@ impl SourceProvider for EccUpstreamSource {
     }
 
     fn discover(&self) -> AdapterResult<Vec<DiscoveredComponent>> {
-        let Some(cache_dir) = &self.cache_dir else {
-            return Err(AdapterError::Unavailable {
-                id: self.id.clone(),
-                reason: "ECC git cache not fetched yet (implemented in Issue #41)".into(),
-            });
-        };
-        LocalPluginsSource::new(self.id.clone(), cache_dir.clone()).discover()
+        if let Some(cache_dir) = &self.cache_dir {
+            if !cache_dir.exists() {
+                return Err(AdapterError::Unavailable {
+                    id: self.id.clone(),
+                    reason: format!("ECC cache `{}` does not exist", cache_dir.display()),
+                });
+            }
+            return Ok(self.build_index()?.components);
+        }
+        let git = GitSource::from_xdg(&self.id, &self.repo_url, &self.git_ref)?;
+        git.discover()
     }
 }

@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use pa_adapters::{LocalPluginsSource, SourceProvider, adapter_for};
+use pa_adapters::{
+    GitSource, LocalPluginsSource, SourceProvider, adapter_for, index_upstream_tree,
+    resolve_head_sha,
+};
 use pa_core::{PlatformTarget, estimate_skill_tokens, parse_skill_markdown, summarize_budget};
 
 #[derive(Debug, Parser)]
@@ -39,6 +42,31 @@ enum Commands {
         /// Paths to `SKILL.md` files.
         #[arg(required = true)]
         files: Vec<PathBuf>,
+    },
+    /// Index skills, rules, agents, commands, and hooks in a local upstream checkout.
+    Index {
+        /// Path to the upstream repository directory.
+        path: PathBuf,
+        /// Logical source identifier (e.g. `ecc`).
+        #[arg(long, default_value = "ecc")]
+        id: String,
+        /// Source repository URL recorded in the generated index.
+        #[arg(long, default_value = "local")]
+        url: String,
+        /// Git ref recorded in the generated index.
+        #[arg(long, default_value = "main")]
+        git_ref: String,
+    },
+    /// Shallow clone/fetch a Git upstream source into the XDG cache and build its index.
+    Fetch {
+        /// Logical source identifier (lowercase, digits, `-`, `_`).
+        #[arg(long)]
+        id: String,
+        /// Git repository URL to shallow clone/fetch.
+        url: String,
+        /// Branch or tag to track.
+        #[arg(long, default_value = "main")]
+        git_ref: String,
     },
 }
 
@@ -129,6 +157,61 @@ fn run(cli: Cli) -> Result<(), String> {
                     summary.tier2_on_demand_tokens,
                     summary.total_active_tokens,
                     summary.over_budget
+                );
+            }
+            Ok(())
+        }
+        Commands::Index {
+            path,
+            id,
+            url,
+            git_ref,
+        } => {
+            let commit_sha = resolve_head_sha(&path).ok();
+            let index = index_upstream_tree(&id, &url, &git_ref, commit_sha, &path)
+                .map_err(|e| e.to_string())?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "source={} sha={} components={}",
+                    index.source_id,
+                    index.commit_sha.as_deref().unwrap_or("unversioned"),
+                    index.components.len()
+                );
+                for comp in &index.components {
+                    let refs = if comp.references.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  refs=[{}]", comp.references.join(","))
+                    };
+                    println!(
+                        "{:<28} {:?}  {:?}  ~{:>5} tok{}",
+                        comp.id, comp.kind, comp.risk_tier, comp.estimated_tokens, refs
+                    );
+                }
+            }
+            Ok(())
+        }
+        Commands::Fetch { id, url, git_ref } => {
+            let source = GitSource::from_xdg(id, url, git_ref).map_err(|e| e.to_string())?;
+            let sha = source.fetch_shallow().map_err(|e| e.to_string())?;
+            let index = source.build_and_save_index().map_err(|e| e.to_string())?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "fetched {} @ {} ({} component(s)) -> {}",
+                    index.source_id,
+                    sha,
+                    index.components.len(),
+                    source.index_path().display()
                 );
             }
             Ok(())

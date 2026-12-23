@@ -1,12 +1,17 @@
 //! Platform target adapters (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`)
-//! and upstream component source providers (`LocalPlugins`, `EccUpstream`).
+//! and upstream component source providers (`LocalPlugins`, `GitSource`, `EccUpstream`).
 
 pub mod ecc;
+pub mod git;
 pub mod local;
 pub mod platform;
 pub mod source;
 
 pub use ecc::{DEFAULT_ECC_REPO_URL, EccUpstreamSource};
+pub use git::{
+    GitSource, UpstreamIndex, index_upstream_tree, resolve_head_sha, validate_source_id,
+    xdg_sources_cache_dir,
+};
 pub use local::LocalPluginsSource;
 pub use platform::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, OpenCodeAdapter, PlatformAdapter,
