@@ -32,7 +32,7 @@ Setiap direktori di `plugins/` menyimpan metadata dan profilnya di `plugin-sourc
 
 Build menerapkan lapisan bersama, varian grup yang opsional, lalu varian target. Setiap varian diletakkan di `variants/<nama>/`. Pada `skills/<id>/` di dalam varian, `append.md` menambahkan langkah, `frontmatter.json` menyesuaikan metadata, dan `SKILL.md` mengganti isi jika alurnya berbeda. ID skill tetap sama. File native seperti aturan dan agen masuk ke `variants/<nama>/files/`.
 
-Colab memakai satu varian CLI bersama bagi empat klien lokal dan satu varian web. Factory I/O memakai satu source server Node. Integrasi Antigravity membawa kemampuan native, sementara Codex, OpenCode, dan Claude Code memakai gateway inspeksi baca-saja.
+Colab memakai satu varian CLI bersama bagi empat klien lokal dan satu varian web. Factory I/O menggunakan model *local-fetch-only* (tanpa salinan source server MCP pihak ketiga di repositori ini; lihat [panduan Factory I/O](plugins/openplc-factoryio/files/README.md)). Integrasi Antigravity membawa kemampuan native, sementara Codex, OpenCode, dan Claude Code memakai gateway inspeksi baca-saja.
 
 Untuk skill, MCP, CLI, atau aset dari proyek lain, ikuti [panduan pemeliharaan upstream](docs/upstream-maintenance.md).
 
@@ -92,6 +92,33 @@ python3 .agents/plugins/meta-builder/scripts/audit_builders.py --list --json
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 python3 -m unittest discover -s tests
 ```
+
+## Rust Workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`)
+
+Repositori ini juga mengembangkan engine **Rust (edition 2024)** dan aplikasi desktop mandiri **Iced `0.14.0`** (`tiny-skia`, `wayland`, `x11`, `smol`):
+
+| Crate | Peran |
+| --- | --- |
+| [`crates/pa-core`](crates/pa-core/) | Core pure-Rust zero-UI: domain model (`Manifest`/`Lockfile`/`RiskTier`/`InjectionMode`), parser `SKILL.md`, estimator token Progressive Disclosure, graf dependensi skill, dan conflict-aware SHA-256 sync planner. |
+| [`crates/pa-adapters`](crates/pa-adapters/) | Trait `PlatformAdapter` (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`) & `SourceProvider` (`LocalPluginsSource`, `EccUpstreamSource`). |
+| [`crates/pa-cli`](crates/pa-cli/) | CLI tipis (`pa`) untuk CI dan otomasi agent (`pa platforms`, `pa scan`, `pa budget`, `--json`). |
+| [`crates/pa-cockpit`](crates/pa-cockpit/) | Aplikasi desktop mandiri Cockpit (`Sources (ECC)`, `Project Injector`, `Diff & Sync`). |
+
+```bash
+cargo test --workspace --locked
+cargo run -p pa-cli -- platforms
+cargo run -p pa-cli -- scan plugins
+```
+
+## Design System & GitHub Hub
+
+- **Single-File Design System:** [docs/design/plugin-agent.figcraft](docs/design/plugin-agent.figcraft) (monokrom ala `dwlux`, token Dark/Light, brand/app icons, UI kit + Code Connect, layar MVP `v0.1.0`, wireframe kasar applet `dwlux`, dan safety modals).
+- **Indeks Dokumentasi:** [docs/README.md](docs/README.md) (dokumen aktif vs catatan perencanaan historis).
+- **Roadmap & Keputusan Arsitektur (Single Source of Truth):**
+  - [Project #1 — Plugin Agent Development](https://github.com/users/TerraSurya/projects/1)
+  - [Discussion #36 — Cockpit Rust, ECC Adapter, Multi-Folder Injector & Riset Hemat Token](https://github.com/TerraSurya/plugin-agent/discussions/36)
+  - [Discussion #37 — Model Package Manager & Sync Engine Komponen Pihak Ketiga](https://github.com/TerraSurya/plugin-agent/discussions/37)
+  - [Discussion #47 — Desain UI/UX `pa-cockpit` v0.1.0 & Artefak FigCraft](https://github.com/TerraSurya/plugin-agent/discussions/47)
 
 ## Lisensi
 
