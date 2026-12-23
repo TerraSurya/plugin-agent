@@ -34,10 +34,15 @@ git checkout -b feat/my-change
    ```bash
    git push -u origin <branch-name>
    ```
-5. **Open a Pull Request** targeting `main` using the PR template:
+5. **Open a Pull Request** targeting `main` using the PR template and setting required metadata (`--milestone`, existing `--label`, `--assignee`):
    ```bash
-   gh pr create --base main --template PULL_REQUEST_TEMPLATE.md
+   gh pr create --base main \
+     --milestone "<matching-milestone>" \
+     --label "<existing-label>" \
+     --assignee "@me" \
+     --template PULL_REQUEST_TEMPLATE.md
    ```
+   Link related issues via `Closes #<number>` so they appear automatically under `Linked pull requests` in Project #1 without duplicating board cards.
 6. **Merge** only after review and required checks pass:
    ```bash
    gh pr merge --squash --delete-branch

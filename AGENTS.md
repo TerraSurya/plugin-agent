@@ -15,7 +15,15 @@ The Antigravity Meta Builder still exposes the platform inventory and audit comm
   1. Create a branch from up-to-date `main`: `git checkout -b <type>/<short-description>`
   2. Make changes, run `python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict` (and relevant plugin checks/tests).
   3. Commit on the feature branch and push: `git push -u origin <branch>`
-  4. Open a Pull Request targeting `main` using the repository PR template: `gh pr create --base main --template PULL_REQUEST_TEMPLATE.md`
+  4. Open a Pull Request targeting `main` using the repository PR template **with required PR metadata** (`--milestone`, `--label` from existing repo labels, `--assignee "@me"`):
+     ```bash
+     gh pr create --base main \
+       --milestone "<matching-milestone>" \
+       --label "<existing-label>" \
+       --assignee "@me" \
+       --template PULL_REQUEST_TEMPLATE.md
+     ```
+     Link related issues with `Closes #<number>` (do not add PRs as separate duplicate cards in Project #1 when already linked via the issue).
   5. Request review/merge; only run `gh pr merge` after checks pass and approval is given. See `CONTRIBUTING.md` for full details.
 
 ## GitHub Discussions, Labels, Issue Types & Issue Fields
