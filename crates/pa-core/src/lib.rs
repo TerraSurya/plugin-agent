@@ -1,0 +1,24 @@
+//! Pure-Rust, zero-UI core engine for Plugin Agent.
+//!
+//! Contains domain models, `SKILL.md` frontmatter parsing, deterministic token
+//! budget estimation, skill dependency graph resolution, and conflict-aware
+//! diff/sync planning.
+
+pub mod error;
+pub mod graph;
+pub mod model;
+pub mod skill;
+pub mod sync;
+pub mod tokens;
+
+pub use error::{CoreError, CoreResult};
+pub use graph::SkillGraph;
+pub use model::{
+    ComponentKind, ComponentSelection, InjectionMode, InjectionStrategy, LockEntry, PlatformTarget,
+    ProjectLockfile, ProjectManifest, ProjectWorkspace, ProviderKind, RiskTier, UpstreamSpec,
+};
+pub use skill::{SkillDocument, parse_skill_markdown};
+pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
+pub use tokens::{
+    BudgetSummary, TokenEstimate, estimate_skill_tokens, estimate_text_tokens, summarize_budget,
+};

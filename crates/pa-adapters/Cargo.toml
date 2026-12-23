@@ -1,0 +1,16 @@
+[package]
+name = "pa-adapters"
+description = "Platform target adapters and upstream source providers (LocalPlugins, EccUpstream) for Plugin Agent."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pa-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,39 @@
+[workspace]
+members = [
+    "crates/pa-core",
+    "crates/pa-adapters",
+    "crates/pa-cli",
+    "crates/pa-cockpit",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/TerraSurya/plugin-agent"
+rust-version = "1.85"
+
+[workspace.dependencies]
+pa-core = { path = "crates/pa-core" }
+pa-adapters = { path = "crates/pa-adapters" }
+clap = { version = "4.5", features = ["derive"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "wayland", "x11", "smol"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+toml = "0.8"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Keep software rendering responsive in debug builds.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.iced_tiny_skia]
+opt-level = 2
