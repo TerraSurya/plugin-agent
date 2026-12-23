@@ -2,28 +2,100 @@
   "version": 1,
   "links": [
     {
-      "component": "NavItem/Active",
+      "component": "LeftSidebarRail",
       "language": "raw",
-      "name": "nav_button",
-      "template": "nav_button(label, tab, self.active_tab)",
-      "source": "crates/pa-cockpit/src/main.rs",
-      "notes": "Sidebar navigation button mapped to Iced button widget."
+      "name": "sidebar_rail",
+      "template": "sidebar_rail(&self.active_nav, &self.projects, self.active_project.as_deref())",
+      "source": "crates/pa-cockpit/src/components/sidebar.rs",
+      "notes": "Antigravity-style 252px dark-slate (#111214) navigation rail with + New Project CTA, primary nav, collapsible tree sections, and pinned Settings footer."
     },
     {
-      "component": "Button/Primary",
+      "component": "SegmentedSwitcher",
       "language": "raw",
-      "name": "primary_button",
-      "template": "button(text(label)).on_press(msg)",
-      "source": "crates/pa-cockpit/src/main.rs",
-      "notes": "Monochrome primary action button (color/accent fill, color/accent-fg text)."
+      "name": "segmented_switcher",
+      "template": "segmented_switcher(&items, active_index, Message::SwitchSubTab)",
+      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "notes": "Pill segmented control for Catalog | Installed and Overview | Injected | Diff (N)."
     },
     {
-      "component": "TokenMeter/Normal",
+      "component": "ToggleSwitch",
       "language": "raw",
-      "name": "TokenBudgetMeter",
+      "name": "toggle_switch",
+      "template": "toggle_switch(enabled, Message::ToggleSetting)",
+      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "notes": "Modern pill switch (#3B82F6 ON / #2A2C32 OFF) replacing v1 [x]/[ ] buttons."
+    },
+    {
+      "component": "ModeCard/Selected",
+      "language": "raw",
+      "name": "selectable_mode_card",
+      "template": "selectable_mode_card(icon, title, desc, selected, on_press)",
+      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "notes": "2-column selectable mode card for Team-Committed vs Local Overlay defaults."
+    },
+    {
+      "component": "CatalogItemExample",
+      "language": "raw",
+      "name": "catalog_grid_item",
+      "template": "catalog_grid_item(entry, on_inspect, on_quick_add)",
+      "source": "crates/pa-cockpit/src/views/plugins.rs",
+      "notes": "Borderless 2-column catalog item: 36x36 rounded tile, title, optional badge, 1-line truncated description, single right action (+ or more)."
+    },
+    {
+      "component": "DenseRowExample",
+      "language": "raw",
+      "name": "dense_skill_row",
+      "template": "dense_skill_row(entry, on_inspect, on_menu)",
+      "source": "crates/pa-cockpit/src/views/plugins.rs",
+      "notes": "1-line dense accordion row under Skills & Rules / Custom Agents / MCP Servers / Hooks."
+    },
+    {
+      "component": "GroupedFolderCard",
+      "language": "raw",
+      "name": "folders_card",
+      "template": "folders_card(&project.folders, Message::AddFolder, Message::RemoveFolder)",
+      "source": "crates/pa-cockpit/src/views/project.rs",
+      "notes": "Grouped rounded card with Primary/Member rows and integrated full-width + Add Folder footer (native folder picker)."
+    },
+    {
+      "component": "TokenBreakdownPreview",
+      "language": "raw",
+      "name": "token_breakdown_card",
       "template": "summarize_budget(&estimates, limit)",
       "source": "crates/pa-core/src/tokens.rs",
-      "notes": "Read-only token budget meter widget in v0.1.0 sidebar footer."
+      "notes": "Read-only v0.1.0 token budget card: 2 thin horizontal progress bars + 4 colored dot breakdown rows (Rules, Skills, MCP Tools, Hooks)."
+    },
+    {
+      "component": "RightInspectorDrawer",
+      "language": "raw",
+      "name": "inspector_drawer",
+      "template": "inspector_drawer(selected_item, &graph_preview, &budget)",
+      "source": "crates/pa-cockpit/src/components/inspector.rs",
+      "notes": "360px contextual right drawer showing 3-tier token cost, transitive dependencies, paths: frontmatter, and SHA pin."
+    },
+    {
+      "component": "Modal_Tier1_Approval",
+      "language": "raw",
+      "name": "tier1_approval_modal",
+      "template": "tier1_approval_modal(&pending_script, Message::ApproveTier1, Message::CancelModal)",
+      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "notes": "Explicit approval gate before writing executable scripts or hooks (zero auto-exec)."
+    },
+    {
+      "component": "Modal_Tier2_Bootstrap",
+      "language": "raw",
+      "name": "tier2_bootstrap_modal",
+      "template": "tier2_bootstrap_modal(&runtime_spec, Message::BootstrapTier2, Message::CancelModal)",
+      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "notes": "Explicit approval gate for non-vendored external runtimes with env allowlist and isolated cache dir."
+    },
+    {
+      "component": "SettingsModal_920x640",
+      "language": "raw",
+      "name": "settings_modal",
+      "template": "settings_modal(&self.settings, &self.projects, self.active_settings_section)",
+      "source": "crates/pa-cockpit/src/views/settings.rs",
+      "notes": "2-column floating overlay modal (920x640) matching Antigravity Desktop Settings structure."
     }
   ]
 }
