@@ -9,6 +9,12 @@ pub enum AdapterError {
     #[error("source `{id}` is unavailable: {reason}")]
     Unavailable { id: String, reason: String },
 
+    #[error("invalid source id `{0}` (must match lowercase ASCII, digits, `-`, or `_`)")]
+    InvalidSourceId(String),
+
+    #[error("git command failed (`{command}`): {stderr}")]
+    GitCommand { command: String, stderr: String },
+
     #[error("I/O error at `{path}`: {source}")]
     Io {
         path: PathBuf,
@@ -33,6 +39,9 @@ pub struct DiscoveredComponent {
     pub relative_path: PathBuf,
     pub content_hash: String,
     pub estimated_tokens: usize,
+    /// Explicit (`depends_on`) and detected cross-skill references for graph preview.
+    #[serde(default)]
+    pub references: Vec<String>,
 }
 
 /// Trait implemented by upstream component providers (`GitSource`, `LocalPathSource`, etc.).

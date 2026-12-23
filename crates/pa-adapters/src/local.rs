@@ -73,6 +73,7 @@ impl LocalPluginsSource {
                         relative_path: rel,
                         content_hash: sha256_hex(raw.as_bytes()),
                         estimated_tokens: tokens.total_tokens,
+                        references: doc.depends_on,
                     });
                 }
             }
