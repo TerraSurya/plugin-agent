@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use iced::Task;
+use iced::widget::{Id, operation};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, UpstreamIndex, adapter_for, index_upstream_tree,
     resolve_head_sha,
@@ -16,6 +18,8 @@ use pa_core::{
 };
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 20_000;
+pub const CATALOG_SEARCH_ID: &str = "pa-catalog-search";
+pub const SETTINGS_SEARCH_ID: &str = "pa-settings-search";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MainView {
@@ -116,9 +120,12 @@ impl CategoryBreakdown {
 #[derive(Debug, Clone)]
 pub enum Message {
     // Navigation & Sidebar
+    Noop,
     OpenPluginsCatalog,
     OpenPluginsInstalled,
     OpenDiffView,
+    NavigateBack,
+    NavigateForward,
     SelectProject(usize),
     OpenProjectSub(usize, MainView),
     ToggleSidebar,
@@ -133,8 +140,11 @@ pub enum Message {
     PromptDeleteProject(usize),
     ConfirmDeleteProject(usize),
 
-    // Overlays & Modals
+    // Overlays, Modals & Shortcuts
     CloseOverlay,
+    DismissTop,
+    ToggleSettings,
+    FocusSearch,
     OpenSettings(SettingsSection),
     OpenCreateProject,
     SelectCreateTab(CreateProjectTab),
@@ -184,6 +194,8 @@ pub enum Message {
 #[derive(Debug)]
 pub struct Cockpit {
     pub view: MainView,
+    pub nav_back: Vec<MainView>,
+    pub nav_forward: Vec<MainView>,
     pub overlay: OverlayModal,
     pub sidebar_collapsed: bool,
     pub pinned_expanded: bool,
@@ -237,6 +249,8 @@ impl Cockpit {
 
         let mut app = Self {
             view: MainView::PluginsCatalog,
+            nav_back: Vec::new(),
+            nav_forward: Vec::new(),
             overlay: OverlayModal::None,
             sidebar_collapsed: false,
             pinned_expanded: true,
@@ -556,12 +570,21 @@ impl Cockpit {
         self.inspected_id = Some(id.to_string());
     }
 
-    pub fn update(&mut self, msg: Message) {
+    fn navigate_to(&mut self, next: MainView) {
+        if self.view != next {
+            self.nav_back.push(self.view);
+            self.nav_forward.clear();
+            self.view = next;
+        }
+    }
+
+    pub fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
-            Message::OpenPluginsCatalog => self.view = MainView::PluginsCatalog,
-            Message::OpenPluginsInstalled => self.view = MainView::PluginsInstalled,
+            Message::Noop => {}
+            Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
+            Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenDiffView => {
-                self.view = MainView::DiffAndSync;
+                self.navigate_to(MainView::DiffAndSync);
                 if self
                     .active_project()
                     .is_some_and(|p| !p.selected_ids.is_empty())
@@ -569,16 +592,28 @@ impl Cockpit {
                     self.run_injection(true);
                 }
             }
+            Message::NavigateBack => {
+                if let Some(prev) = self.nav_back.pop() {
+                    self.nav_forward.push(self.view);
+                    self.view = prev;
+                }
+            }
+            Message::NavigateForward => {
+                if let Some(next) = self.nav_forward.pop() {
+                    self.nav_back.push(self.view);
+                    self.view = next;
+                }
+            }
             Message::SelectProject(idx) => {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
-                    self.view = MainView::ProjectOverview;
+                    self.navigate_to(MainView::ProjectOverview);
                 }
             }
             Message::OpenProjectSub(idx, sub) => {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
-                    self.view = sub;
+                    self.navigate_to(sub);
                     if sub == MainView::DiffAndSync {
                         self.run_injection(true);
                     }
@@ -637,6 +672,34 @@ impl Cockpit {
                 self.overlay = OverlayModal::None;
             }
             Message::CloseOverlay => self.overlay = OverlayModal::None,
+            Message::DismissTop => {
+                if self.overlay != OverlayModal::None {
+                    self.overlay = OverlayModal::None;
+                } else if self.inspected_id.is_some() {
+                    self.inspected_id = None;
+                }
+            }
+            Message::ToggleSettings => {
+                if matches!(self.overlay, OverlayModal::Settings(_)) {
+                    self.overlay = OverlayModal::None;
+                } else {
+                    self.overlay = OverlayModal::Settings(SettingsSection::General);
+                }
+            }
+            Message::FocusSearch => {
+                if matches!(self.overlay, OverlayModal::Settings(_)) {
+                    return operation::focus(Id::new(SETTINGS_SEARCH_ID));
+                }
+                if self.overlay == OverlayModal::None {
+                    if !matches!(
+                        self.view,
+                        MainView::PluginsCatalog | MainView::PluginsInstalled
+                    ) {
+                        self.navigate_to(MainView::PluginsCatalog);
+                    }
+                    return operation::focus(Id::new(CATALOG_SEARCH_ID));
+                }
+            }
             Message::OpenSettings(sec) => {
                 if let SettingsSection::Project(idx) = sec
                     && idx < self.projects.len()
@@ -709,7 +772,7 @@ impl Cockpit {
                     .is_some_and(|p| p.selected_ids.contains(&id));
                 if already_selected {
                     self.toggle_component_unchecked(&id);
-                    return;
+                    return Task::none();
                 }
                 let risk = self
                     .index
@@ -810,6 +873,7 @@ impl Cockpit {
                 }
             }
         }
+        Task::none()
     }
 }
 
