@@ -1,6 +1,49 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{CoreError, CoreResult};
+
+/// Preview payload for a selected set of skills and their transitive closure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphPreview {
+    pub requested: Vec<String>,
+    pub resolved_order: Vec<String>,
+    /// Skills pulled in automatically as transitive dependencies.
+    pub transitive_additions: Vec<String>,
+    /// Directed edges `(from_skill, depends_on_skill)` inside the resolved subgraph.
+    pub edges: Vec<(String, String)>,
+}
+
+impl GraphPreview {
+    /// Renders the resolved dependency subgraph as a Mermaid `flowchart LR` snippet.
+    pub fn to_mermaid(&self) -> String {
+        let mut out = String::from("flowchart LR\n");
+        let requested_set: BTreeSet<&str> = self.requested.iter().map(String::as_str).collect();
+        for node in &self.resolved_order {
+            let id = sanitize_mermaid_id(node);
+            if requested_set.contains(node.as_str()) {
+                out.push_str(&format!("  {id}[\"{node}\"]\n"));
+            } else {
+                out.push_str(&format!("  {id}(\"{node} (transitive)\")\n"));
+            }
+        }
+        for (from, to) in &self.edges {
+            out.push_str(&format!(
+                "  {} --> {}\n",
+                sanitize_mermaid_id(from),
+                sanitize_mermaid_id(to)
+            ));
+        }
+        out
+    }
+}
+
+fn sanitize_mermaid_id(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
 
 /// Directed dependency graph between skills (`skill -> dependencies`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,6 +86,38 @@ impl SkillGraph {
         }
 
         Ok(order)
+    }
+
+    /// Produces a structured [`GraphPreview`] showing requested skills, topological
+    /// closure, transitive additions, and directed edges.
+    pub fn preview_selection(&self, requested: &[String]) -> CoreResult<GraphPreview> {
+        let resolved_order = self.resolve_closure(requested)?;
+        let requested_set: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
+        let resolved_set: BTreeSet<&str> = resolved_order.iter().map(String::as_str).collect();
+
+        let transitive_additions: Vec<String> = resolved_order
+            .iter()
+            .filter(|id| !requested_set.contains(id.as_str()))
+            .cloned()
+            .collect();
+
+        let mut edges = Vec::new();
+        for node in &resolved_order {
+            if let Some(deps) = self.adjacency.get(node) {
+                for dep in deps {
+                    if resolved_set.contains(dep.as_str()) {
+                        edges.push((node.clone(), dep.clone()));
+                    }
+                }
+            }
+        }
+
+        Ok(GraphPreview {
+            requested: requested.to_vec(),
+            resolved_order,
+            transitive_additions,
+            edges,
+        })
     }
 
     fn dfs(
@@ -90,6 +165,12 @@ mod tests {
             .resolve_closure(&["rust-patterns".into()])
             .expect("valid DAG");
         assert_eq!(resolved, vec!["base", "testing", "rust-patterns"]);
+
+        let preview = g
+            .preview_selection(&["rust-patterns".into()])
+            .expect("preview");
+        assert_eq!(preview.transitive_additions, vec!["base", "testing"]);
+        assert!(preview.to_mermaid().contains("rust_patterns --> testing"));
     }
 
     #[test]

@@ -13,7 +13,7 @@ pub mod sync;
 pub mod tokens;
 
 pub use error::{CoreError, CoreResult};
-pub use graph::SkillGraph;
+pub use graph::{GraphPreview, SkillGraph};
 pub use injector::{
     DesiredInjection, InjectionReport, LOCKFILE_REL_PATH, MANIFEST_REL_PATH,
     apply_project_injection, inject_paths_frontmatter, load_lockfile, load_manifest,
@@ -26,5 +26,7 @@ pub use model::{
 pub use skill::{SkillDocument, parse_skill_markdown};
 pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
 pub use tokens::{
-    BudgetSummary, TokenEstimate, estimate_skill_tokens, estimate_text_tokens, summarize_budget,
+    BudgetSummary, BudgetWarning, SKILL_BODY_LINE_WARN_THRESHOLD, SkillTokenReport, TokenEstimate,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens,
+    estimate_text_tokens, summarize_budget,
 };
