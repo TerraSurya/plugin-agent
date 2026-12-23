@@ -1,6 +1,15 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
-use crate::skill::SkillDocument;
+use crate::error::{CoreError, CoreResult};
+use crate::skill::{SkillDocument, parse_skill_markdown};
+
+/// Recommended maximum line count for a single `SKILL.md` body before suggesting
+/// splitting content into `references/` (Tier 3) or a Router Skill (`v0.3.0`).
+pub const SKILL_BODY_LINE_WARN_THRESHOLD: usize = 400;
 
 /// Token breakdown across the 3 Progressive Disclosure tiers (`agentskills.io`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -9,8 +18,57 @@ pub struct TokenEstimate {
     pub tier1_metadata_tokens: usize,
     /// On-trigger body tier (`SKILL.md` body).
     pub tier2_body_tokens: usize,
-    /// Total tokens when the skill is actively loaded into context.
+    /// On-demand deep reference tier (`references/` sibling files).
+    #[serde(default)]
+    pub tier3_references_tokens: usize,
+    /// Line count of the `SKILL.md` body (used for >400-line split warnings).
+    #[serde(default)]
+    pub body_lines: usize,
+    /// Active tokens when the skill itself is triggered (`tier1 + tier2`).
     pub total_tokens: usize,
+}
+
+/// Structured pre-sync warning emitted by the token budget & graph analyzer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum BudgetWarning {
+    /// `SKILL.md` body exceeds `SKILL_BODY_LINE_WARN_THRESHOLD` lines (candidate for auto-split).
+    OversizedSkillBody {
+        skill_id: String,
+        lines: usize,
+        threshold: usize,
+    },
+    /// Two rules/skills share overlapping activation scopes (`paths:` glob or both global).
+    OverlappingScopes {
+        first_id: String,
+        second_id: String,
+        shared_scope: String,
+    },
+    /// Selecting a skill pulled in an additional transitive dependency.
+    TransitiveDependency {
+        pulled_id: String,
+        required_by: Vec<String>,
+    },
+    /// Total active tokens exceed the configured project budget limit.
+    OverBudget {
+        total_active_tokens: usize,
+        budget_limit: usize,
+    },
+    /// Foundation hint for `v0.3.0` Router Skill optimization when many skills are always-on.
+    RouterSkillCandidate {
+        skill_count: usize,
+        tier1_always_on_tokens: usize,
+    },
+}
+
+/// Per-skill breakdown including Tier 3 `references/` scan and warnings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillTokenReport {
+    pub skill_id: String,
+    pub estimate: TokenEstimate,
+    pub reference_file_count: usize,
+    pub paths: Vec<String>,
+    pub warnings: Vec<BudgetWarning>,
 }
 
 /// Deterministic, zero-dependency token estimator (~4 chars/token for prose,
@@ -42,46 +100,179 @@ pub fn estimate_text_tokens(text: &str) -> usize {
     prose_tokens + code_tokens
 }
 
-/// Estimates Tier 1 (metadata) and Tier 2 (body) token footprints for a skill.
+/// Estimates Tier 1 (metadata) and Tier 2 (body) token footprints for a parsed `SKILL.md`.
 pub fn estimate_skill_tokens(skill: &SkillDocument) -> TokenEstimate {
     let tier1 = estimate_text_tokens(&skill.name) + estimate_text_tokens(&skill.description);
     let tier2 = estimate_text_tokens(&skill.body);
+    let body_lines = if skill.body.is_empty() {
+        0
+    } else {
+        skill.body.lines().count()
+    };
     TokenEstimate {
         tier1_metadata_tokens: tier1,
         tier2_body_tokens: tier2,
+        tier3_references_tokens: 0,
+        body_lines,
         total_tokens: tier1 + tier2,
     }
 }
 
-/// Aggregated budget report for a set of selected skills.
+/// Estimates Tier 1, Tier 2, and Tier 3 (`references/`) token footprints from a `SKILL.md` on disk,
+/// emitting an [`BudgetWarning::OversizedSkillBody`] warning if the body exceeds 400 lines.
+pub fn estimate_skill_dir_tokens(skill_md_path: &Path) -> CoreResult<SkillTokenReport> {
+    let raw = fs::read_to_string(skill_md_path).map_err(|source| CoreError::Io {
+        path: skill_md_path.to_path_buf(),
+        source,
+    })?;
+    let doc = parse_skill_markdown(&raw)?;
+    let mut est = estimate_skill_tokens(&doc);
+
+    let mut ref_tokens = 0usize;
+    let mut ref_count = 0usize;
+    if let Some(skill_dir) = skill_md_path.parent() {
+        let refs_dir = skill_dir.join("references");
+        if refs_dir.is_dir() {
+            collect_reference_tokens(&refs_dir, &mut ref_tokens, &mut ref_count)?;
+        }
+    }
+    est.tier3_references_tokens = ref_tokens;
+
+    let mut warnings = Vec::new();
+    if est.body_lines > SKILL_BODY_LINE_WARN_THRESHOLD {
+        warnings.push(BudgetWarning::OversizedSkillBody {
+            skill_id: doc.name.clone(),
+            lines: est.body_lines,
+            threshold: SKILL_BODY_LINE_WARN_THRESHOLD,
+        });
+    }
+
+    Ok(SkillTokenReport {
+        skill_id: doc.name,
+        estimate: est,
+        reference_file_count: ref_count,
+        paths: doc.paths,
+        warnings,
+    })
+}
+
+fn collect_reference_tokens(
+    dir: &Path,
+    total_tokens: &mut usize,
+    file_count: &mut usize,
+) -> CoreResult<()> {
+    let entries = fs::read_dir(dir).map_err(|source| CoreError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_reference_tokens(&path, total_tokens, file_count)?;
+        } else if let Ok(text) = fs::read_to_string(&path) {
+            *total_tokens += estimate_text_tokens(&text);
+            *file_count += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Detects overlapping `paths:` scopes across rules or skills (including multiple
+/// unscoped global items when `flag_global_overlap` is true).
+pub fn detect_overlapping_scopes(
+    items: &[(String, Vec<String>)],
+    flag_global_overlap: bool,
+) -> Vec<BudgetWarning> {
+    let mut scope_owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, scopes) in items {
+        if scopes.is_empty() {
+            if flag_global_overlap {
+                scope_owners
+                    .entry("<global>".to_string())
+                    .or_default()
+                    .push(id.clone());
+            }
+        } else {
+            let unique: BTreeSet<&str> = scopes.iter().map(String::as_str).collect();
+            for s in unique {
+                scope_owners
+                    .entry(s.to_string())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+    }
+
+    let mut warnings = Vec::new();
+    for (scope, mut owners) in scope_owners {
+        owners.sort();
+        owners.dedup();
+        if owners.len() > 1 {
+            for pair in owners.windows(2) {
+                warnings.push(BudgetWarning::OverlappingScopes {
+                    first_id: pair[0].clone(),
+                    second_id: pair[1].clone(),
+                    shared_scope: scope.clone(),
+                });
+            }
+        }
+    }
+    warnings
+}
+
+/// Aggregated 3-tier budget report for a set of selected skills.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetSummary {
     pub skill_count: usize,
     pub tier1_always_on_tokens: usize,
     pub tier2_on_demand_tokens: usize,
+    #[serde(default)]
+    pub tier3_references_tokens: usize,
     pub total_active_tokens: usize,
     pub budget_limit: Option<usize>,
     pub over_budget: bool,
+    #[serde(default)]
+    pub warnings: Vec<BudgetWarning>,
 }
 
 pub fn summarize_budget(estimates: &[TokenEstimate], budget_limit: Option<usize>) -> BudgetSummary {
     let tier1: usize = estimates.iter().map(|e| e.tier1_metadata_tokens).sum();
     let tier2: usize = estimates.iter().map(|e| e.tier2_body_tokens).sum();
+    let tier3: usize = estimates.iter().map(|e| e.tier3_references_tokens).sum();
     let total = tier1 + tier2;
+    let over_budget = budget_limit.is_some_and(|limit| total > limit);
+
+    let mut warnings = Vec::new();
+    if let Some(limit) = budget_limit
+        && over_budget
+    {
+        warnings.push(BudgetWarning::OverBudget {
+            total_active_tokens: total,
+            budget_limit: limit,
+        });
+    }
+    if estimates.len() >= 8 {
+        warnings.push(BudgetWarning::RouterSkillCandidate {
+            skill_count: estimates.len(),
+            tier1_always_on_tokens: tier1,
+        });
+    }
+
     BudgetSummary {
         skill_count: estimates.len(),
         tier1_always_on_tokens: tier1,
         tier2_on_demand_tokens: tier2,
+        tier3_references_tokens: tier3,
         total_active_tokens: total,
         budget_limit,
-        over_budget: budget_limit.is_some_and(|limit| total > limit),
+        over_budget,
+        warnings,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skill::parse_skill_markdown;
 
     #[test]
     fn estimates_prose_and_code_tokens() {
@@ -90,6 +281,7 @@ mod tests {
         let est = estimate_skill_tokens(&doc);
         assert!(est.tier1_metadata_tokens > 0);
         assert!(est.tier2_body_tokens > 0);
+        assert_eq!(est.tier3_references_tokens, 0);
         assert_eq!(
             est.total_tokens,
             est.tier1_metadata_tokens + est.tier2_body_tokens
@@ -97,5 +289,62 @@ mod tests {
 
         let summary = summarize_budget(&[est], Some(10));
         assert!(summary.over_budget);
+        assert!(
+            summary
+                .warnings
+                .iter()
+                .any(|w| matches!(w, BudgetWarning::OverBudget { .. }))
+        );
+    }
+
+    #[test]
+    fn scans_tier3_references_and_warns_over_400_lines() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pa_tokens_tier3_{nanos}"));
+        fs::create_dir_all(dir.join("references")).expect("mkdir");
+
+        let long_body = "Rule line explaining something important.\n".repeat(410);
+        let skill_md = format!("---\nname: huge-skill\ndescription: Big skill\n---\n{long_body}");
+        fs::write(dir.join("SKILL.md"), skill_md).expect("write skill");
+        fs::write(
+            dir.join("references/deep-guide.md"),
+            "# Deep Guide\nDetailed reference content for tier 3.\n",
+        )
+        .expect("write ref");
+
+        let report = estimate_skill_dir_tokens(&dir.join("SKILL.md")).expect("report");
+        assert_eq!(report.reference_file_count, 1);
+        assert!(report.estimate.tier3_references_tokens > 0);
+        assert!(report.estimate.body_lines > SKILL_BODY_LINE_WARN_THRESHOLD);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, BudgetWarning::OversizedSkillBody { .. }))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_overlapping_rule_scopes() {
+        let items = vec![
+            ("rule-a".into(), vec!["crates/**".into()]),
+            ("rule-b".into(), vec!["crates/**".into(), "docs/**".into()]),
+            ("rule-c".into(), vec!["tests/**".into()]),
+        ];
+        let warnings = detect_overlapping_scopes(&items, false);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0],
+            BudgetWarning::OverlappingScopes {
+                first_id: "rule-a".into(),
+                second_id: "rule-b".into(),
+                shared_scope: "crates/**".into(),
+            }
+        );
     }
 }

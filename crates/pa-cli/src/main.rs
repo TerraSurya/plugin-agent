@@ -8,8 +8,9 @@ use pa_adapters::{
     resolve_head_sha,
 };
 use pa_core::{
-    DesiredInjection, InjectionMode, PlatformTarget, apply_project_injection,
-    estimate_skill_tokens, load_lockfile, parse_skill_markdown, save_lockfile, summarize_budget,
+    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget, apply_project_injection,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
+    parse_skill_markdown, save_lockfile, summarize_budget,
 };
 
 #[derive(Debug, Parser)]
@@ -97,6 +98,20 @@ enum Commands {
         /// Preview diff without modifying files on disk.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Preview 3-tier token budget (Tier 1/2/3), dependency closure, and warnings before sync.
+    Preview {
+        /// Source checkout directory to analyze.
+        source: PathBuf,
+        /// Skill ID(s) requested for injection (repeatable).
+        #[arg(long = "skill", required = true)]
+        skills: Vec<String>,
+        /// Optional active token budget limit.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Print Mermaid flowchart for the resolved dependency subgraph.
+        #[arg(long)]
+        mermaid: bool,
     },
 }
 
@@ -329,6 +344,96 @@ fn run(cli: Cli) -> Result<(), String> {
                     report.skipped_conflicts.len(),
                     report.excluded_overlay_paths.len()
                 );
+            }
+            Ok(())
+        }
+        Commands::Preview {
+            source,
+            skills,
+            limit,
+            mermaid,
+        } => {
+            let commit_sha = resolve_head_sha(&source).ok();
+            let index = index_upstream_tree("preview", "local", "main", commit_sha, &source)
+                .map_err(|e| e.to_string())?;
+            let graph = index.to_skill_graph();
+            let graph_preview = graph
+                .preview_selection(&skills)
+                .map_err(|e| e.to_string())?;
+
+            let mut reports = Vec::new();
+            let mut estimates = Vec::new();
+            let mut warnings = Vec::new();
+            let mut scopes = Vec::new();
+
+            for skill_id in &graph_preview.resolved_order {
+                if let Some(comp) = index.components.iter().find(|c| &c.id == skill_id) {
+                    let report = estimate_skill_dir_tokens(&source.join(&comp.relative_path))
+                        .map_err(|e| e.to_string())?;
+                    warnings.extend(report.warnings.clone());
+                    scopes.push((report.skill_id.clone(), report.paths.clone()));
+                    estimates.push(report.estimate);
+                    reports.push(report);
+                }
+            }
+
+            for pulled in &graph_preview.transitive_additions {
+                let required_by: Vec<String> = graph_preview
+                    .edges
+                    .iter()
+                    .filter(|(_, to)| to == pulled)
+                    .map(|(from, _)| from.clone())
+                    .collect();
+                warnings.push(BudgetWarning::TransitiveDependency {
+                    pulled_id: pulled.clone(),
+                    required_by,
+                });
+            }
+            warnings.extend(detect_overlapping_scopes(&scopes, false));
+
+            let mut summary = summarize_budget(&estimates, limit);
+            summary.warnings.extend(warnings);
+
+            if cli.json {
+                let payload = serde_json::json!({
+                    "graph": graph_preview,
+                    "summary": summary,
+                    "skills": reports,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else if mermaid {
+                print!("{}", graph_preview.to_mermaid());
+            } else {
+                println!(
+                    "resolved={} (transitive={}) tier1={} tier2={} tier3_refs={} active={} over_budget={}",
+                    graph_preview.resolved_order.len(),
+                    graph_preview.transitive_additions.len(),
+                    summary.tier1_always_on_tokens,
+                    summary.tier2_on_demand_tokens,
+                    summary.tier3_references_tokens,
+                    summary.total_active_tokens,
+                    summary.over_budget
+                );
+                for rep in &reports {
+                    println!(
+                        "  {:<32} t1={:>4} t2={:>5} t3={:>5} ({} ref files, {} lines)",
+                        rep.skill_id,
+                        rep.estimate.tier1_metadata_tokens,
+                        rep.estimate.tier2_body_tokens,
+                        rep.estimate.tier3_references_tokens,
+                        rep.reference_file_count,
+                        rep.estimate.body_lines
+                    );
+                }
+                if !summary.warnings.is_empty() {
+                    println!("warnings ({}):", summary.warnings.len());
+                    for w in &summary.warnings {
+                        println!("  - {w:?}");
+                    }
+                }
             }
             Ok(())
         }
