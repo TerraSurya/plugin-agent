@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
-use crate::model::{InjectionMode, LockEntry, ProjectLockfile, ProjectManifest, RiskTier};
+use crate::model::{
+    ComponentSelection, InjectionMode, LockEntry, ProjectLockfile, ProjectManifest, RiskTier,
+    UpstreamSpec,
+};
 use crate::sync::{SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
 
 pub const MANIFEST_REL_PATH: &str = ".plugin-agent/manifest.toml";
@@ -55,6 +58,264 @@ pub struct InjectionReport {
     pub skipped_conflicts: Vec<String>,
     pub excluded_overlay_paths: Vec<String>,
     pub updated_lockfile: ProjectLockfile,
+}
+
+/// Option B2 hybrid classification of a member folder relative to `primary_folder`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemberFolderKind {
+    /// Directory strictly inside `primary_folder`; scoped via `paths:` frontmatter globs.
+    MonorepoSubfolder { rel_glob: String },
+    /// Sibling or external directory synced as its own independent target.
+    ExternalTarget { root: PathBuf, is_git_repo: bool },
+}
+
+/// Per-target sync outcome produced by [`apply_multi_target_injection`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetSyncResult {
+    pub target_root: PathBuf,
+    pub is_primary: bool,
+    pub effective_scopes: Vec<String>,
+    pub report: InjectionReport,
+}
+
+/// Aggregated sync outcome across `primary_folder` and all external member targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiTargetInjectionReport {
+    pub dry_run: bool,
+    pub targets: Vec<TargetSyncResult>,
+}
+
+/// Normalizes `.` and `..` segments lexically without touching the filesystem.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !matches!(out.components().next_back(), Some(Component::RootDir)) {
+                    out.push(component.as_os_str());
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+fn resolve_for_comparison(primary: &Path, member: &Path) -> (PathBuf, PathBuf) {
+    if let (Ok(canon_primary), Ok(canon_member)) =
+        (fs::canonicalize(primary), fs::canonicalize(member))
+    {
+        return (canon_primary, canon_member);
+    }
+    (normalize_lexical(primary), normalize_lexical(member))
+}
+
+fn path_to_posix(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn dedup_trimmed_scopes(scopes: &[String], extra: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for raw in scopes.iter().chain(extra.iter()) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+/// Classifies member folders as either [`MemberFolderKind::MonorepoSubfolder`] (emitting a
+/// POSIX `<rel>/**` scope glob) or [`MemberFolderKind::ExternalTarget`].
+///
+/// Empty paths, paths resolving to `primary_folder`, and duplicates are skipped while
+/// preserving first-seen order. Prefers `fs::canonicalize` when both `primary_folder` and
+/// a member exist on disk, falling back to lexical normalization otherwise.
+pub fn classify_member_folders(
+    primary_folder: &Path,
+    member_folders: &[PathBuf],
+) -> Vec<(PathBuf, MemberFolderKind)> {
+    let mut out = Vec::new();
+    let mut seen_resolved = BTreeSet::new();
+
+    for member in member_folders {
+        if member.as_os_str().is_empty() {
+            continue;
+        }
+        let (resolved_primary, resolved_member) = resolve_for_comparison(primary_folder, member);
+        if resolved_member == resolved_primary {
+            continue;
+        }
+        if !seen_resolved.insert(resolved_member.clone()) {
+            continue;
+        }
+
+        if let Ok(rel) = resolved_member.strip_prefix(&resolved_primary) {
+            let rel_posix = path_to_posix(rel);
+            if !rel_posix.is_empty() {
+                out.push((
+                    member.to_path_buf(),
+                    MemberFolderKind::MonorepoSubfolder {
+                        rel_glob: format!("{rel_posix}/**"),
+                    },
+                ));
+                continue;
+            }
+        }
+
+        out.push((
+            member.to_path_buf(),
+            MemberFolderKind::ExternalTarget {
+                root: member.to_path_buf(),
+                is_git_repo: member.join(".git").exists(),
+            },
+        ));
+    }
+
+    out
+}
+
+/// Builds a schema-v1 [`ProjectManifest`].
+pub fn build_project_manifest(
+    token_budget: Option<usize>,
+    upstreams: Vec<UpstreamSpec>,
+    components: Vec<ComponentSelection>,
+) -> ProjectManifest {
+    ProjectManifest {
+        schema_version: 1,
+        token_budget,
+        upstreams,
+        components,
+    }
+}
+
+/// Applies (or previews when `dry_run = true`) a hybrid multi-folder sync across
+/// `primary_folder` and any external sibling member folders.
+///
+/// - Monorepo subfolders fold their `<rel>/**` globs into `primary_folder`'s effective scopes.
+/// - External sibling targets receive only `explicit_scopes` (monorepo globs do not leak).
+/// - `overlay_hashes_by_target` is keyed by `target_root.to_string_lossy().as_ref()` (with a
+///   lexically normalized path string fallback).
+/// - When `!dry_run`, updates `lock.json` (and `manifest.toml` when `manifest_template` is
+///   provided) for each target that has desired `TeamCommitted` entries or previously had any.
+pub fn apply_multi_target_injection(
+    primary_folder: &Path,
+    member_folders: &[PathBuf],
+    explicit_scopes: &[String],
+    base_desired: &[DesiredInjection],
+    overlay_hashes_by_target: &BTreeMap<String, BTreeMap<String, String>>,
+    manifest_template: Option<&ProjectManifest>,
+    dry_run: bool,
+) -> CoreResult<MultiTargetInjectionReport> {
+    let classified = classify_member_folders(primary_folder, member_folders);
+
+    let mut monorepo_globs = Vec::new();
+    let mut external_targets = Vec::new();
+    for (_raw, kind) in classified {
+        match kind {
+            MemberFolderKind::MonorepoSubfolder { rel_glob } => monorepo_globs.push(rel_glob),
+            MemberFolderKind::ExternalTarget { root, .. } => external_targets.push(root),
+        }
+    }
+
+    let primary_scopes = dedup_trimmed_scopes(explicit_scopes, &monorepo_globs);
+    let external_scopes = dedup_trimmed_scopes(explicit_scopes, &[]);
+
+    let mut target_specs = Vec::with_capacity(1 + external_targets.len());
+    target_specs.push((primary_folder.to_path_buf(), true, primary_scopes));
+    for root in external_targets {
+        target_specs.push((root, false, external_scopes.clone()));
+    }
+
+    let empty_overlay = BTreeMap::new();
+    let mut targets = Vec::with_capacity(target_specs.len());
+
+    for (target_root, is_primary, effective_scopes) in target_specs {
+        let target_desired: Vec<DesiredInjection> = base_desired
+            .iter()
+            .cloned()
+            .map(|mut item| {
+                item.scope_paths = effective_scopes.clone();
+                item
+            })
+            .collect();
+
+        let prev_lock = load_lockfile(&target_root)?;
+        let target_key = target_root.to_string_lossy();
+        let norm_key = normalize_lexical(&target_root);
+        let norm_key_str = norm_key.to_string_lossy();
+        let prev_overlay = overlay_hashes_by_target
+            .get(target_key.as_ref())
+            .or_else(|| overlay_hashes_by_target.get(norm_key_str.as_ref()))
+            .unwrap_or(&empty_overlay);
+
+        let report = apply_project_injection(
+            &target_root,
+            &prev_lock,
+            prev_overlay,
+            &target_desired,
+            dry_run,
+        )?;
+
+        if !dry_run {
+            let has_team_desired = target_desired
+                .iter()
+                .any(|d| d.mode == InjectionMode::TeamCommitted);
+            let had_team_prev = !prev_lock.entries.is_empty();
+            if has_team_desired || had_team_prev {
+                save_lockfile(&target_root, &report.updated_lockfile)?;
+                if let Some(tmpl) = manifest_template {
+                    let team_components: Vec<ComponentSelection> = tmpl
+                        .components
+                        .iter()
+                        .filter(|c| c.mode == InjectionMode::TeamCommitted)
+                        .cloned()
+                        .map(|mut c| {
+                            c.paths = effective_scopes.clone();
+                            c
+                        })
+                        .collect();
+                    let referenced_sources: BTreeSet<&str> = team_components
+                        .iter()
+                        .map(|c| c.source_id.as_str())
+                        .collect();
+                    let referenced_upstreams: Vec<UpstreamSpec> = tmpl
+                        .upstreams
+                        .iter()
+                        .filter(|u| referenced_sources.contains(u.id.as_str()))
+                        .cloned()
+                        .collect();
+                    let per_target_manifest = build_project_manifest(
+                        tmpl.token_budget,
+                        referenced_upstreams,
+                        team_components,
+                    );
+                    save_manifest(&target_root, &per_target_manifest)?;
+                }
+            }
+        }
+
+        targets.push(TargetSyncResult {
+            target_root,
+            is_primary,
+            effective_scopes,
+            report,
+        });
+    }
+
+    Ok(MultiTargetInjectionReport { dry_run, targets })
 }
 
 /// Inserts or updates a `paths:` block inside YAML frontmatter so member-folder
@@ -228,14 +489,46 @@ pub fn apply_project_injection(
         .into_iter()
         .collect();
 
-    if !dry_run && primary_folder.join(".git").is_dir() {
+    if !dry_run && resolve_git_info_exclude_path(primary_folder).is_some() {
         sync_git_info_exclude(primary_folder, &overlay_paths)?;
     }
 
-    // Build updated team lockfile (TeamCommitted entries only).
+    // Build updated team lockfile (TeamCommitted entries only), never recording
+    // un-written desired hashes for files skipped due to ConflictLocalModified.
+    let skipped_set: BTreeSet<&str> = skipped_conflicts.iter().map(String::as_str).collect();
+    let mut prev_team_by_path: BTreeMap<&str, (&LockEntry, &str)> = BTreeMap::new();
+    for entry in previous_lock.entries.values() {
+        for (rel, hash) in &entry.emitted_files {
+            prev_team_by_path.insert(rel.as_str(), (entry, hash.as_str()));
+        }
+    }
+
     let mut next_entries: BTreeMap<String, LockEntry> = BTreeMap::new();
+    let mut handled_paths: BTreeSet<String> = BTreeSet::new();
     for item in desired {
         if item.mode != InjectionMode::TeamCommitted {
+            continue;
+        }
+        if skipped_set.contains(item.target_rel_path.as_str()) {
+            if let Some((prev_entry, prev_hash)) =
+                prev_team_by_path.get(item.target_rel_path.as_str())
+            {
+                let entry = next_entries
+                    .entry(prev_entry.component_id.clone())
+                    .or_insert_with(|| LockEntry {
+                        component_id: prev_entry.component_id.clone(),
+                        source_id: prev_entry.source_id.clone(),
+                        source_url: prev_entry.source_url.clone(),
+                        commit_sha: prev_entry.commit_sha.clone(),
+                        content_hash: (*prev_hash).to_string(),
+                        risk_tier: prev_entry.risk_tier,
+                        emitted_files: BTreeMap::new(),
+                    });
+                entry
+                    .emitted_files
+                    .insert(item.target_rel_path.clone(), (*prev_hash).to_string());
+                handled_paths.insert(item.target_rel_path.clone());
+            }
             continue;
         }
         let hash = sha256_hex(&item.rendered_bytes());
@@ -253,6 +546,27 @@ pub fn apply_project_injection(
         entry
             .emitted_files
             .insert(item.target_rel_path.clone(), hash);
+        handled_paths.insert(item.target_rel_path.clone());
+    }
+
+    // Preserve previous lockfile hashes for removed TeamCommitted files skipped as conflicts.
+    for (rel, (prev_entry, prev_hash)) in prev_team_by_path {
+        if skipped_set.contains(rel) && !handled_paths.contains(rel) {
+            let entry = next_entries
+                .entry(prev_entry.component_id.clone())
+                .or_insert_with(|| LockEntry {
+                    component_id: prev_entry.component_id.clone(),
+                    source_id: prev_entry.source_id.clone(),
+                    source_url: prev_entry.source_url.clone(),
+                    commit_sha: prev_entry.commit_sha.clone(),
+                    content_hash: prev_hash.to_string(),
+                    risk_tier: prev_entry.risk_tier,
+                    emitted_files: BTreeMap::new(),
+                });
+            entry
+                .emitted_files
+                .insert(rel.to_string(), prev_hash.to_string());
+        }
     }
 
     let updated_lockfile = ProjectLockfile {
@@ -271,10 +585,53 @@ pub fn apply_project_injection(
     })
 }
 
-/// Idempotently updates the managed Local Overlay block in `<repo>/.git/info/exclude`,
-/// preserving all unrelated user entries.
+/// Resolves `<common-git-dir>/info/exclude` for both regular Git repos (`.git/` directory)
+/// and linked Git worktrees (`.git` file containing `gitdir:` and optional `commondir`).
+fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
+    let dot_git = repo_root.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git.join("info").join("exclude"));
+    }
+    if dot_git.is_file() {
+        let raw = fs::read_to_string(&dot_git).ok()?;
+        let gitdir_raw = raw.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("gitdir:")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+        let gitdir = {
+            let p = PathBuf::from(gitdir_raw);
+            if p.is_absolute() {
+                p
+            } else {
+                repo_root.join(p)
+            }
+        };
+        let common_dir = {
+            let commondir_file = gitdir.join("commondir");
+            if commondir_file.is_file() {
+                let common_raw = fs::read_to_string(&commondir_file).ok()?;
+                let trimmed = common_raw.trim();
+                let p = PathBuf::from(trimmed);
+                if p.is_absolute() { p } else { gitdir.join(p) }
+            } else {
+                gitdir
+            }
+        };
+        if common_dir.is_dir() {
+            return Some(common_dir.join("info").join("exclude"));
+        }
+    }
+    None
+}
+
+/// Idempotently updates the managed Local Overlay block in `<repo>/.git/info/exclude`
+/// (or the common git dir's `info/exclude` for linked Git worktrees), preserving all
+/// unrelated user entries.
 pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> CoreResult<PathBuf> {
-    let exclude_path = repo_root.join(".git").join("info").join("exclude");
+    let exclude_path = resolve_git_info_exclude_path(repo_root)
+        .unwrap_or_else(|| repo_root.join(".git").join("info").join("exclude"));
     let existing = if exclude_path.is_file() {
         fs::read_to_string(&exclude_path).map_err(|source| CoreError::Io {
             path: exclude_path.clone(),
@@ -518,5 +875,428 @@ mod tests {
         assert_eq!(kept, "user custom edit\n");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn classifies_monorepo_subfolders_and_external_targets() {
+        let base = temp_dir("pa_classify_test");
+        let primary = base.join("mono");
+        let web = primary.join("packages/web");
+        let sibling = base.join("sibling-repo");
+        fs::create_dir_all(&web).expect("mkdir web");
+        fs::create_dir_all(sibling.join(".git")).expect("mkdir sibling .git");
+        let worktree = base.join("wt-repo");
+        fs::create_dir_all(&worktree).expect("mkdir wt");
+        fs::write(worktree.join(".git"), "gitdir: ../mono/.git/worktrees/wt\n")
+            .expect("write .git file");
+
+        let members = vec![
+            PathBuf::new(),
+            primary.clone(),
+            primary.join("."),
+            web.clone(),
+            primary.join("packages/./web"),
+            sibling.clone(),
+            worktree.clone(),
+        ];
+
+        let classified = classify_member_folders(&primary, &members);
+        assert_eq!(classified.len(), 3);
+        assert_eq!(
+            classified[0],
+            (
+                web,
+                MemberFolderKind::MonorepoSubfolder {
+                    rel_glob: "packages/web/**".into(),
+                },
+            )
+        );
+        assert_eq!(
+            classified[1],
+            (
+                sibling.clone(),
+                MemberFolderKind::ExternalTarget {
+                    root: sibling,
+                    is_git_repo: true,
+                },
+            )
+        );
+        assert_eq!(
+            classified[2],
+            (
+                worktree.clone(),
+                MemberFolderKind::ExternalTarget {
+                    root: worktree,
+                    is_git_repo: true,
+                },
+            )
+        );
+
+        // Non-existent paths fall back to lexical normalization.
+        let virt_primary = Path::new("/virtual/workspace/mono");
+        let virt_members = vec![
+            PathBuf::from("/virtual/workspace/mono/packages/../packages/api"),
+            PathBuf::from("/virtual/workspace/mono/."),
+            PathBuf::from("/virtual/workspace/external-lib"),
+            PathBuf::from("/virtual/workspace/mono2"),
+        ];
+        let virt_classified = classify_member_folders(virt_primary, &virt_members);
+        assert_eq!(virt_classified.len(), 3);
+        assert_eq!(
+            virt_classified[0].1,
+            MemberFolderKind::MonorepoSubfolder {
+                rel_glob: "packages/api/**".into(),
+            }
+        );
+        assert_eq!(
+            virt_classified[1].1,
+            MemberFolderKind::ExternalTarget {
+                root: PathBuf::from("/virtual/workspace/external-lib"),
+                is_git_repo: false,
+            }
+        );
+        assert_eq!(
+            virt_classified[2].1,
+            MemberFolderKind::ExternalTarget {
+                root: PathBuf::from("/virtual/workspace/mono2"),
+                is_git_repo: false,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn applies_multi_target_injection_and_cleans_up_to_zero() {
+        use crate::model::{ComponentKind, ProviderKind};
+
+        let base = temp_dir("pa_multi_target_test");
+        let primary = base.join("mono");
+        let web = primary.join("packages/web");
+        let sibling = base.join("sibling");
+        fs::create_dir_all(primary.join(".git/info")).expect("mkdir primary .git/info");
+        fs::create_dir_all(&web).expect("mkdir web");
+        fs::create_dir_all(sibling.join(".git/info")).expect("mkdir sibling .git/info");
+        fs::write(primary.join(".git/info/exclude"), "*.log\n").expect("seed primary exclude");
+        fs::write(sibling.join(".git/info/exclude"), "*.tmp\n").expect("seed sibling exclude");
+
+        let members = vec![web.clone(), sibling.clone()];
+        let desired = vec![
+            DesiredInjection {
+                component_id: "team-skill".into(),
+                source_id: "ecc".into(),
+                source_url: "https://example.invalid/ecc".into(),
+                commit_sha: Some("abc123".into()),
+                risk_tier: RiskTier::Tier0Declarative,
+                mode: InjectionMode::TeamCommitted,
+                target_rel_path: ".agents/skills/team-skill/SKILL.md".into(),
+                content: b"---\nname: team-skill\ndescription: Team\n---\nTeam body\n".to_vec(),
+                scope_paths: vec![],
+            },
+            DesiredInjection {
+                component_id: "local-skill".into(),
+                source_id: "ecc".into(),
+                source_url: "https://example.invalid/ecc".into(),
+                commit_sha: Some("abc123".into()),
+                risk_tier: RiskTier::Tier0Declarative,
+                mode: InjectionMode::LocalOverlay,
+                target_rel_path: ".agents/skills/local-skill/SKILL.md".into(),
+                content: b"---\nname: local-skill\ndescription: Local\n---\nLocal body\n".to_vec(),
+                scope_paths: vec![],
+            },
+        ];
+
+        let manifest_tmpl = build_project_manifest(
+            Some(2000),
+            vec![
+                UpstreamSpec {
+                    id: "ecc".into(),
+                    provider: ProviderKind::Git,
+                    url: "https://example.invalid/ecc".into(),
+                    git_ref: Some("main".into()),
+                    risk_tier: RiskTier::Tier0Declarative,
+                    license: Some("MIT".into()),
+                },
+                UpstreamSpec {
+                    id: "unused".into(),
+                    provider: ProviderKind::Git,
+                    url: "https://example.invalid/unused".into(),
+                    git_ref: None,
+                    risk_tier: RiskTier::Tier0Declarative,
+                    license: None,
+                },
+            ],
+            vec![
+                ComponentSelection {
+                    id: "team-skill".into(),
+                    source_id: "ecc".into(),
+                    kind: ComponentKind::Skill,
+                    mode: InjectionMode::TeamCommitted,
+                    paths: vec![],
+                },
+                ComponentSelection {
+                    id: "local-skill".into(),
+                    source_id: "unused".into(),
+                    kind: ComponentKind::Skill,
+                    mode: InjectionMode::LocalOverlay,
+                    paths: vec![],
+                },
+            ],
+        );
+
+        let r1 = apply_multi_target_injection(
+            &primary,
+            &members,
+            &[],
+            &desired,
+            &BTreeMap::new(),
+            Some(&manifest_tmpl),
+            false,
+        )
+        .expect("initial multi-target apply");
+        assert_eq!(r1.targets.len(), 2);
+        assert!(r1.targets[0].is_primary);
+        assert_eq!(r1.targets[0].effective_scopes, vec!["packages/web/**"]);
+        assert!(!r1.targets[1].is_primary);
+        assert!(r1.targets[1].effective_scopes.is_empty());
+
+        // Primary has injected paths: frontmatter; sibling has clean frontmatter.
+        let primary_team =
+            fs::read_to_string(primary.join(".agents/skills/team-skill/SKILL.md")).expect("p team");
+        assert!(primary_team.contains("paths:\n  - \"packages/web/**\""));
+        let sibling_team =
+            fs::read_to_string(sibling.join(".agents/skills/team-skill/SKILL.md")).expect("s team");
+        assert!(!sibling_team.contains("paths:"));
+
+        // Both targets have manifest.toml, lock.json, and .git/info/exclude overlay block.
+        let primary_manifest = load_manifest(&primary).expect("load primary manifest");
+        assert_eq!(primary_manifest.components.len(), 1);
+        assert_eq!(
+            primary_manifest.components[0].paths,
+            vec!["packages/web/**"]
+        );
+        assert_eq!(primary_manifest.upstreams.len(), 1);
+        assert_eq!(primary_manifest.upstreams[0].id, "ecc");
+
+        let sibling_manifest = load_manifest(&sibling).expect("load sibling manifest");
+        assert_eq!(sibling_manifest.components.len(), 1);
+        assert!(sibling_manifest.components[0].paths.is_empty());
+        assert_eq!(sibling_manifest.upstreams.len(), 1);
+
+        let primary_lock = load_lockfile(&primary).expect("load primary lock");
+        assert!(primary_lock.entries.contains_key("team-skill"));
+        assert!(!primary_lock.entries.contains_key("local-skill"));
+        let sibling_lock = load_lockfile(&sibling).expect("load sibling lock");
+        assert!(sibling_lock.entries.contains_key("team-skill"));
+        assert!(!sibling_lock.entries.contains_key("local-skill"));
+
+        let primary_exclude =
+            fs::read_to_string(primary.join(".git/info/exclude")).expect("primary exclude");
+        assert!(primary_exclude.contains("*.log"));
+        assert!(primary_exclude.contains(".agents/skills/local-skill/SKILL.md"));
+        let sibling_exclude =
+            fs::read_to_string(sibling.join(".git/info/exclude")).expect("sibling exclude");
+        assert!(sibling_exclude.contains("*.tmp"));
+        assert!(sibling_exclude.contains(".agents/skills/local-skill/SKILL.md"));
+
+        // Collect overlay hashes per target to simulate local state on re-sync to zero.
+        let mut overlay_by_target = BTreeMap::new();
+        for t in &r1.targets {
+            let mut local_with_scope = desired[1].clone();
+            local_with_scope.scope_paths = t.effective_scopes.clone();
+            let hashes = BTreeMap::from([(
+                local_with_scope.target_rel_path.clone(),
+                sha256_hex(&local_with_scope.rendered_bytes()),
+            )]);
+            overlay_by_target.insert(t.target_root.to_string_lossy().into_owned(), hashes);
+        }
+
+        let empty_manifest = build_project_manifest(Some(2000), vec![], vec![]);
+        let r2 = apply_multi_target_injection(
+            &primary,
+            &members,
+            &[],
+            &[],
+            &overlay_by_target,
+            Some(&empty_manifest),
+            false,
+        )
+        .expect("cleanup multi-target apply");
+        assert_eq!(r2.targets.len(), 2);
+
+        for target in [&primary, &sibling] {
+            assert!(!target.join(".agents/skills/team-skill/SKILL.md").exists());
+            assert!(!target.join(".agents/skills/local-skill/SKILL.md").exists());
+
+            let lock = load_lockfile(target).expect("lock after cleanup");
+            assert!(lock.entries.is_empty());
+
+            let manifest = load_manifest(target).expect("manifest after cleanup");
+            assert!(manifest.components.is_empty());
+            assert!(manifest.upstreams.is_empty());
+
+            let exclude = fs::read_to_string(target.join(".git/info/exclude"))
+                .expect("exclude after cleanup");
+            assert!(!exclude.contains(EXCLUDE_BEGIN));
+            assert!(!exclude.contains("local-skill"));
+        }
+        assert!(
+            fs::read_to_string(primary.join(".git/info/exclude"))
+                .expect("p exc")
+                .contains("*.log")
+        );
+        assert!(
+            fs::read_to_string(sibling.join(".git/info/exclude"))
+                .expect("s exc")
+                .contains("*.tmp")
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn team_conflict_preserves_lockfile_and_omits_untracked_preexisting_file() {
+        let root = temp_dir("pa_team_conflict_lock");
+        let rel = ".agents/skills/team-skill/SKILL.md";
+        let full = root.join(rel);
+        fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+        fs::write(&full, "pre-existing user file\n").expect("seed");
+
+        let desired = vec![DesiredInjection {
+            component_id: "team-skill".into(),
+            source_id: "ecc".into(),
+            source_url: "https://example.invalid/ecc".into(),
+            commit_sha: Some("bbb222".into()),
+            risk_tier: RiskTier::Tier0Declarative,
+            mode: InjectionMode::TeamCommitted,
+            target_rel_path: rel.into(),
+            content: b"---\nname: team-skill\ndescription: New\n---\nBody\n".to_vec(),
+            scope_paths: vec![],
+        }];
+
+        // Untracked pre-existing file conflicts and must NOT be recorded in lockfile.
+        let r_untracked = apply_project_injection(
+            &root,
+            &ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &desired,
+            false,
+        )
+        .expect("apply untracked conflict");
+        assert_eq!(r_untracked.skipped_conflicts, vec![rel.to_string()]);
+        assert!(r_untracked.updated_lockfile.entries.is_empty());
+        assert_eq!(
+            fs::read_to_string(&full).expect("read"),
+            "pre-existing user file\n"
+        );
+
+        // Tracked file edited locally preserves its previous hash on update conflict and removal-to-zero.
+        let v1_bytes = b"---\nname: team-skill\ndescription: v1\n---\nV1\n";
+        let v1_hash = sha256_hex(v1_bytes);
+        let prev_lock = ProjectLockfile {
+            schema_version: 1,
+            entries: BTreeMap::from([(
+                "team-skill".into(),
+                LockEntry {
+                    component_id: "team-skill".into(),
+                    source_id: "ecc".into(),
+                    source_url: "https://example.invalid/ecc".into(),
+                    commit_sha: Some("aaa111".into()),
+                    content_hash: v1_hash.clone(),
+                    risk_tier: RiskTier::Tier0Declarative,
+                    emitted_files: BTreeMap::from([(rel.into(), v1_hash.clone())]),
+                },
+            )]),
+        };
+        let r_update =
+            apply_project_injection(&root, &prev_lock, &BTreeMap::new(), &desired, false)
+                .expect("apply update conflict");
+        assert_eq!(r_update.skipped_conflicts, vec![rel.to_string()]);
+        assert_eq!(
+            r_update.updated_lockfile.entries["team-skill"].emitted_files[rel],
+            v1_hash
+        );
+        assert_eq!(
+            r_update.updated_lockfile.entries["team-skill"]
+                .commit_sha
+                .as_deref(),
+            Some("aaa111")
+        );
+
+        let r_remove = apply_project_injection(&root, &prev_lock, &BTreeMap::new(), &[], false)
+            .expect("apply remove conflict");
+        assert_eq!(r_remove.skipped_conflicts, vec![rel.to_string()]);
+        assert_eq!(
+            r_remove.updated_lockfile.entries["team-skill"].emitted_files[rel],
+            v1_hash
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn updates_and_cleans_info_exclude_for_linked_git_worktree() {
+        let base = temp_dir("pa_worktree_exclude");
+        let main_git = base.join("main-repo/.git");
+        let wt_gitdir = main_git.join("worktrees/wt");
+        let wt_root = base.join("wt");
+        fs::create_dir_all(main_git.join("info")).expect("mkdir common info");
+        fs::create_dir_all(&wt_gitdir).expect("mkdir wt gitdir");
+        fs::create_dir_all(&wt_root).expect("mkdir wt root");
+        fs::write(main_git.join("info/exclude"), "*.log\n").expect("seed exclude");
+        fs::write(wt_gitdir.join("commondir"), "../..\n").expect("write commondir");
+        fs::write(
+            wt_root.join(".git"),
+            "gitdir: ../main-repo/.git/worktrees/wt\n",
+        )
+        .expect("write .git file");
+
+        let desired = vec![DesiredInjection {
+            component_id: "local-skill".into(),
+            source_id: "ecc".into(),
+            source_url: "https://example.invalid/ecc".into(),
+            commit_sha: Some("aaa111".into()),
+            risk_tier: RiskTier::Tier0Declarative,
+            mode: InjectionMode::LocalOverlay,
+            target_rel_path: ".agents/skills/local-skill/SKILL.md".into(),
+            content: b"---\nname: local-skill\ndescription: Local\n---\nBody\n".to_vec(),
+            scope_paths: vec![],
+        }];
+
+        let _ = apply_project_injection(
+            &wt_root,
+            &ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &desired,
+            false,
+        )
+        .expect("apply wt overlay");
+
+        let exclude_after =
+            fs::read_to_string(main_git.join("info/exclude")).expect("read common exclude");
+        assert!(exclude_after.contains("*.log"));
+        assert!(exclude_after.contains(EXCLUDE_BEGIN));
+        assert!(exclude_after.contains(".agents/skills/local-skill/SKILL.md"));
+
+        let overlay_hashes = BTreeMap::from([(
+            ".agents/skills/local-skill/SKILL.md".into(),
+            sha256_hex(&desired[0].rendered_bytes()),
+        )]);
+        let _ = apply_project_injection(
+            &wt_root,
+            &ProjectLockfile::default(),
+            &overlay_hashes,
+            &[],
+            false,
+        )
+        .expect("cleanup wt overlay");
+
+        let exclude_cleaned =
+            fs::read_to_string(main_git.join("info/exclude")).expect("read cleaned exclude");
+        assert!(exclude_cleaned.contains("*.log"));
+        assert!(!exclude_cleaned.contains(EXCLUDE_BEGIN));
+        assert!(!exclude_cleaned.contains("local-skill"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

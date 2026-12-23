@@ -1986,7 +1986,7 @@ dependencies = [
 
 [[package]]
 name = "pa-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "pa-core",
  "serde",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "pa-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "pa-adapters",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "pa-cockpit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "pa-adapters",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "pa-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

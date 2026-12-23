@@ -102,7 +102,7 @@ pub fn load_config(path: &Path) -> Option<CockpitConfig> {
     toml::from_str(&content).ok()
 }
 
-/// Atomically writes `cfg` as pretty TOML (`<file>.tmp` then rename into `path`).
+/// Atomically writes `cfg` as pretty TOML (`<file>.<pid>.tmp` then rename into `path`).
 pub fn save_config(path: &Path, cfg: &CockpitConfig) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -114,12 +114,20 @@ pub fn save_config(path: &Path, cfg: &CockpitConfig) -> io::Result<()> {
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
 
     let tmp_name = format!(
-        "{}.tmp",
+        "{}.{}.tmp",
         path.file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| String::from("cockpit.toml"))
+            .unwrap_or_else(|| String::from("cockpit.toml")),
+        std::process::id()
     );
     let tmp_path = path.with_file_name(tmp_name);
-    fs::write(&tmp_path, encoded)?;
-    fs::rename(&tmp_path, path)
+    if let Err(err) = fs::write(&tmp_path, encoded) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }

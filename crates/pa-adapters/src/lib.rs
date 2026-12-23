@@ -15,6 +15,6 @@ pub use git::{
 pub use local::LocalPluginsSource;
 pub use platform::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, OpenCodeAdapter, PlatformAdapter,
-    adapter_for,
+    adapter_for, collect_component_emitted_files, sanitize_component_slug,
 };
 pub use source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
