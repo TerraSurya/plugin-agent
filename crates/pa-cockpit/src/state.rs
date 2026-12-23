@@ -13,9 +13,12 @@ use pa_adapters::{
 };
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, DesiredInjection, GraphPreview, InjectionMode,
-    InjectionReport, PlatformTarget, RiskTier, apply_project_injection, estimate_skill_dir_tokens,
-    estimate_text_tokens, load_lockfile, save_lockfile, summarize_budget,
+    InjectionReport, PlatformTarget, ProviderKind, RiskTier, apply_project_injection,
+    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, save_lockfile,
+    summarize_budget,
 };
+
+use crate::config::{self, CONFIG_SCHEMA_VERSION, CockpitConfig, PersistedProject, SourceConfig};
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 20_000;
 pub const CATALOG_SEARCH_ID: &str = "pa-catalog-search";
@@ -79,6 +82,7 @@ pub struct ProjectEntry {
     pub target_platform: PlatformTarget,
     pub selected_ids: BTreeSet<String>,
     pub budget_limit: usize,
+    pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
     pub last_report: Option<InjectionReport>,
 }
 
@@ -94,7 +98,43 @@ impl ProjectEntry {
             target_platform: PlatformTarget::Antigravity,
             selected_ids: BTreeSet::new(),
             budget_limit: DEFAULT_CONTEXT_LIMIT,
+            overlay_hashes: BTreeMap::new(),
             last_report: None,
+        }
+    }
+
+    fn from_persisted(p: PersistedProject) -> Self {
+        Self {
+            name: p.name,
+            pinned: p.pinned,
+            primary_folder: p.primary_folder,
+            member_folders: p.member_folders,
+            scope_glob: p.scope_glob,
+            injection_mode: p.injection_mode,
+            target_platform: p.target_platform,
+            selected_ids: p.selected_ids,
+            budget_limit: if p.budget_limit == 0 {
+                DEFAULT_CONTEXT_LIMIT
+            } else {
+                p.budget_limit
+            },
+            overlay_hashes: p.overlay_hashes,
+            last_report: None,
+        }
+    }
+
+    fn to_persisted(&self) -> PersistedProject {
+        PersistedProject {
+            name: self.name.clone(),
+            pinned: self.pinned,
+            primary_folder: self.primary_folder.clone(),
+            member_folders: self.member_folders.clone(),
+            scope_glob: self.scope_glob.clone(),
+            injection_mode: self.injection_mode,
+            target_platform: self.target_platform,
+            selected_ids: self.selected_ids.clone(),
+            budget_limit: self.budget_limit,
+            overlay_hashes: self.overlay_hashes.clone(),
         }
     }
 }
@@ -127,6 +167,7 @@ pub enum Message {
     NavigateBack,
     NavigateForward,
     SelectProject(usize),
+    QuickAddToProject(usize),
     OpenProjectSub(usize, MainView),
     ToggleSidebar,
     TogglePinnedSection,
@@ -156,10 +197,13 @@ pub enum Message {
 
     // Catalog & Inspector
     SearchChanged(String),
+    ToggleCatalogFilter,
+    SetKindFilter(Option<ComponentKind>),
     SourcePathChanged(String),
     ReloadSource,
     InspectComponent(String),
     CloseInspector,
+    CopyComponentId(String),
     RequestToggleComponent(String),
     ApproveTier1(String),
     ApproveTier2(String),
@@ -193,6 +237,9 @@ pub enum Message {
 
 #[derive(Debug)]
 pub struct Cockpit {
+    pub config_path: Option<PathBuf>,
+    pub sources: Vec<SourceConfig>,
+
     pub view: MainView,
     pub nav_back: Vec<MainView>,
     pub nav_forward: Vec<MainView>,
@@ -205,6 +252,8 @@ pub struct Cockpit {
 
     pub source_path: String,
     pub search_query: String,
+    pub catalog_filter_open: bool,
+    pub kind_filter: Option<ComponentKind>,
     pub index: Option<UpstreamIndex>,
     pub inspected_id: Option<String>,
     pub catalog_expanded: bool,
@@ -240,25 +289,118 @@ pub struct Cockpit {
     pub status_message: String,
 }
 
+fn default_sources() -> Vec<SourceConfig> {
+    let mut sources = vec![SourceConfig {
+        id: String::from("ecc"),
+        provider: ProviderKind::Git,
+        location: DEFAULT_ECC_REPO_URL.to_string(),
+        git_ref: Some(String::from("main")),
+        enabled: true,
+        pinned_sha: None,
+    }];
+    if Path::new("plugins").is_dir() {
+        sources.push(SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: String::from("plugins"),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        });
+    }
+    sources
+}
+
+fn first_local_source_path(sources: &[SourceConfig]) -> String {
+    sources
+        .iter()
+        .find(|s| s.enabled && s.provider == ProviderKind::Local)
+        .map(|s| s.location.clone())
+        .unwrap_or_else(|| String::from("plugins"))
+}
+
 impl Cockpit {
     pub fn boot() -> Self {
-        let mut p_main = ProjectEntry::new("plugin-agent", ".", true);
-        p_main.member_folders = vec!["antigravity".into(), "codex".into()];
-        let p_dwlux = ProjectEntry::new("dwlux", "~/Workspace/projects/dwlux", true);
-        let p_plc = ProjectEntry::new("openplc-factoryio", "plugins/openplc-factoryio", false);
+        Self::boot_with_config_path(config::default_config_path())
+    }
+
+    pub fn boot_with_config_path(config_path: Option<PathBuf>) -> Self {
+        let loaded = config_path.as_deref().and_then(config::load_config);
+
+        let (
+            sources,
+            projects,
+            active_project_idx,
+            sidebar_collapsed,
+            default_mode,
+            prompt_tier1,
+            include_tier3,
+            conflict_ask,
+            default_budget_limit,
+        ) = if let Some(cfg) = loaded {
+            let sources = if cfg.sources.is_empty() {
+                default_sources()
+            } else {
+                cfg.sources
+            };
+            let projects: Vec<ProjectEntry> = cfg
+                .projects
+                .into_iter()
+                .map(ProjectEntry::from_persisted)
+                .collect();
+            let active_project_idx = if projects.is_empty() {
+                0
+            } else {
+                cfg.active_project_idx.min(projects.len() - 1)
+            };
+            let default_budget_limit = if cfg.default_budget_limit == 0 {
+                DEFAULT_CONTEXT_LIMIT
+            } else {
+                cfg.default_budget_limit
+            };
+            (
+                sources,
+                projects,
+                active_project_idx,
+                cfg.sidebar_collapsed,
+                cfg.default_mode,
+                cfg.prompt_tier1,
+                cfg.include_tier3,
+                cfg.conflict_ask,
+                default_budget_limit,
+            )
+        } else {
+            (
+                default_sources(),
+                Vec::new(),
+                0,
+                false,
+                InjectionMode::TeamCommitted,
+                true,
+                false,
+                true,
+                DEFAULT_CONTEXT_LIMIT,
+            )
+        };
+
+        let source_path = first_local_source_path(&sources);
 
         let mut app = Self {
+            config_path,
+            sources,
             view: MainView::PluginsCatalog,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             overlay: OverlayModal::None,
-            sidebar_collapsed: false,
+            sidebar_collapsed,
             pinned_expanded: true,
             projects_expanded: true,
             sources_expanded: true,
             hovered_project: None,
-            source_path: String::from("plugins"),
+            source_path,
             search_query: String::new(),
+            catalog_filter_open: false,
+            kind_filter: None,
             index: None,
             inspected_id: None,
             catalog_expanded: false,
@@ -266,34 +408,83 @@ impl Cockpit {
             acc_agents_open: false,
             acc_mcp_open: false,
             acc_hooks_open: false,
-            projects: vec![p_main, p_dwlux, p_plc],
-            active_project_idx: 0,
+            projects,
+            active_project_idx,
             expanded_breakdown: Some(BreakdownCategory::Rules),
             create_tab: CreateProjectTab::LocalMachine,
             draft_folder_input: String::new(),
             draft_folders: Vec::new(),
             member_input: String::new(),
             settings_search: String::new(),
-            default_mode: InjectionMode::TeamCommitted,
-            prompt_tier1: true,
-            include_tier3: false,
-            conflict_ask: true,
-            budget_limit_input: DEFAULT_CONTEXT_LIMIT.to_string(),
+            default_mode,
+            prompt_tier1,
+            include_tier3,
+            conflict_ask,
+            budget_limit_input: default_budget_limit.to_string(),
             status_message: format!("Ready · ECC upstream: {DEFAULT_ECC_REPO_URL}"),
         };
         app.reload_source_index();
-        // Pre-select a safe declarative skill if available so the initial Project Workspace preview feels alive.
-        if let Some(first_skill) = app.index.as_ref().and_then(|idx| {
-            idx.components
-                .iter()
-                .find(|c| {
-                    c.kind == ComponentKind::Skill && c.risk_tier == RiskTier::Tier0Declarative
-                })
-                .map(|c| c.id.clone())
-        }) {
-            app.projects[0].selected_ids.insert(first_skill);
-        }
         app
+    }
+
+    pub fn to_config(&self) -> CockpitConfig {
+        let active_project_idx = if self.projects.is_empty() {
+            0
+        } else {
+            self.active_project_idx.min(self.projects.len() - 1)
+        };
+        let default_budget_limit = self
+            .budget_limit_input
+            .trim()
+            .parse::<usize>()
+            .map(|n| n.max(500))
+            .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+        CockpitConfig {
+            schema_version: CONFIG_SCHEMA_VERSION,
+            sources: self.sources.clone(),
+            projects: self
+                .projects
+                .iter()
+                .map(ProjectEntry::to_persisted)
+                .collect(),
+            active_project_idx,
+            sidebar_collapsed: self.sidebar_collapsed,
+            default_mode: self.default_mode,
+            prompt_tier1: self.prompt_tier1,
+            include_tier3: self.include_tier3,
+            conflict_ask: self.conflict_ask,
+            default_budget_limit,
+        }
+    }
+
+    pub fn persist(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        if let Err(err) = config::save_config(&path, &self.to_config()) {
+            self.status_message = format!("Failed to save config: {err}");
+        }
+    }
+
+    fn sync_local_source_path(&mut self) {
+        let trimmed = self.source_path.trim().to_string();
+        if let Some(local) = self
+            .sources
+            .iter_mut()
+            .find(|s| s.id == "local" && s.provider == ProviderKind::Local)
+        {
+            local.location = trimmed;
+            local.enabled = !local.location.is_empty();
+        } else if !trimmed.is_empty() {
+            self.sources.push(SourceConfig {
+                id: String::from("local"),
+                provider: ProviderKind::Local,
+                location: trimmed,
+                git_ref: None,
+                enabled: true,
+                pinned_sha: None,
+            });
+        }
     }
 
     pub fn active_project(&self) -> Option<&ProjectEntry> {
@@ -305,7 +496,7 @@ impl Cockpit {
     }
 
     pub fn reload_source_index(&mut self) {
-        let root = PathBuf::from(self.source_path.trim());
+        let root = config::expand_tilde(self.source_path.trim());
         let sha = resolve_head_sha(&root).ok();
         match index_upstream_tree("local", &self.source_path, "main", sha, &root) {
             Ok(idx) => {
@@ -334,9 +525,17 @@ impl Cockpit {
             .components
             .iter()
             .filter(|c| {
-                q.is_empty()
-                    || c.id.to_ascii_lowercase().contains(&q)
-                    || c.description.to_ascii_lowercase().contains(&q)
+                let kind_match = match self.kind_filter {
+                    None => true,
+                    Some(ComponentKind::Hook | ComponentKind::Command) => {
+                        matches!(c.kind, ComponentKind::Hook | ComponentKind::Command)
+                    }
+                    Some(kind) => c.kind == kind,
+                };
+                kind_match
+                    && (q.is_empty()
+                        || c.id.to_ascii_lowercase().contains(&q)
+                        || c.description.to_ascii_lowercase().contains(&q))
             })
             .collect()
     }
@@ -381,7 +580,7 @@ impl Cockpit {
             .map(|p| p.resolved_order.iter().cloned().collect())
             .unwrap_or_else(|| project.selected_ids.clone());
 
-        let src_root = Path::new(self.source_path.trim());
+        let src_root = config::expand_tilde(self.source_path.trim());
         let mut estimates = Vec::new();
         let mut extra_warnings = Vec::new();
 
@@ -476,8 +675,8 @@ impl Cockpit {
             return;
         }
 
-        let project_path = PathBuf::from(project.primary_folder.trim());
-        let src_root = PathBuf::from(self.source_path.trim());
+        let project_path = config::expand_tilde(project.primary_folder.trim());
+        let src_root = config::expand_tilde(self.source_path.trim());
         let adapter = adapter_for(project.target_platform);
         let scope_paths: Vec<String> = project
             .scope_glob
@@ -568,6 +767,7 @@ impl Cockpit {
             }
         }
         self.inspected_id = Some(id.to_string());
+        self.persist();
     }
 
     fn navigate_to(&mut self, next: MainView) {
@@ -608,6 +808,14 @@ impl Cockpit {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
                     self.navigate_to(MainView::ProjectOverview);
+                    self.persist();
+                }
+            }
+            Message::QuickAddToProject(idx) => {
+                if idx < self.projects.len() {
+                    self.active_project_idx = idx;
+                    self.navigate_to(MainView::PluginsCatalog);
+                    self.persist();
                 }
             }
             Message::OpenProjectSub(idx, sub) => {
@@ -617,9 +825,13 @@ impl Cockpit {
                     if sub == MainView::DiffAndSync {
                         self.run_injection(true);
                     }
+                    self.persist();
                 }
             }
-            Message::ToggleSidebar => self.sidebar_collapsed = !self.sidebar_collapsed,
+            Message::ToggleSidebar => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+                self.persist();
+            }
             Message::TogglePinnedSection => self.pinned_expanded = !self.pinned_expanded,
             Message::ToggleProjectsSection => self.projects_expanded = !self.projects_expanded,
             Message::ToggleSourcesSection => self.sources_expanded = !self.sources_expanded,
@@ -634,6 +846,7 @@ impl Cockpit {
                     self.status_message = format!("{state} project '{}'", p.name);
                 }
                 self.overlay = OverlayModal::None;
+                self.persist();
             }
             Message::CopyProjectName(idx) => {
                 if let Some(p) = self.projects.get(idx) {
@@ -644,9 +857,9 @@ impl Cockpit {
             }
             Message::OpenFileManager(idx) => {
                 if let Some(p) = self.projects.get(idx) {
-                    let path = p.primary_folder.clone();
+                    let path = config::expand_tilde(p.primary_folder.trim());
                     let _ = Command::new("xdg-open").arg(&path).spawn();
-                    self.status_message = format!("Opening {path} in file manager");
+                    self.status_message = format!("Opening {} in file manager", path.display());
                 }
                 self.overlay = OverlayModal::None;
             }
@@ -662,6 +875,7 @@ impl Cockpit {
                         self.active_project_idx = self.projects.len() - 1;
                     }
                     if self.projects.is_empty() {
+                        self.active_project_idx = 0;
                         self.view = MainView::PluginsCatalog;
                     }
                     self.status_message = format!(
@@ -670,6 +884,7 @@ impl Cockpit {
                     );
                 }
                 self.overlay = OverlayModal::None;
+                self.persist();
             }
             Message::CloseOverlay => self.overlay = OverlayModal::None,
             Message::DismissTop => {
@@ -705,6 +920,7 @@ impl Cockpit {
                     && idx < self.projects.len()
                 {
                     self.active_project_idx = idx;
+                    self.persist();
                 }
                 self.overlay = OverlayModal::Settings(sec);
             }
@@ -718,8 +934,11 @@ impl Cockpit {
             Message::DraftFolderInputChanged(v) => self.draft_folder_input = v,
             Message::PickDraftFolderNative => {
                 if let Some(dir) = pick_folder_native() {
-                    if !self.draft_folders.contains(&dir) {
-                        self.draft_folders.push(dir);
+                    let expanded = config::expand_tilde(dir.trim())
+                        .to_string_lossy()
+                        .into_owned();
+                    if !self.draft_folders.contains(&expanded) {
+                        self.draft_folders.push(expanded);
                     }
                 } else {
                     self.status_message =
@@ -728,9 +947,12 @@ impl Cockpit {
             }
             Message::AddDraftFolderFromInput => {
                 let t = self.draft_folder_input.trim();
-                if !t.is_empty() && !self.draft_folders.iter().any(|f| f == t) {
-                    self.draft_folders.push(t.to_string());
-                    self.draft_folder_input.clear();
+                if !t.is_empty() {
+                    let expanded = config::expand_tilde(t).to_string_lossy().into_owned();
+                    if !self.draft_folders.iter().any(|f| f == &expanded) {
+                        self.draft_folders.push(expanded);
+                        self.draft_folder_input.clear();
+                    }
                 }
             }
             Message::RemoveDraftFolder(idx) => {
@@ -739,7 +961,10 @@ impl Cockpit {
                 }
             }
             Message::ConfirmCreateProject => {
-                if let Some(primary) = self.draft_folders.first().cloned() {
+                if let Some(raw_primary) = self.draft_folders.first().cloned() {
+                    let primary = config::expand_tilde(raw_primary.trim())
+                        .to_string_lossy()
+                        .into_owned();
                     let name = Path::new(&primary)
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -748,25 +973,63 @@ impl Cockpit {
                         .to_string();
                     let mut entry = ProjectEntry::new(&name, primary, false);
                     entry.injection_mode = self.default_mode;
-                    entry.member_folders = self.draft_folders.iter().skip(1).cloned().collect();
+                    entry.member_folders = self
+                        .draft_folders
+                        .iter()
+                        .skip(1)
+                        .map(|f| {
+                            config::expand_tilde(f.trim())
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect();
                     entry.budget_limit = self
                         .budget_limit_input
                         .trim()
                         .parse::<usize>()
+                        .map(|n| n.max(500))
                         .unwrap_or(DEFAULT_CONTEXT_LIMIT);
                     self.projects.push(entry);
                     self.active_project_idx = self.projects.len() - 1;
                     self.view = MainView::ProjectOverview;
                     self.status_message = format!("Created project '{name}'");
+                    self.persist();
                 }
                 self.overlay = OverlayModal::None;
             }
             Message::SearchChanged(v) => self.search_query = v,
-            Message::SourcePathChanged(v) => self.source_path = v,
-            Message::ReloadSource => self.reload_source_index(),
+            Message::ToggleCatalogFilter => {
+                self.catalog_filter_open = !self.catalog_filter_open;
+            }
+            Message::SetKindFilter(kind) => {
+                self.kind_filter = kind;
+            }
+            Message::SourcePathChanged(v) => {
+                self.source_path = v;
+                self.sync_local_source_path();
+                self.persist();
+            }
+            Message::ReloadSource => {
+                self.sync_local_source_path();
+                self.reload_source_index();
+                self.persist();
+            }
             Message::InspectComponent(id) => self.inspected_id = Some(id),
             Message::CloseInspector => self.inspected_id = None,
+            Message::CopyComponentId(id) => {
+                copy_to_clipboard(&id);
+                self.status_message = format!("Copied component ID '{id}'");
+            }
             Message::RequestToggleComponent(id) => {
+                if self.projects.is_empty() {
+                    self.status_message =
+                        String::from("Create a project before injecting components.");
+                    self.create_tab = CreateProjectTab::LocalMachine;
+                    self.draft_folders.clear();
+                    self.draft_folder_input.clear();
+                    self.overlay = OverlayModal::CreateProject;
+                    return Task::none();
+                }
                 let already_selected = self
                     .active_project()
                     .is_some_and(|p| p.selected_ids.contains(&id));
@@ -803,14 +1066,19 @@ impl Cockpit {
                 if let Some(p) = self.active_project_mut() {
                     p.name = v;
                 }
+                self.persist();
             }
             Message::PickAddMemberFolderNative => {
                 if let Some(dir) = pick_folder_native() {
+                    let expanded = config::expand_tilde(dir.trim())
+                        .to_string_lossy()
+                        .into_owned();
                     if let Some(p) = self.active_project_mut()
-                        && !p.member_folders.contains(&dir)
+                        && !p.member_folders.contains(&expanded)
                     {
-                        p.member_folders.push(dir);
+                        p.member_folders.push(expanded);
                     }
+                    self.persist();
                 } else {
                     self.status_message =
                         String::from("No OS picker found — type a path and click Add.");
@@ -818,14 +1086,16 @@ impl Cockpit {
             }
             Message::MemberInputChanged(v) => self.member_input = v,
             Message::AddMemberFolder => {
-                let t = self.member_input.trim().to_string();
+                let t = self.member_input.trim();
                 if !t.is_empty() {
+                    let expanded = config::expand_tilde(t).to_string_lossy().into_owned();
                     if let Some(p) = self.active_project_mut()
-                        && !p.member_folders.contains(&t)
+                        && !p.member_folders.contains(&expanded)
                     {
-                        p.member_folders.push(t);
+                        p.member_folders.push(expanded);
                     }
                     self.member_input.clear();
+                    self.persist();
                 }
             }
             Message::RemoveMemberFolder(idx) => {
@@ -834,21 +1104,25 @@ impl Cockpit {
                 {
                     p.member_folders.remove(idx);
                 }
+                self.persist();
             }
             Message::ScopeGlobChanged(v) => {
                 if let Some(p) = self.active_project_mut() {
                     p.scope_glob = v;
                 }
+                self.persist();
             }
             Message::SelectPlatform(t) => {
                 if let Some(p) = self.active_project_mut() {
                     p.target_platform = t;
                 }
+                self.persist();
             }
             Message::SelectMode(m) => {
                 if let Some(p) = self.active_project_mut() {
                     p.injection_mode = m;
                 }
+                self.persist();
             }
             Message::ToggleBreakdown(cat) => {
                 self.expanded_breakdown = if self.expanded_breakdown == Some(cat) {
@@ -860,10 +1134,22 @@ impl Cockpit {
             Message::ComputeDryRun => self.run_injection(true),
             Message::ApplySync => self.run_injection(false),
             Message::SettingsSearchChanged(v) => self.settings_search = v,
-            Message::SetDefaultMode(m) => self.default_mode = m,
-            Message::ToggleTier1Prompt => self.prompt_tier1 = !self.prompt_tier1,
-            Message::ToggleIncludeTier3 => self.include_tier3 = !self.include_tier3,
-            Message::SetConflictPolicyAsk(v) => self.conflict_ask = v,
+            Message::SetDefaultMode(m) => {
+                self.default_mode = m;
+                self.persist();
+            }
+            Message::ToggleTier1Prompt => {
+                self.prompt_tier1 = !self.prompt_tier1;
+                self.persist();
+            }
+            Message::ToggleIncludeTier3 => {
+                self.include_tier3 = !self.include_tier3;
+                self.persist();
+            }
+            Message::SetConflictPolicyAsk(v) => {
+                self.conflict_ask = v;
+                self.persist();
+            }
             Message::BudgetLimitChanged(v) => {
                 self.budget_limit_input = v.clone();
                 if let Ok(limit) = v.trim().parse::<usize>()
@@ -871,6 +1157,7 @@ impl Cockpit {
                 {
                     p.budget_limit = limit.max(500);
                 }
+                self.persist();
             }
         }
         Task::none()

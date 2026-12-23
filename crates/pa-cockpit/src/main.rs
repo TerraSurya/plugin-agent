@@ -1,3 +1,4 @@
+mod config;
 mod controls;
 mod icons;
 mod state;
@@ -94,17 +95,140 @@ fn view(app: &Cockpit) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
+    use pa_adapters::{DiscoveredComponent, UpstreamIndex};
+    use pa_core::{ComponentKind, ProviderKind, RiskTier};
+
+    use crate::config::{expand_tilde, load_config};
     use crate::state::{
         BreakdownCategory, Cockpit, CreateProjectTab, MainView, Message, OverlayModal,
         SettingsSection,
     };
 
+    struct TempConfigGuard {
+        path: PathBuf,
+    }
+
+    impl TempConfigGuard {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "pa-cockpit-test-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            Self {
+                path: dir.join("cockpit.toml"),
+            }
+        }
+    }
+
+    impl Drop for TempConfigGuard {
+        fn drop(&mut self) {
+            if let Some(parent) = self.path.parent() {
+                let _ = fs::remove_dir_all(parent);
+            }
+        }
+    }
+
+    #[test]
+    fn expands_tilde_paths() {
+        let home = std::env::var("HOME").expect("HOME env");
+        assert_eq!(expand_tilde("~"), PathBuf::from(&home));
+        assert_eq!(
+            expand_tilde("~/projects/demo"),
+            PathBuf::from(&home).join("projects/demo")
+        );
+        assert_eq!(
+            expand_tilde("/tmp/absolute"),
+            PathBuf::from("/tmp/absolute")
+        );
+        assert_eq!(
+            expand_tilde("relative/path"),
+            PathBuf::from("relative/path")
+        );
+        assert_eq!(expand_tilde("~other/path"), PathBuf::from("~other/path"));
+    }
+
+    #[test]
+    fn fresh_boot_has_no_demo_projects() {
+        let cfg = TempConfigGuard::new("fresh-boot");
+        let app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+        assert!(app.projects.is_empty());
+        assert_eq!(app.active_project_idx, 0);
+        assert_eq!(app.view, MainView::PluginsCatalog);
+        assert!(
+            app.sources
+                .iter()
+                .any(|s| s.id == "ecc" && s.provider == ProviderKind::Git && s.enabled)
+        );
+    }
+
+    #[test]
+    fn persists_and_reloads_cockpit_config() {
+        let cfg = TempConfigGuard::new("roundtrip");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-persist-a".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let _ = app.update(Message::TogglePinProject(0));
+        let _ = app.update(Message::ToggleSidebar);
+        let _ = app.update(Message::ScopeGlobChanged("crates/**".into()));
+        let _ = app.update(Message::SourcePathChanged("~/custom-plugins".into()));
+
+        assert!(cfg.path.is_file());
+        let saved = load_config(&cfg.path).expect("saved config");
+        assert_eq!(saved.projects.len(), 1);
+        assert!(saved.projects[0].pinned);
+        assert_eq!(saved.projects[0].scope_glob, "crates/**");
+        assert!(saved.sidebar_collapsed);
+        assert!(
+            saved
+                .sources
+                .iter()
+                .any(|s| s.id == "local" && s.location == "~/custom-plugins")
+        );
+
+        let reloaded = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+        assert_eq!(reloaded.projects.len(), 1);
+        assert_eq!(reloaded.projects[0].name, "pa-persist-a");
+        assert!(reloaded.projects[0].pinned);
+        assert_eq!(reloaded.projects[0].scope_glob, "crates/**");
+        assert!(reloaded.sidebar_collapsed);
+        assert_eq!(reloaded.source_path, "~/custom-plugins");
+    }
+
     #[test]
     fn switches_views_and_manages_pinned_projects() {
-        let mut app = Cockpit::boot();
+        let cfg = TempConfigGuard::new("views-and-pins");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
         assert_eq!(app.view, MainView::PluginsCatalog);
+        assert!(app.projects.is_empty());
+
+        // Create two test projects
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-one".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-two".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        assert_eq!(app.projects.len(), 2);
+
+        // Pin project 0
+        let _ = app.update(Message::TogglePinProject(0));
         assert!(app.projects[0].pinned);
 
         let _ = app.update(Message::OpenPluginsInstalled);
@@ -130,7 +254,8 @@ mod tests {
 
     #[test]
     fn creates_project_via_modal_and_computes_stacked_context_cost() {
-        let mut app = Cockpit::boot();
+        let cfg = TempConfigGuard::new("create-and-cost");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
         let plugins_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(|p| p.parent())
@@ -190,7 +315,8 @@ mod tests {
         use iced::keyboard::key::{Code, Named, Physical};
         use iced::{event, keyboard};
 
-        let mut app = Cockpit::boot();
+        let cfg = TempConfigGuard::new("sidebar-and-shortcuts");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
         assert!(!app.sidebar_collapsed);
         let _ = app.update(Message::ToggleSidebar);
         assert!(app.sidebar_collapsed);
@@ -251,5 +377,140 @@ mod tests {
         assert_eq!(app.view, MainView::PluginsCatalog);
         let _ = app.update(Message::NavigateForward);
         assert_eq!(app.view, MainView::PluginsInstalled);
+    }
+
+    fn make_component(id: &str, kind: ComponentKind) -> DiscoveredComponent {
+        DiscoveredComponent {
+            id: id.to_string(),
+            source_id: String::from("test-src"),
+            kind,
+            risk_tier: RiskTier::Tier0Declarative,
+            description: format!("Test {id}"),
+            relative_path: PathBuf::from(format!("{id}/SKILL.md")),
+            content_hash: String::from("deadbeef"),
+            estimated_tokens: 100,
+            references: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn toggles_catalog_filter_and_filters_by_kind() {
+        let cfg = TempConfigGuard::new("catalog-filter");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+        app.index = Some(UpstreamIndex {
+            schema_version: 1,
+            source_id: String::from("test-src"),
+            source_url: String::from("https://example.invalid/repo.git"),
+            git_ref: String::from("main"),
+            commit_sha: Some(String::from("1234567890abcdef")),
+            components: vec![
+                make_component("skill-a", ComponentKind::Skill),
+                make_component("rule-a", ComponentKind::Rule),
+                make_component("agent-a", ComponentKind::Agent),
+                make_component("hook-a", ComponentKind::Hook),
+                make_component("cmd-a", ComponentKind::Command),
+                make_component("mcp-a", ComponentKind::McpServer),
+            ],
+        });
+
+        assert!(!app.catalog_filter_open);
+        let _ = app.update(Message::ToggleCatalogFilter);
+        assert!(app.catalog_filter_open);
+        assert_eq!(app.filtered_components().len(), 6);
+
+        let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Skill)));
+        assert_eq!(
+            app.filtered_components()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["skill-a"]
+        );
+
+        let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Rule)));
+        assert_eq!(
+            app.filtered_components()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["rule-a"]
+        );
+
+        let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Agent)));
+        assert_eq!(
+            app.filtered_components()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["agent-a"]
+        );
+
+        let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Hook)));
+        assert_eq!(
+            app.filtered_components()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["hook-a", "cmd-a"]
+        );
+
+        let _ = app.update(Message::SetKindFilter(Some(ComponentKind::McpServer)));
+        assert_eq!(
+            app.filtered_components()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp-a"]
+        );
+
+        let _ = app.update(Message::SetKindFilter(None));
+        assert_eq!(app.filtered_components().len(), 6);
+    }
+
+    #[test]
+    fn quick_add_copy_budget_and_project_injected_view() {
+        let cfg = TempConfigGuard::new("controls-and-views");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+        // Toggling a component with 0 projects opens CreateProject instead of no-oping
+        let _ = app.update(Message::RequestToggleComponent("skill-a".into()));
+        assert_eq!(app.overlay, OverlayModal::CreateProject);
+        assert!(
+            app.status_message
+                .contains("Create a project before injecting")
+        );
+
+        // Create two projects
+        let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-one".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-two".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+        assert_eq!(app.active_project_idx, 1);
+
+        // QuickAddToProject selects target project and opens PluginsCatalog
+        let _ = app.update(Message::QuickAddToProject(0));
+        assert_eq!(app.active_project_idx, 0);
+        assert_eq!(app.view, MainView::PluginsCatalog);
+        let saved = load_config(&cfg.path).expect("persisted config");
+        assert_eq!(saved.active_project_idx, 0);
+
+        // Open ProjectInjected view
+        let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectInjected));
+        assert_eq!(app.view, MainView::ProjectInjected);
+
+        // CopyComponentId updates status_message
+        let _ = app.update(Message::CopyComponentId("skill-alpha".into()));
+        assert_eq!(app.status_message, "Copied component ID 'skill-alpha'");
+
+        // BudgetLimitChanged updates input, active project, and persisted default
+        let _ = app.update(Message::BudgetLimitChanged("32000".into()));
+        assert_eq!(app.budget_limit_input, "32000");
+        assert_eq!(app.active_project().expect("active").budget_limit, 32_000);
+        let saved = load_config(&cfg.path).expect("persisted budget");
+        assert_eq!(saved.default_budget_limit, 32_000);
     }
 }
