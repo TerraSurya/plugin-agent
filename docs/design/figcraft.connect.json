@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "links": [
+    {
+      "component": "NavItem/Active",
+      "language": "raw",
+      "name": "nav_button",
+      "template": "nav_button(label, tab, self.active_tab)",
+      "source": "crates/pa-cockpit/src/main.rs",
+      "notes": "Sidebar navigation button mapped to Iced button widget."
+    },
+    {
+      "component": "Button/Primary",
+      "language": "raw",
+      "name": "primary_button",
+      "template": "button(text(label)).on_press(msg)",
+      "source": "crates/pa-cockpit/src/main.rs",
+      "notes": "Monochrome primary action button (color/accent fill, color/accent-fg text)."
+    },
+    {
+      "component": "TokenMeter/Normal",
+      "language": "raw",
+      "name": "TokenBudgetMeter",
+      "template": "summarize_budget(&estimates, limit)",
+      "source": "crates/pa-core/src/tokens.rs",
+      "notes": "Read-only token budget meter widget in v0.1.0 sidebar footer."
+    }
+  ]
+}
