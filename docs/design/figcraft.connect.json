@@ -60,10 +60,26 @@
     {
       "component": "TokenBreakdownPreview",
       "language": "raw",
-      "name": "token_breakdown_card",
+      "name": "estimated_context_cost_card",
       "template": "summarize_budget(&estimates, limit)",
       "source": "crates/pa-core/src/tokens.rs",
-      "notes": "Read-only v0.1.0 token budget card: 2 thin horizontal progress bars + 4 colored dot breakdown rows (Rules, Skills, MCP Tools, Hooks)."
+      "notes": "Pre-flight Estimated Context Cost card (NOT live AI usage): Rules bar + stacked multi-segment bar (Skills/MCP/Hooks) + expandable per-file breakdown rows."
+    },
+    {
+      "component": "ProjectContextMenu",
+      "language": "raw",
+      "name": "project_context_menu",
+      "template": "project_context_menu(&project, is_pinned)",
+      "source": "crates/pa-cockpit/src/components/sidebar.rs",
+      "notes": "Floating popover (#18191C, r=10) anchored to hovered project row ⋮ icon: Pin/Unpin, Copy Name, Project Settings, Show in File Manager, Delete Project."
+    },
+    {
+      "component": "CreateProjectModal",
+      "language": "raw",
+      "name": "create_project_modal",
+      "template": "create_project_modal(&self.draft_folders, self.create_tab)",
+      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "notes": "Minimal 460px Create Project modal with Local Machine | Remote (Planned · Discussion #58) segmented tabs and full-width + Add Folder native picker."
     },
     {
       "component": "RightInspectorDrawer",
