@@ -1,131 +1,123 @@
-use iced::widget::{button, column, container, row, rule, text};
-use iced::{Element, Length, Theme};
-use pa_adapters::DEFAULT_ECC_REPO_URL;
-use pa_core::PlatformTarget;
+mod controls;
+mod icons;
+mod state;
+mod theme;
+mod views;
+
+use iced::{Element, Theme};
+
+use state::{Cockpit, Message};
 
 pub fn main() -> iced::Result {
-    iced::application(Cockpit::default, Cockpit::update, Cockpit::view)
-        .title(Cockpit::title)
-        .theme(Cockpit::theme)
+    iced::application(Cockpit::boot, Cockpit::update, view)
+        .title(title)
+        .theme(app_theme)
+        .window_size((1280.0, 800.0))
         .run()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum NavTab {
-    #[default]
-    Sources,
-    ProjectInjector,
-    DiffAndSync,
+fn title(_app: &Cockpit) -> String {
+    String::from("Plugin Agent Cockpit")
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Message {
-    SelectTab(NavTab),
+fn app_theme(_app: &Cockpit) -> Theme {
+    Theme::Dark
 }
 
-#[derive(Debug, Default)]
-struct Cockpit {
-    active_tab: NavTab,
-}
-
-impl Cockpit {
-    fn title(&self) -> String {
-        String::from("Plugin Agent Cockpit")
-    }
-
-    fn theme(&self) -> Theme {
-        Theme::Dark
-    }
-
-    fn update(&mut self, message: Message) {
-        match message {
-            Message::SelectTab(tab) => {
-                self.active_tab = tab;
-            }
-        }
-    }
-
-    fn view(&self) -> Element<'_, Message> {
-        let sidebar = column![
-            text("Plugin Agent").size(20),
-            text("Cockpit v0.1.0").size(12),
-            rule::horizontal(1),
-            nav_button("Sources (ECC)", NavTab::Sources, self.active_tab),
-            nav_button("Project Injector", NavTab::ProjectInjector, self.active_tab),
-            nav_button("Diff & Sync", NavTab::DiffAndSync, self.active_tab),
-        ]
-        .spacing(10)
-        .padding(16)
-        .width(Length::Fixed(220.0));
-
-        let body: Element<'_, Message> = match self.active_tab {
-            NavTab::Sources => column![
-                text("Upstream Sources").size(22),
-                text(format!("ECC Upstream: {DEFAULT_ECC_REPO_URL}")),
-                text("Local Plugins: ./plugins"),
-                text("Source indexing and SHA pinning will land in Issue #41."),
-            ]
-            .spacing(12)
-            .into(),
-            NavTab::ProjectInjector => {
-                let targets = PlatformTarget::ALL
-                    .iter()
-                    .map(|t| t.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                column![
-                    text("Multi-Folder Project Injector").size(22),
-                    text(format!("Supported targets: {targets}")),
-                    text("Primary + Member folder injection and Local Overlay mode will land in Issue #42."),
-                ]
-                .spacing(12)
-                .into()
-            }
-            NavTab::DiffAndSync => column![
-                text("Diff Preview & Atomic Sync").size(22),
-                text("Conflict-checked diff preview, token budget delta, and 1-click rollback will land in Issues #43–#44."),
-            ]
-            .spacing(12)
-            .into(),
-        };
-
-        let content = container(body)
-            .padding(24)
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-        row![sidebar, content]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-}
-
-fn nav_button(label: &str, tab: NavTab, active: NavTab) -> Element<'_, Message> {
-    let text_label = if tab == active {
-        format!("• {label}")
-    } else {
-        label.to_string()
-    };
-    button(text(text_label))
-        .width(Length::Fill)
-        .on_press(Message::SelectTab(tab))
-        .into()
+fn view(app: &Cockpit) -> Element<'_, Message> {
+    views::root_view(app)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::PathBuf;
+
+    use crate::state::{
+        BreakdownCategory, Cockpit, CreateProjectTab, MainView, Message, OverlayModal,
+        SettingsSection,
+    };
 
     #[test]
-    fn switches_navigation_tabs() {
-        let mut app = Cockpit::default();
-        assert_eq!(app.active_tab, NavTab::Sources);
+    fn switches_views_and_manages_pinned_projects() {
+        let mut app = Cockpit::boot();
+        assert_eq!(app.view, MainView::PluginsCatalog);
+        assert!(app.projects[0].pinned);
 
-        app.update(Message::SelectTab(NavTab::ProjectInjector));
-        assert_eq!(app.active_tab, NavTab::ProjectInjector);
+        app.update(Message::OpenPluginsInstalled);
+        assert_eq!(app.view, MainView::PluginsInstalled);
 
-        app.update(Message::SelectTab(NavTab::DiffAndSync));
-        assert_eq!(app.active_tab, NavTab::DiffAndSync);
+        app.update(Message::SelectProject(0));
+        assert_eq!(app.view, MainView::ProjectOverview);
+
+        // Toggle pin via context menu
+        app.update(Message::OpenProjectContextMenu(0));
+        assert_eq!(app.overlay, OverlayModal::ProjectContextMenu(0));
+        app.update(Message::TogglePinProject(0));
+        assert!(!app.projects[0].pinned);
+        assert_eq!(app.overlay, OverlayModal::None);
+
+        // Delete confirm modal removes registration only
+        let before = app.projects.len();
+        app.update(Message::PromptDeleteProject(before - 1));
+        assert_eq!(app.overlay, OverlayModal::DeleteProjectConfirm(before - 1));
+        app.update(Message::ConfirmDeleteProject(before - 1));
+        assert_eq!(app.projects.len(), before - 1);
+    }
+
+    #[test]
+    fn creates_project_via_modal_and_computes_stacked_context_cost() {
+        let mut app = Cockpit::boot();
+        let plugins_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("workspace root")
+            .join("plugins");
+
+        app.update(Message::SourcePathChanged(
+            plugins_dir.to_string_lossy().into_owned(),
+        ));
+        app.update(Message::ReloadSource);
+        assert!(app.index.as_ref().is_some_and(|i| !i.components.is_empty()));
+
+        app.update(Message::OpenCreateProject);
+        assert_eq!(app.overlay, OverlayModal::CreateProject);
+        assert_eq!(app.create_tab, CreateProjectTab::LocalMachine);
+
+        app.update(Message::DraftFolderInputChanged("/tmp/pa-v21-demo".into()));
+        app.update(Message::AddDraftFolderFromInput);
+        app.update(Message::DraftFolderInputChanged(
+            "/tmp/pa-v21-member".into(),
+        ));
+        app.update(Message::AddDraftFolderFromInput);
+        app.update(Message::ConfirmCreateProject);
+
+        let created = app.active_project().expect("created project");
+        assert_eq!(created.name, "pa-v21-demo");
+        assert_eq!(created.member_folders, vec!["/tmp/pa-v21-member"]);
+        assert_eq!(app.view, MainView::ProjectOverview);
+
+        // Toggle breakdown accordion & run dry-run
+        app.update(Message::ToggleBreakdown(BreakdownCategory::Skills));
+        assert_eq!(app.expanded_breakdown, Some(BreakdownCategory::Skills));
+
+        app.update(Message::RequestToggleComponent("artcraft-gridcraft".into()));
+        let (_, budget, breakdown) = app.compute_preview();
+        assert!(budget.total_active_tokens > 0);
+        assert!(breakdown.skills_tokens > 0);
+
+        app.update(Message::ComputeDryRun);
+        assert!(
+            app.active_project()
+                .and_then(|p| p.last_report.as_ref())
+                .is_some_and(|r| r.dry_run && !r.written_files.is_empty())
+        );
+
+        app.update(Message::OpenSettings(SettingsSection::General));
+        assert_eq!(
+            app.overlay,
+            OverlayModal::Settings(SettingsSection::General)
+        );
+        app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, OverlayModal::None);
     }
 }
