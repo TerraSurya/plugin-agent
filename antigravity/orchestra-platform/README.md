@@ -15,9 +15,9 @@ Local MCP (`stdio`) execution bridge, SQLite WAL task ledger, and stack-agnostic
 
 - `src/orchestra_platform/` — Core config, security guardrails, SQLite WAL `StateStore`, Git worktree manager, worker adapters, process supervisor, model catalog, `orchestra-mcp` stdio server, and `orchestra-ui-sidecar` Aux Pane backend.
 - `plugin/` — Antigravity plugin (`plugin.json`, `mcp_config.json`, `assets/logo.svg`, `rules/AGENTS.md`, `skills/orchestra-*`, and `sidecars/orchestra_board/` Swarm-style Aux Pane UI).
-- `shared-skills/` — Canonical global skills (`orchestra-worker-protocol`, `orchestra-worktree-hygiene`).
+- `shared-skills/` — Canonical worker skills (`orchestra-worker-protocol`, `orchestra-worktree-hygiene`) synced to `~/.agents/skills/` and `~/.codex/skills/`.
 - `.agents/skills/` — Repository developer skill (`onboard-orchestra-platform`).
-- `scripts/` — `sync_skills.py` (global skill symlink + Antigravity `skills.json` sync) and `sync_free_models.py`.
+- `scripts/` — `sync_skills.py` (worker skill symlink sync for OpenCode/Codex) and `sync_free_models.py`.
 - `config/` — `orchestra.example.toml` and `systemd/` user timer units.
 - `tests/` — Unit and integration test suites.
 
@@ -31,7 +31,7 @@ uv run --offline pytest -v
 # 2. Validate Antigravity plugin
 agy plugin validate plugin --strict
 
-# 3. Preview and apply global shared skills (~/.agents/skills + ~/.gemini/config/skills.json)
+# 3. Preview and apply worker shared skills (~/.agents/skills + ~/.codex/skills)
 uv run --offline python scripts/sync_skills.py --dry-run
 uv run --offline python scripts/sync_skills.py --apply
 ```

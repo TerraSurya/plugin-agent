@@ -109,6 +109,7 @@ def test_plugin_rules_agents_md_budget_and_concepts() -> None:
                 "orchestra-parallel-bakeoff",
                 "orchestra-review-worktree",
                 "orchestra-route-task",
+                "pg-orchestra-worktree-hygiene",
             ],
         ),
         (
@@ -139,31 +140,38 @@ def test_skills_frontmatter_and_zero_collision(
         assert fm.get("description", "").strip()
 
 
+def _split_frontmatter_and_body(skill_md: Path) -> tuple[str, str]:
+    text = skill_md.read_text(encoding="utf-8")
+    parts = text.split("---\n", 2)
+    assert len(parts) == 3 and parts[0] == ""
+    return parts[1], parts[2]
+
+
+def test_plugin_worktree_hygiene_matches_shared_body() -> None:
+    sync_mod = _load_sync_module()
+    plugin_skill = PLUGIN_DIR / "skills" / "pg-orchestra-worktree-hygiene" / "SKILL.md"
+    shared_skill = SHARED_SKILLS_DIR / "orchestra-worktree-hygiene" / "SKILL.md"
+
+    plugin_fm = sync_mod.parse_skill_frontmatter(plugin_skill)
+    shared_fm = sync_mod.parse_skill_frontmatter(shared_skill)
+    assert plugin_fm["name"] == "pg-orchestra-worktree-hygiene"
+    assert shared_fm["name"] == "orchestra-worktree-hygiene"
+    assert plugin_fm["description"] == shared_fm["description"]
+    plugin_body = _split_frontmatter_and_body(plugin_skill)[1]
+    shared_body = _split_frontmatter_and_body(shared_skill)[1]
+    assert plugin_body == shared_body
+
+
 def test_sync_skills_dry_run_and_apply_idempotent(tmp_path: Path) -> None:
     sync_mod = _load_sync_module()
     agents_dir = tmp_path / ".agents" / "skills"
-    gemini_json = tmp_path / ".gemini" / "config" / "skills.json"
     codex_dir = tmp_path / ".codex" / "skills"
     codex_dir.parent.mkdir(parents=True, exist_ok=True)
-
-    # Pre-seed skills.json to verify existing entries and inherits are preserved.
-    gemini_json.parent.mkdir(parents=True, exist_ok=True)
-    gemini_json.write_text(
-        json.dumps(
-            {
-                "inherits": [{"path": "/tmp/shared.json"}],
-                "entries": [{"path": "~/custom-skills"}],
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
 
     # 1. Dry-run makes zero filesystem mutations.
     dry_report = sync_mod.sync_skills(
         source_dir=SHARED_SKILLS_DIR,
         agents_skills_dir=agents_dir,
-        gemini_skills_json=gemini_json,
         codex_skills_dir=codex_dir,
         dry_run=True,
     )
@@ -171,21 +179,18 @@ def test_sync_skills_dry_run_and_apply_idempotent(tmp_path: Path) -> None:
     assert not dry_report.conflicts
     assert not agents_dir.exists()
     assert not codex_dir.exists()
-    assert dry_report.gemini_entry_status == "add"
     assert all(action.status == "create" for action in dry_report.actions)
 
-    # 2. Apply creates symlinks and appends entry without overwriting existing ones.
+    # 2. Apply creates symlinks for OpenCode/Codex without touching Antigravity global skills.json.
     apply_report = sync_mod.sync_skills(
         source_dir=SHARED_SKILLS_DIR,
         agents_skills_dir=agents_dir,
-        gemini_skills_json=gemini_json,
         codex_skills_dir=codex_dir,
         dry_run=False,
     )
     assert apply_report.dry_run is False
     assert not apply_report.conflicts
     assert apply_report.codex_synced is True
-    assert apply_report.gemini_entry_status == "add"
 
     for skill_name in ("orchestra-worker-protocol", "orchestra-worktree-hygiene"):
         expected_src = (SHARED_SKILLS_DIR / skill_name).resolve()
@@ -194,26 +199,15 @@ def test_sync_skills_dry_run_and_apply_idempotent(tmp_path: Path) -> None:
         assert agents_link.is_symlink() and agents_link.resolve() == expected_src
         assert codex_link.is_symlink() and codex_link.resolve() == expected_src
 
-    saved_cfg = json.loads(gemini_json.read_text(encoding="utf-8"))
-    assert saved_cfg["inherits"] == [{"path": "/tmp/shared.json"}]
-    assert saved_cfg["entries"] == [
-        {"path": "~/custom-skills"},
-        {"path": str(agents_dir.resolve())},
-    ]
-
     # 3. Second apply is strictly idempotent.
     second_report = sync_mod.sync_skills(
         source_dir=SHARED_SKILLS_DIR,
         agents_skills_dir=agents_dir,
-        gemini_skills_json=gemini_json,
         codex_skills_dir=codex_dir,
         dry_run=False,
     )
     assert not second_report.conflicts
-    assert second_report.gemini_entry_status == "unchanged"
     assert all(action.status == "unchanged" for action in second_report.actions)
-    saved_after = json.loads(gemini_json.read_text(encoding="utf-8"))
-    assert len(saved_after["entries"]) == 2
 
 
 def test_sync_skills_conflict_and_cli_modes(
@@ -221,7 +215,6 @@ def test_sync_skills_conflict_and_cli_modes(
 ) -> None:
     sync_mod = _load_sync_module()
     agents_dir = tmp_path / ".agents" / "skills"
-    gemini_json = tmp_path / ".gemini" / "config" / "skills.json"
     codex_dir = tmp_path / ".codex" / "skills"
 
     # Place an unrelated directory in agents_dir to verify collision protection.
@@ -237,8 +230,6 @@ def test_sync_skills_conflict_and_cli_modes(
             str(SHARED_SKILLS_DIR),
             "--agents-dir",
             str(agents_dir),
-            "--gemini-skills-json",
-            str(gemini_json),
             "--codex-dir",
             str(codex_dir),
             "--skip-codex",
@@ -261,13 +252,11 @@ def test_sync_skills_conflict_and_cli_modes(
             str(SHARED_SKILLS_DIR),
             "--agents-dir",
             str(agents_dir),
-            "--gemini-skills-json",
-            str(gemini_json),
             "--skip-codex",
         ]
     )
     assert dry_exit == 0
-    assert not gemini_json.exists()
+    assert not (agents_dir / "orchestra-worker-protocol").exists()
 
 
 def test_agy_plugin_validate_strict_when_available() -> None:
