@@ -237,6 +237,8 @@ impl CategoryBreakdown {
 pub enum Message {
     // Navigation & Sidebar
     Noop,
+    WindowResized(f32, f32),
+    DismissStatus,
     OpenPluginsCatalog,
     OpenPluginsInstalled,
     OpenDiffView,
@@ -269,6 +271,7 @@ pub enum Message {
     SelectCreateTab(CreateProjectTab),
     DraftFolderInputChanged(String),
     PickDraftFolderNative,
+    DraftFolderPicked(Option<String>),
     AddDraftFolderFromInput,
     RemoveDraftFolder(usize),
     ConfirmCreateProject,
@@ -280,7 +283,12 @@ pub enum Message {
     SetSourceFilter(Option<String>),
     SourcePathChanged(String),
     ReloadSource,
+    SourcesReloaded(SourceReloadOutcome),
     FetchGitSource(String),
+    GitSourceFetched {
+        source_id: String,
+        result: Result<(UpstreamIndex, String, PathBuf), String>,
+    },
     ToggleSourceEnabled(String),
     RemoveSource(String),
     NewSourceIdChanged(String),
@@ -303,6 +311,7 @@ pub enum Message {
     // Project Workspace
     ProjectNameChanged(String),
     PickAddMemberFolderNative,
+    MemberFolderPicked(Option<String>),
     MemberInputChanged(String),
     AddMemberFolder,
     RemoveMemberFolder(usize),
@@ -320,6 +329,15 @@ pub enum Message {
     ToggleIncludeTier3,
     SetConflictPolicyAsk(bool),
     BudgetLimitChanged(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceReloadOutcome {
+    pub indices: BTreeMap<String, UpstreamIndex>,
+    pub roots: BTreeMap<String, PathBuf>,
+    pub pinned_shas: BTreeMap<String, String>,
+    pub total_items: usize,
+    pub loaded_sources: usize,
 }
 
 #[derive(Debug)]
@@ -379,8 +397,12 @@ pub struct Cockpit {
     pub conflict_ask: bool,
     pub budget_limit_input: String,
 
-    // Toast / status line
+    // Toast / status line & viewport
     pub status_message: String,
+    pub status_is_error: bool,
+    pub status_dismissed: bool,
+    pub busy_task: Option<String>,
+    pub viewport_size: (f32, f32),
 }
 
 fn default_sources() -> Vec<SourceConfig> {
@@ -535,6 +557,10 @@ impl Cockpit {
             conflict_ask,
             budget_limit_input: default_budget_limit.to_string(),
             status_message: format!("Ready · ECC upstream: {DEFAULT_ECC_REPO_URL}"),
+            status_is_error: false,
+            status_dismissed: false,
+            busy_task: None,
+            viewport_size: (1280.0, 800.0),
         };
         app.reload_source_index();
         app
@@ -768,6 +794,12 @@ impl Cockpit {
         None
     }
 
+    pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.status_message = msg.into();
+        self.status_is_error = is_error;
+        self.status_dismissed = false;
+    }
+
     pub fn reload_source_index(&mut self) {
         self.reload_all_sources();
     }
@@ -775,70 +807,37 @@ impl Cockpit {
     /// Offline-safe reload of all enabled local and already-cached Git sources.
     /// Never runs network `git clone` or `git fetch`.
     pub fn reload_all_sources(&mut self) {
-        self.source_indices.clear();
-        self.source_roots.clear();
-        let mut total_items = 0usize;
-        let mut loaded_sources = 0usize;
+        let outcome = scan_sources_offline(&self.sources, self.cache_root.as_deref());
+        self.apply_reload_outcome(outcome);
+    }
 
+    pub fn apply_reload_outcome(&mut self, outcome: SourceReloadOutcome) {
+        self.source_indices = outcome.indices;
+        self.source_roots = outcome.roots;
         for src in &mut self.sources {
-            if !src.enabled {
-                continue;
-            }
-            match src.provider {
-                ProviderKind::Local => {
-                    let root = config::expand_tilde(src.location.trim());
-                    let sha = resolve_head_sha(&root).ok();
-                    let git_ref = src.git_ref.as_deref().unwrap_or("main");
-                    if let Ok(idx) =
-                        index_upstream_tree(&src.id, &src.location, git_ref, sha, &root)
-                    {
-                        if let Some(commit) = &idx.commit_sha {
-                            src.pinned_sha = Some(commit.clone());
-                        }
-                        total_items += idx.components.len();
-                        loaded_sources += 1;
-                        self.source_indices.insert(src.id.clone(), idx);
-                        self.source_roots.insert(src.id.clone(), root);
-                    }
-                }
-                ProviderKind::Git => {
-                    let Some(cache_root) = &self.cache_root else {
-                        continue;
-                    };
-                    let git_ref = src.git_ref.as_deref().unwrap_or("main");
-                    let Ok(git_src) = GitSource::new(&src.id, &src.location, git_ref, cache_root)
-                    else {
-                        continue;
-                    };
-                    let checkout = git_src.checkout_dir();
-                    // Strictly offline-safe: never clone or fetch during boot/reload.
-                    if !checkout.exists() {
-                        continue;
-                    }
-                    let loaded = UpstreamIndex::load_json(&git_src.index_path())
-                        .or_else(|_| git_src.build_and_save_index());
-                    if let Ok(idx) = loaded {
-                        if let Some(commit) = &idx.commit_sha {
-                            src.pinned_sha = Some(commit.clone());
-                        }
-                        total_items += idx.components.len();
-                        loaded_sources += 1;
-                        self.source_indices.insert(src.id.clone(), idx);
-                        self.source_roots.insert(src.id.clone(), checkout);
-                    }
-                }
-                _ => {}
+            if let Some(sha) = outcome.pinned_shas.get(&src.id) {
+                src.pinned_sha = Some(sha.clone());
             }
         }
-
-        self.status_message = if loaded_sources == 0 {
-            String::from("No indexed sources yet — configure or fetch a source in Settings.")
+        self.busy_task = None;
+        if outcome.loaded_sources == 0 {
+            self.set_status(
+                "No indexed sources yet — configure or fetch a source in Settings.",
+                false,
+            );
         } else {
-            format!("Indexed {total_items} item(s) across {loaded_sources} source(s)")
-        };
+            self.set_status(
+                format!(
+                    "Indexed {} item(s) across {} source(s)",
+                    outcome.total_items, outcome.loaded_sources
+                ),
+                false,
+            );
+        }
     }
 
     /// Performs a shallow clone/fetch and rebuilds `index.json` inside `cache_root`.
+    #[cfg(test)]
     pub fn fetch_git_source_with_cache_root(&mut self, source_id: &str, cache_root: &Path) {
         let Some((location, git_ref)) = self
             .sources
@@ -854,31 +853,22 @@ impl Cockpit {
                 )
             })
         else {
-            self.status_message = format!("Git source '{source_id}' not found.");
+            self.set_status(format!("Git source '{source_id}' not found."), true);
             return;
         };
 
-        let git_src = match GitSource::new(source_id, &location, &git_ref, cache_root) {
-            Ok(g) => g,
-            Err(err) => {
-                self.status_message = format!("Invalid Git source '{source_id}': {err}");
-                return;
-            }
-        };
+        let result = fetch_git_source_blocking(source_id, &location, &git_ref, cache_root);
+        self.apply_git_fetch_result(source_id, result);
+    }
 
-        let sha = match git_src.fetch_shallow() {
-            Ok(sha) => sha,
-            Err(err) => {
-                self.status_message = format!("Failed fetching '{source_id}': {err}");
-                return;
-            }
-        };
-
-        match git_src.build_and_save_index() {
-            Ok(mut idx) => {
-                if idx.commit_sha.is_none() {
-                    idx.commit_sha = Some(sha.clone());
-                }
+    pub fn apply_git_fetch_result(
+        &mut self,
+        source_id: &str,
+        result: Result<(UpstreamIndex, String, PathBuf), String>,
+    ) {
+        self.busy_task = None;
+        match result {
+            Ok((idx, sha, checkout_dir)) => {
                 let count = idx.components.len();
                 let short_sha = &sha[..sha.len().min(7)];
                 if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
@@ -886,14 +876,16 @@ impl Cockpit {
                     src.enabled = true;
                 }
                 self.source_roots
-                    .insert(source_id.to_string(), git_src.checkout_dir());
+                    .insert(source_id.to_string(), checkout_dir);
                 self.source_indices.insert(source_id.to_string(), idx);
                 self.persist();
-                self.status_message =
-                    format!("Fetched '{source_id}' @ {short_sha} ({count} item(s))");
+                self.set_status(
+                    format!("Fetched '{source_id}' @ {short_sha} ({count} item(s))"),
+                    false,
+                );
             }
             Err(err) => {
-                self.status_message = format!("Failed indexing '{source_id}': {err}");
+                self.set_status(err, true);
             }
         }
     }
@@ -1367,7 +1359,7 @@ impl Cockpit {
                     self.persist();
                 }
 
-                self.status_message = if dry_run {
+                let msg = if dry_run {
                     if conflicts > 0 {
                         format!(
                             "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s) (kept local)"
@@ -1386,9 +1378,10 @@ impl Cockpit {
                         "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s)"
                     )
                 };
+                self.set_status(msg, conflicts > 0 && !dry_run);
             }
             Err(err) => {
-                self.status_message = format!("Sync failed: {err}");
+                self.set_status(format!("Sync failed: {err}"), true);
             }
         }
     }
@@ -1426,6 +1419,12 @@ impl Cockpit {
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::Noop => {}
+            Message::WindowResized(w, h) => {
+                self.viewport_size = (w.max(320.0), h.max(240.0));
+            }
+            Message::DismissStatus => {
+                self.status_dismissed = true;
+            }
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenDiffView => {
@@ -1600,16 +1599,30 @@ impl Cockpit {
             Message::SelectCreateTab(tab) => self.create_tab = tab,
             Message::DraftFolderInputChanged(v) => self.draft_folder_input = v,
             Message::PickDraftFolderNative => {
-                if let Some(dir) = pick_folder_native() {
+                if self.busy_task.is_some() {
+                    return Task::none();
+                }
+                self.busy_task = Some(String::from("Opening folder picker..."));
+                self.set_status("Opening native folder picker...", false);
+                return spawn_blocking_task(pick_folder_native, |opt| {
+                    Message::DraftFolderPicked(opt.flatten())
+                });
+            }
+            Message::DraftFolderPicked(picked) => {
+                self.busy_task = None;
+                if let Some(dir) = picked {
                     let expanded = config::expand_tilde(dir.trim())
                         .to_string_lossy()
                         .into_owned();
                     if !self.draft_folders.contains(&expanded) {
-                        self.draft_folders.push(expanded);
+                        self.draft_folders.push(expanded.clone());
                     }
+                    self.set_status(format!("Added folder: {expanded}"), false);
                 } else {
-                    self.status_message =
-                        String::from("No OS picker found — type a folder path below and press +.");
+                    self.set_status(
+                        "No folder selected — type a folder path below and click Add.",
+                        false,
+                    );
                 }
             }
             Message::AddDraftFolderFromInput => {
@@ -1681,7 +1694,27 @@ impl Cockpit {
             }
             Message::ReloadSource => {
                 self.sync_local_source_path();
-                self.reload_all_sources();
+                self.persist();
+                let sources = self.sources.clone();
+                let cache_root = self.cache_root.clone();
+                self.busy_task = Some(String::from("Scanning sources..."));
+                self.set_status("Scanning configured sources...", false);
+                return spawn_blocking_task(
+                    move || scan_sources_offline(&sources, cache_root.as_deref()),
+                    |opt| match opt {
+                        Some(outcome) => Message::SourcesReloaded(outcome),
+                        None => Message::SourcesReloaded(SourceReloadOutcome {
+                            indices: BTreeMap::new(),
+                            roots: BTreeMap::new(),
+                            pinned_shas: BTreeMap::new(),
+                            total_items: 0,
+                            loaded_sources: 0,
+                        }),
+                    },
+                );
+            }
+            Message::SourcesReloaded(outcome) => {
+                self.apply_reload_outcome(outcome);
                 self.persist();
             }
             Message::FetchGitSource(source_id) => {
@@ -1689,14 +1722,52 @@ impl Cockpit {
                     Some(root) => Ok(root.clone()),
                     None => xdg_sources_cache_dir(),
                 };
-                match cache_root {
-                    Ok(cache_root) => {
-                        self.fetch_git_source_with_cache_root(&source_id, &cache_root)
-                    }
+                let cache_root = match cache_root {
+                    Ok(root) => root,
                     Err(err) => {
-                        self.status_message = format!("Failed resolving cache dir: {err}");
+                        self.set_status(format!("Failed resolving cache dir: {err}"), true);
+                        return Task::none();
                     }
-                }
+                };
+                let Some((location, git_ref)) = self
+                    .sources
+                    .iter()
+                    .find(|s| s.id == source_id && s.provider == ProviderKind::Git)
+                    .map(|s| {
+                        (
+                            s.location.clone(),
+                            s.git_ref
+                                .clone()
+                                .filter(|r| !r.trim().is_empty())
+                                .unwrap_or_else(|| String::from("main")),
+                        )
+                    })
+                else {
+                    self.set_status(format!("Git source '{source_id}' not found."), true);
+                    return Task::none();
+                };
+                self.busy_task = Some(format!("Fetching '{source_id}'..."));
+                self.set_status(format!("Fetching Git source '{source_id}'..."), false);
+                return spawn_blocking_task(
+                    move || {
+                        let res =
+                            fetch_git_source_blocking(&source_id, &location, &git_ref, &cache_root);
+                        (source_id, res)
+                    },
+                    move |opt| match opt {
+                        Some((id, result)) => Message::GitSourceFetched {
+                            source_id: id,
+                            result,
+                        },
+                        None => Message::GitSourceFetched {
+                            source_id: String::new(),
+                            result: Err(String::from("Background Git fetch task interrupted.")),
+                        },
+                    },
+                );
+            }
+            Message::GitSourceFetched { source_id, result } => {
+                self.apply_git_fetch_result(&source_id, result);
             }
             Message::ToggleSourceEnabled(source_id) => {
                 if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
@@ -1839,21 +1910,32 @@ impl Cockpit {
                 self.persist();
             }
             Message::PickAddMemberFolderNative => {
-                if let Some(dir) = pick_folder_native() {
+                if self.busy_task.is_some() {
+                    return Task::none();
+                }
+                self.busy_task = Some(String::from("Opening folder picker..."));
+                self.set_status("Opening native folder picker...", false);
+                return spawn_blocking_task(pick_folder_native, |opt| {
+                    Message::MemberFolderPicked(opt.flatten())
+                });
+            }
+            Message::MemberFolderPicked(picked) => {
+                self.busy_task = None;
+                if let Some(dir) = picked {
                     let expanded = config::expand_tilde(dir.trim())
                         .to_string_lossy()
                         .into_owned();
                     if let Some(p) = self.active_project_mut()
                         && !p.member_folders.contains(&expanded)
                     {
-                        p.member_folders.push(expanded);
+                        p.member_folders.push(expanded.clone());
                         p.last_report = None;
                         p.last_multi_report = None;
                     }
                     self.persist();
+                    self.set_status(format!("Added member folder: {expanded}"), false);
                 } else {
-                    self.status_message =
-                        String::from("No OS picker found — type a path and click Add.");
+                    self.set_status("No folder selected — type a path and click Add.", false);
                 }
             }
             Message::MemberInputChanged(v) => self.member_input = v,
@@ -1944,6 +2026,110 @@ impl Cockpit {
         }
         Task::none()
     }
+}
+
+fn spawn_blocking_task<T, F, M>(
+    work: F,
+    map: impl FnOnce(Option<T>) -> M + Send + 'static,
+) -> Task<M>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    M: Send + 'static,
+{
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    Task::perform(async move { rx.await.ok() }, map)
+}
+
+fn scan_sources_offline(
+    sources: &[SourceConfig],
+    cache_root: Option<&Path>,
+) -> SourceReloadOutcome {
+    let mut indices = BTreeMap::new();
+    let mut roots = BTreeMap::new();
+    let mut pinned_shas = BTreeMap::new();
+    let mut total_items = 0usize;
+    let mut loaded_sources = 0usize;
+
+    for src in sources {
+        if !src.enabled {
+            continue;
+        }
+        match src.provider {
+            ProviderKind::Local => {
+                let root = config::expand_tilde(src.location.trim());
+                let sha = resolve_head_sha(&root).ok();
+                let git_ref = src.git_ref.as_deref().unwrap_or("main");
+                if let Ok(idx) = index_upstream_tree(&src.id, &src.location, git_ref, sha, &root) {
+                    if let Some(commit) = &idx.commit_sha {
+                        pinned_shas.insert(src.id.clone(), commit.clone());
+                    }
+                    total_items += idx.components.len();
+                    loaded_sources += 1;
+                    indices.insert(src.id.clone(), idx);
+                    roots.insert(src.id.clone(), root);
+                }
+            }
+            ProviderKind::Git => {
+                let Some(cache_root) = cache_root else {
+                    continue;
+                };
+                let git_ref = src.git_ref.as_deref().unwrap_or("main");
+                let Ok(git_src) = GitSource::new(&src.id, &src.location, git_ref, cache_root)
+                else {
+                    continue;
+                };
+                let checkout = git_src.checkout_dir();
+                // Strictly offline-safe: never clone or fetch during boot/reload.
+                if !checkout.exists() {
+                    continue;
+                }
+                let loaded = UpstreamIndex::load_json(&git_src.index_path())
+                    .or_else(|_| git_src.build_and_save_index());
+                if let Ok(idx) = loaded {
+                    if let Some(commit) = &idx.commit_sha {
+                        pinned_shas.insert(src.id.clone(), commit.clone());
+                    }
+                    total_items += idx.components.len();
+                    loaded_sources += 1;
+                    indices.insert(src.id.clone(), idx);
+                    roots.insert(src.id.clone(), checkout);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    SourceReloadOutcome {
+        indices,
+        roots,
+        pinned_shas,
+        total_items,
+        loaded_sources,
+    }
+}
+
+fn fetch_git_source_blocking(
+    source_id: &str,
+    location: &str,
+    git_ref: &str,
+    cache_root: &Path,
+) -> Result<(UpstreamIndex, String, PathBuf), String> {
+    let git_src = GitSource::new(source_id, location, git_ref, cache_root)
+        .map_err(|err| format!("Invalid Git source '{source_id}': {err}"))?;
+    let sha = git_src
+        .fetch_shallow()
+        .map_err(|err| format!("Failed fetching '{source_id}': {err}"))?;
+    let mut idx = git_src
+        .build_and_save_index()
+        .map_err(|err| format!("Failed indexing '{source_id}': {err}"))?;
+    if idx.commit_sha.is_none() {
+        idx.commit_sha = Some(sha.clone());
+    }
+    Ok((idx, sha, git_src.checkout_dir()))
 }
 
 fn pick_folder_native() -> Option<String> {

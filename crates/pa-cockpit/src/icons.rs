@@ -1,6 +1,9 @@
 //! Embedded in-app vector icons exported from `docs/design/plugin-agent.figcraft`
 //! (`docs/design/assets/icons/*.svg`). Strictly for `pa-cockpit` UI, NOT `dwlux` DE icons.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use iced::widget::svg;
 use iced::{Color, Element, Length};
 
@@ -37,20 +40,50 @@ pub const CLOUD: &[u8] = include_bytes!("../../../docs/design/assets/icons/cloud
 pub const WARNING_TRIANGLE: &[u8] =
     include_bytes!("../../../docs/design/assets/icons/warning-triangle.svg");
 
+static ICON_CACHE: OnceLock<Mutex<HashMap<(usize, String), svg::Handle>>> = OnceLock::new();
+static APP_ICON_HANDLE: OnceLock<svg::Handle> = OnceLock::new();
+
+fn cached_svg_handle(bytes: &'static [u8], hex: String) -> svg::Handle {
+    let cache = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (bytes.as_ptr() as usize, hex);
+    if let Ok(guard) = cache.lock()
+        && let Some(handle) = guard.get(&key)
+    {
+        return handle.clone();
+    }
+    let tinted = String::from_utf8_lossy(bytes).replace("currentColor", &key.1);
+    let handle = svg::Handle::from_memory(tinted.into_bytes());
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, handle.clone());
+    }
+    handle
+}
+
 pub fn icon<'a, M: 'a>(bytes: &'static [u8], size: f32, color: Color) -> Element<'a, M> {
-    let hex = color_to_hex(color);
-    let tinted = String::from_utf8_lossy(bytes).replace("currentColor", &hex);
-    svg(svg::Handle::from_memory(tinted.into_bytes()))
+    let handle = cached_svg_handle(bytes, color_to_hex(color));
+    svg(handle)
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .into()
 }
 
 pub fn app_mark<'a, M: 'a>(size: f32) -> Element<'a, M> {
-    svg(svg::Handle::from_memory(APP_ICON.to_vec()))
+    let handle = APP_ICON_HANDLE
+        .get_or_init(|| svg::Handle::from_memory(APP_ICON.to_vec()))
+        .clone();
+    svg(handle)
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .into()
+}
+
+#[cfg(test)]
+pub fn cache_len_for_test() -> usize {
+    ICON_CACHE
+        .get()
+        .and_then(|m| m.lock().ok())
+        .map(|g| g.len())
+        .unwrap_or(0)
 }
 
 fn color_to_hex(color: Color) -> String {

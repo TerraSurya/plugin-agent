@@ -15,7 +15,16 @@ pub fn main() -> iced::Result {
         .title(title)
         .theme(app_theme)
         .subscription(subscription)
-        .window_size((1280.0, 800.0))
+        .window(iced::window::Settings {
+            size: iced::Size::new(1280.0, 800.0),
+            min_size: Some(iced::Size::new(640.0, 460.0)),
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: String::from("pa-cockpit"),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
         .run()
 }
 
@@ -28,20 +37,19 @@ fn app_theme(_app: &Cockpit) -> Theme {
 }
 
 fn subscription(_app: &Cockpit) -> Subscription<Message> {
-    event::listen_with(|evt, status, _id| {
-        if let Event::Keyboard(keyboard::Event::KeyPressed {
+    event::listen_with(|evt, status, _id| match evt {
+        Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized(size.width, size.height))
+        }
+        Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             modified_key,
             physical_key,
             modifiers,
             ..
-        }) = evt
-        {
-            map_shortcut(&modified_key, physical_key, modifiers, status)
-                .or_else(|| map_shortcut(&key, physical_key, modifiers, status))
-        } else {
-            None
-        }
+        }) => map_shortcut(&modified_key, physical_key, modifiers, status)
+            .or_else(|| map_shortcut(&key, physical_key, modifiers, status)),
+        _ => None,
     })
 }
 
@@ -269,7 +277,7 @@ mod tests {
         let _ = app.update(Message::SourcePathChanged(
             plugins_dir.to_string_lossy().into_owned(),
         ));
-        let _ = app.update(Message::ReloadSource);
+        app.reload_all_sources();
         assert!(
             app.source_indices
                 .values()
@@ -1212,5 +1220,46 @@ mod tests {
         assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 1));
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn viewport_resize_toast_dismiss_and_async_folder_picked() {
+        let cfg = TempConfigGuard::new("tiling-ergonomics");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+        assert_eq!(app.viewport_size, (1280.0, 800.0));
+        let _ = app.update(Message::WindowResized(720.0, 540.0));
+        assert_eq!(app.viewport_size, (720.0, 540.0));
+
+        assert!(!app.status_dismissed);
+        let _ = app.update(Message::DismissStatus);
+        assert!(app.status_dismissed);
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderPicked(Some(
+            "/tmp/pa-async-proj".into(),
+        )));
+        assert_eq!(app.draft_folders, vec!["/tmp/pa-async-proj"]);
+        assert!(!app.status_dismissed);
+        assert!(app.busy_task.is_none());
+
+        let _ = app.update(Message::ConfirmCreateProject);
+        let _ = app.update(Message::MemberFolderPicked(Some(
+            "/tmp/pa-async-sub".into(),
+        )));
+        assert_eq!(
+            app.active_project().expect("active").member_folders,
+            vec!["/tmp/pa-async-sub"]
+        );
+
+        let before_cache = crate::icons::cache_len_for_test();
+        let _: iced::Element<'_, Message> =
+            crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+        let after_first = crate::icons::cache_len_for_test();
+        let _: iced::Element<'_, Message> =
+            crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+        let after_second = crate::icons::cache_len_for_test();
+        assert!(after_first >= before_cache);
+        assert_eq!(after_first, after_second);
     }
 }

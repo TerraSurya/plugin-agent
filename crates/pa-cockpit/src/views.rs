@@ -64,7 +64,10 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
     )
     .height(Length::Fill);
 
-    let main_body: Element<'_, Message> = if app.sidebar_collapsed {
+    let toast_bar: Option<Element<'_, Message>> = status_toast_bar(app);
+
+    let mut main_col = column![].spacing(0);
+    if app.sidebar_collapsed {
         let reopen_bar = container(
             row![
                 button(
@@ -103,10 +106,13 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
             bottom: 0.0,
             left: 16.0,
         });
-        column![reopen_bar, main_scroll].spacing(0).into()
-    } else {
-        main_scroll.into()
-    };
+        main_col = main_col.push(reopen_bar);
+    }
+    main_col = main_col.push(main_scroll);
+    if let Some(toast) = toast_bar {
+        main_col = main_col.push(toast);
+    }
+    let main_body: Element<'_, Message> = main_col.into();
 
     let main_canvas = container(main_body)
         .width(Length::Fill)
@@ -224,8 +230,10 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
     ]
     .spacing(10);
 
+    let mut scroll_col = column![].spacing(10);
+
     // Pinned section
-    col = col.push(section_header(
+    scroll_col = scroll_col.push(section_header(
         if app.pinned_expanded {
             "Pinned  ⌄"
         } else {
@@ -239,11 +247,11 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         for (idx, p) in app.projects.iter().enumerate().filter(|(_, p)| p.pinned) {
             pinned_list = pinned_list.push(project_sidebar_item(app, idx, p));
         }
-        col = col.push(pinned_list);
+        scroll_col = scroll_col.push(pinned_list);
     }
 
     // Projects section (unpinned)
-    col = col.push(section_header(
+    scroll_col = scroll_col.push(section_header(
         if app.projects_expanded {
             "Projects  ⌄"
         } else {
@@ -276,11 +284,11 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 proj_list = proj_list.push(project_sidebar_item(app, idx, p));
             }
         }
-        col = col.push(proj_list);
+        scroll_col = scroll_col.push(proj_list);
     }
 
     // Sources section
-    col = col.push(section_header(
+    scroll_col = scroll_col.push(section_header(
         if app.sources_expanded {
             "Sources  ⌄"
         } else {
@@ -339,20 +347,12 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 .padding([2, 8]),
             );
         }
-        col = col.push(src_col);
+        scroll_col = scroll_col.push(src_col);
     }
 
-    col = col.push(Space::new().height(Length::Fill));
+    col = col.push(scrollable(scroll_col).height(Length::Fill));
 
-    // Compact status + pinned Settings footer
-    col = col.push(
-        container(
-            text(truncate(&app.status_message, 32))
-                .size(10)
-                .color(theme::FG_SUBTLE),
-        )
-        .padding([0, 10]),
-    );
+    // Pinned Settings footer (status/toast lives in the main canvas strip so it stays visible when collapsed)
     col = col.push(nav_row(
         icons::SETTINGS,
         "Settings",
@@ -360,12 +360,83 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         Message::OpenSettings(SettingsSection::General),
     ));
 
+    let sidebar_w = (app.viewport_size.0 * 0.22).clamp(210.0, 252.0);
     container(col)
         .padding([12, 12])
-        .width(Length::Fixed(252.0))
+        .width(Length::Fixed(sidebar_w))
         .height(Length::Fill)
         .style(theme::chrome_bg)
         .into()
+}
+
+fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
+    if app.status_dismissed || (app.status_message.trim().is_empty() && app.busy_task.is_none()) {
+        return None;
+    }
+
+    let is_busy = app.busy_task.is_some();
+    let display_text = app
+        .busy_task
+        .as_deref()
+        .unwrap_or(app.status_message.as_str());
+    let (dot_color, text_color, bg_color, border_color) = if app.status_is_error {
+        (
+            theme::TIER2_RED,
+            theme::DANGER_FG,
+            theme::DANGER_BG,
+            theme::TIER2_RED,
+        )
+    } else if is_busy {
+        (
+            theme::LINK_BLUE,
+            theme::FG_SOFT,
+            theme::ELEVATED,
+            theme::BORDER_STRONG,
+        )
+    } else {
+        (
+            theme::CAT_SKILLS,
+            theme::FG_MUTED,
+            theme::CHROME,
+            theme::BORDER_SUBTLE,
+        )
+    };
+
+    Some(
+        container(
+            row![
+                container(Space::new())
+                    .width(Length::Fixed(7.0))
+                    .height(Length::Fixed(7.0))
+                    .style(theme::bar_seg_style(dot_color, true)),
+                text(display_text)
+                    .size(11)
+                    .color(text_color)
+                    .width(Length::Fill),
+                icon_btn(
+                    icons::CLOSE,
+                    12.0,
+                    theme::FG_SUBTLE,
+                    Message::DismissStatus,
+                    "Dismiss status message",
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 14])
+        .width(Length::Fill)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(bg_color)),
+            border: iced::Border {
+                color: border_color,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into(),
+    )
 }
 
 fn project_sidebar_item<'a>(
@@ -2402,7 +2473,9 @@ fn inspector_drawer<'a>(
 
     container(body_col)
         .padding([20, 16])
-        .width(Length::Fixed(340.0))
+        .width(Length::Fixed(
+            (app.viewport_size.0 * 0.30).clamp(240.0, 340.0),
+        ))
         .height(Length::Fill)
         .style(theme::drawer_style)
         .into()
@@ -2416,6 +2489,7 @@ fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
         OverlayModal::ProjectContextMenu(idx) => project_context_menu(app, *idx),
         OverlayModal::DeleteProjectConfirm(idx) => delete_confirm_modal(app, *idx),
         OverlayModal::Tier1Approval(id) => risk_modal(
+            app.viewport_size.0,
             "TIER 1 · EXECUTABLE",
             theme::TIER1_AMBER,
             "Approve executable script or hook?",
@@ -2425,6 +2499,7 @@ fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
             Message::ApproveTier1(id.clone()),
         ),
         OverlayModal::Tier2Bootstrap(id) => risk_modal(
+            app.viewport_size.0,
             "TIER 2 · EXTERNAL RUNTIME",
             theme::TIER2_RED,
             "Enable isolated external runtime?",
@@ -2448,17 +2523,46 @@ fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
         content
     };
 
-    let backdrop = container(absorbed_content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(theme::backdrop_style);
+    let is_context_menu = matches!(app.overlay, OverlayModal::ProjectContextMenu(_));
+    let backdrop: Element<'_, Message> = if is_context_menu {
+        // Anchor project popover near the sidebar rail without a harsh full-screen dim.
+        let top_offset = (app.viewport_size.1 * 0.24).clamp(120.0, 220.0);
+        let left_offset = if app.sidebar_collapsed {
+            16.0
+        } else {
+            ((app.viewport_size.0 * 0.22).clamp(210.0, 252.0) - 24.0).max(16.0)
+        };
+        container(absorbed_content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::Padding {
+                top: top_offset,
+                right: 16.0,
+                bottom: 16.0,
+                left: left_offset,
+            })
+            .style(|_| container::Style {
+                background: Some(iced::Background::Color(Color {
+                    a: 0.28,
+                    ..theme::BACKDROP
+                })),
+                ..Default::default()
+            })
+            .into()
+    } else {
+        container(absorbed_content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(theme::backdrop_style)
+            .into()
+    };
 
     if backdrop_dismissible {
         mouse_area(backdrop).on_press(Message::CloseOverlay).into()
     } else {
-        backdrop.into()
+        backdrop
     }
 }
 
@@ -2726,7 +2830,9 @@ fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
         .align_y(Alignment::Center)
     };
 
-    container(
+    let modal_w = (app.viewport_size.0 - 32.0).clamp(320.0, 460.0);
+    let modal_max_h = (app.viewport_size.1 - 32.0).max(280.0);
+    container(scrollable(
         column![
             row![
                 text("Create Project").size(15).color(theme::FG),
@@ -2745,9 +2851,10 @@ fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
             footer,
         ]
         .spacing(14),
-    )
+    ))
     .padding(20)
-    .width(Length::Fixed(460.0))
+    .width(Length::Fixed(modal_w))
+    .max_height(modal_max_h)
     .style(theme::modal_style(theme::POPOVER_BORDER))
     .into()
 }
@@ -3426,11 +3533,14 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
     .spacing(6)
     .padding([20, 28]);
 
+    let modal_w = (app.viewport_size.0 - 32.0).clamp(480.0, 920.0);
+    let modal_h = (app.viewport_size.1 - 32.0).clamp(360.0, 640.0);
+    let nav_w = (modal_w * 0.25).clamp(160.0, 228.0);
     container(
         row![
-            container(left_col)
+            container(scrollable(left_col).height(Length::Fill))
                 .padding([16, 14])
-                .width(Length::Fixed(228.0))
+                .width(Length::Fixed(nav_w))
                 .height(Length::Fill)
                 .style(theme::settings_left_nav_style),
             container(right_panel)
@@ -3439,8 +3549,8 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
         ]
         .spacing(0),
     )
-    .width(Length::Fixed(920.0))
-    .height(Length::Fixed(640.0))
+    .width(Length::Fixed(modal_w))
+    .height(Length::Fixed(modal_h))
     .style(theme::settings_shell_style)
     .into()
 }
@@ -3473,6 +3583,7 @@ fn delete_confirm_modal<'a>(app: &'a Cockpit, idx: usize) -> Element<'a, Message
         .get(idx)
         .map(|p| p.name.as_str())
         .unwrap_or("project");
+    let modal_w = (app.viewport_size.0 - 32.0).clamp(300.0, 440.0);
     container(
         column![
             row![
@@ -3507,12 +3618,14 @@ fn delete_confirm_modal<'a>(app: &'a Cockpit, idx: usize) -> Element<'a, Message
         .spacing(12),
     )
     .padding(20)
-    .width(Length::Fixed(440.0))
+    .width(Length::Fixed(modal_w))
     .style(theme::modal_style(theme::TIER2_RED))
     .into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn risk_modal<'a>(
+    viewport_w: f32,
     badge: &'a str,
     accent: Color,
     title: &'a str,
@@ -3526,6 +3639,7 @@ fn risk_modal<'a>(
     } else {
         theme::PILL_DANGER
     };
+    let modal_w = (viewport_w - 32.0).clamp(300.0, 460.0);
     container(
         column![
             row![
@@ -3575,7 +3689,7 @@ fn risk_modal<'a>(
         .spacing(12),
     )
     .padding(20)
-    .width(Length::Fixed(460.0))
+    .width(Length::Fixed(modal_w))
     .style(theme::modal_style(accent))
     .into()
 }
