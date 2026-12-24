@@ -4,6 +4,7 @@
 pub mod ecc;
 pub mod git;
 pub mod local;
+pub mod manifest;
 pub mod platform;
 pub mod scanner;
 pub mod source;
@@ -14,9 +15,15 @@ pub use git::{
     xdg_sources_cache_dir,
 };
 pub use local::LocalPluginsSource;
+pub use manifest::{
+    ParsedComponentSpec, ParsedPluginMeta, PluginComponentDecl, PluginSourceManifest,
+    PluginUpstreamDecl, parse_component_kind, parse_platforms, parse_risk_tier,
+};
 pub use platform::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, OpenCodeAdapter, PlatformAdapter,
     adapter_for, collect_component_emitted_files, sanitize_component_slug,
 };
 pub use scanner::scan_project_inventory;
-pub use source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
+pub use source::{
+    AdapterError, AdapterResult, DiscoveredComponent, PluginUpstreamMeta, SourceProvider,
+};

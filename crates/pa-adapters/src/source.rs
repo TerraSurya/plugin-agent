@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pa_core::{ComponentKind, ProviderKind, RiskTier};
+use pa_core::{ComponentKind, PlatformTarget, ProviderKind, RiskTier};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -28,6 +28,18 @@ pub enum AdapterError {
 
 pub type AdapterResult<T> = Result<T, AdapterError>;
 
+/// Optional upstream provenance metadata declared in `plugin-source.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginUpstreamMeta {
+    pub provider: ProviderKind,
+    pub url: String,
+    #[serde(default)]
+    pub git_ref: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    pub risk_tier: RiskTier,
+}
+
 /// Indexed descriptor for a single component discovered from an upstream source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveredComponent {
@@ -42,6 +54,18 @@ pub struct DiscoveredComponent {
     /// Explicit (`depends_on`) and detected cross-skill references for graph preview.
     #[serde(default)]
     pub references: Vec<String>,
+    /// Target platforms declared compatible with this component (`plugin-source.json`).
+    #[serde(default)]
+    pub supported_platforms: Vec<PlatformTarget>,
+    /// Logical plugin ID owning this component when declared via `plugin-source.json`.
+    #[serde(default)]
+    pub plugin_id: Option<String>,
+    /// SPDX license identifier or redistribution note from `plugin-source.json`.
+    #[serde(default)]
+    pub license: Option<String>,
+    /// Optional upstream provenance metadata from `plugin-source.json`.
+    #[serde(default)]
+    pub upstream: Option<PluginUpstreamMeta>,
 }
 
 /// Trait implemented by upstream component providers (`GitSource`, `LocalPathSource`, etc.).

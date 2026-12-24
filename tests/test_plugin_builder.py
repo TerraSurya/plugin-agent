@@ -17,6 +17,7 @@ from plugin_builder import TARGETS, build_plugin, catalog, init_plugin, scaffold
 
 
 REPO = Path(__file__).resolve().parents[1]
+BUILDER = REPO / "tools/plugin_builder.py"
 
 
 class BuilderTests(unittest.TestCase):
@@ -371,6 +372,144 @@ class BuilderTests(unittest.TestCase):
                     "ui-only-web-fallback.md",
                 ):
                     self.assertTrue((package / skill_root / "github/references" / ref).is_file())
+
+    def test_validate_contract_accepts_extended_fields_and_rejects_invalid(self):
+        plugin_dir = self.root / "plugins/sample-contract"
+        (plugin_dir / "skills/core-flow").mkdir(parents=True)
+        (plugin_dir / "skills/core-flow/SKILL.md").write_text(
+            "---\nname: core-flow\ndescription: Core workflow\n---\n\nSteps.\n",
+            encoding="utf-8",
+        )
+        (plugin_dir / "hooks").mkdir(parents=True)
+        (plugin_dir / "hooks/guard.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+        manifest = {
+            "name": "sample-contract",
+            "version": "0.1.0",
+            "description": "Plugin with extended handoff contract",
+            "license": "MIT OR Apache-2.0",
+            "supported_platforms": ["antigravity", "claude-code", "codex"],
+            "upstream": {
+                "provider": "git",
+                "url": "https://example.invalid/upstream.git",
+                "ref": "main",
+                "mode": "pinned-ref",
+                "riskTier": 1,
+            },
+            "components": [
+                {
+                    "id": "core-flow",
+                    "kind": "skill",
+                    "path": "skills/core-flow/SKILL.md",
+                    "platforms": ["antigravity", "claude-code", "codex"],
+                },
+                {
+                    "id": "guard",
+                    "kind": "hook",
+                    "path": "hooks/guard.sh",
+                    "platforms": ["claude-code"],
+                    "riskTier": "tier1-executable",
+                },
+            ],
+            "targets": {
+                "antigravity": {"capabilities": ["skills"]},
+                "claude-code": {"capabilities": ["skills", "hooks"]},
+            },
+        }
+        descriptor = plugin_dir / "plugin-source.json"
+        descriptor.write_text(json.dumps(manifest), encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(BUILDER), "--workspace", str(self.root), "validate-contract", "sample-contract"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["hasContractFields"])
+        self.assertEqual(report["license"], "MIT OR Apache-2.0")
+        self.assertEqual(report["upstream"]["riskTier"], 1)
+        self.assertEqual(len(report["components"]), 2)
+
+        # Reject path traversal and boolean riskTier
+        bad = json.loads(json.dumps(manifest))
+        bad["components"][0]["path"] = "../escape.md"
+        descriptor.write_text(json.dumps(bad), encoding="utf-8")
+        proc_bad_path = subprocess.run(
+            [sys.executable, str(BUILDER), "--workspace", str(self.root), "validate-contract", "sample-contract"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc_bad_path.returncode, 0)
+
+        bad_tier = json.loads(json.dumps(manifest))
+        bad_tier["upstream"]["riskTier"] = True
+        descriptor.write_text(json.dumps(bad_tier), encoding="utf-8")
+        proc_bad_tier = subprocess.run(
+            [sys.executable, str(BUILDER), "--workspace", str(self.root), "validate-contract", "sample-contract"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc_bad_tier.returncode, 0)
+
+        # Reject duplicate (id, kind) and missing declared component path
+        bad_dup = json.loads(json.dumps(manifest))
+        bad_dup["components"].append(bad_dup["components"][0])
+        descriptor.write_text(json.dumps(bad_dup), encoding="utf-8")
+        proc_bad_dup = subprocess.run(
+            [sys.executable, str(BUILDER), "--workspace", str(self.root), "validate-contract", "sample-contract"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc_bad_dup.returncode, 0)
+
+        # Existing repo plugins remain backward compatible under validate-contract --all
+        proc_all = subprocess.run(
+            [sys.executable, str(BUILDER), "--workspace", str(REPO), "validate-contract", "--all"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_all.returncode, 0, proc_all.stdout + proc_all.stderr)
+        all_report = json.loads(proc_all.stdout)
+        self.assertTrue(all_report["ok"])
+        self.assertGreaterEqual(len(all_report["reports"]), 1)
+
+        # Standalone descriptor path validation works outside plugins/
+        standalone = self.root / "standalone-plugin"
+        (standalone / "skills/only").mkdir(parents=True)
+        (standalone / "skills/only/SKILL.md").write_text(
+            "---\nname: only\ndescription: Standalone\n---\n\nBody.\n",
+            encoding="utf-8",
+        )
+        standalone_manifest = {
+            "name": "standalone-plugin",
+            "version": "0.1.0",
+            "description": "Standalone plugin",
+            "license": "MIT",
+            "components": [
+                {
+                    "id": "only",
+                    "kind": "skill",
+                    "path": "skills/only/SKILL.md",
+                    "platforms": ["antigravity"],
+                }
+            ],
+            "targets": {"antigravity": {"capabilities": ["skills"]}},
+        }
+        (standalone / "plugin-source.json").write_text(json.dumps(standalone_manifest), encoding="utf-8")
+        proc_standalone = subprocess.run(
+            [sys.executable, str(BUILDER), "validate-contract", str(standalone)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_standalone.returncode, 0, proc_standalone.stdout + proc_standalone.stderr)
 
 
 if __name__ == "__main__":
