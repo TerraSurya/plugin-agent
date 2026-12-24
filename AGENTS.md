@@ -18,7 +18,8 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 ## When to Load the Workflow Skill
 Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-agent-workflow/SKILL.md) before:
 - Checking repository, Milestone, Discussion, CI, or Project #1 status (read-only).
-- Creating or triaging Issues or Discussions (mandatory native Types, `Priority`/`Effort` Issue Fields, existing labels only).
+- Choosing the next issue to work on (strict `Milestone` → `blockedBy` → `Order` → `Priority` rule).
+- Creating or triaging Issues or Discussions (mandatory native Types, `Priority`/`Effort` Issue Fields, `Order`, `blockedBy`, existing labels only).
 - Converting an Issue ↔ Discussion.
 - Branching, implementing, verifying, pushing, or opening a Pull Request.
 - Deferring, pausing, or writing a cross-device/cross-agent handoff.
