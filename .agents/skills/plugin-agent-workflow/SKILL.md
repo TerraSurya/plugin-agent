@@ -27,9 +27,22 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 - **Root rule symlinks:** Root `AGENTS.md` is canonical; `GEMINI.md` and `CLAUDE.md` symlink to `AGENTS.md`. Do not break them.
 - **Language policy:** Write all AI-agent responses, commits, Issues, PRs, Discussions, docs, and handoff notes in clear, concise English (even if the user sends a prompt in another language).
 
-## 2. Strict 5-Mode Router
+## 2. Strict 5-Mode Router & Next-Issue Rule
 
 Identify the exact mode from the user's request. Never silently cross from a read-only or record-only mode into code edits, commits, or PRs.
+
+### Next-Issue Selection Algorithm *(when user says "continue", "lanjut", or "next issue")*
+Never pick an arbitrary `Todo` issue. Always select the next issue deterministically using this exact order:
+
+1. **Fetch full state (Mode A):** Read open Milestones, open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), and Project #1 `Status` + `Order`.
+2. **Active Milestone gate:** Restrict candidates to the **lowest semver `OPEN` Milestone** with `open_issues > 0`. Never pick from a future milestone or `NO_MILESTONE` unless explicitly instructed.
+3. **Readiness gate:** Keep only issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred` or `needs-decision` labels.
+4. **Sequence & tie-breakers:** Sort remaining candidates by:
+   1. Project #1 `Order` ascending (nulls last; numbered in steps of `10`: `10, 20, 30, ...`)
+   2. Account Issue Field `Priority` (`Critical` > `High` > `Medium` > `Low`)
+   3. Account Issue Field `Effort` (`XS` < `S` < `M` < `L` < `XL`)
+   4. Issue number ascending
+5. **Verification check:** If the top candidate carries `needs-verification` (or multiple candidates tie), report the top 1–2 candidates with reasons and ask owner confirmation before coding.
 
 ### Mode A — Read-Only Status / Audit / Discussion
 *Zero local edits. Zero GitHub writes.*
@@ -39,14 +52,14 @@ git status -sb
 gh issue list --repo TerraSurya/plugin-agent --state open
 gh pr list --repo TerraSurya/plugin-agent
 gh api repos/TerraSurya/plugin-agent/milestones?state=all --jq '.[] | {number, title, state, open_issues, closed_issues}'
-gh api graphql -f query='{ repository(owner:"TerraSurya", name:"plugin-agent") { discussions(first:20) { nodes { number title closed stateReason category { name } labels(first:10) { nodes { name } } comments { totalCount } } } } }'
-gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { items(first:50) { nodes { content { ... on Issue { number title state } } fieldValues(first:10) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { field { ... on ProjectV2SingleSelectField { name } } name } ... on ProjectV2ItemFieldTextValue { field { ... on ProjectV2Field { name } } text } } } } } } } }'
+gh api graphql -f query='{ repository(owner:"TerraSurya", name:"plugin-agent") { issues(first:50, states:[OPEN]) { nodes { number title milestone { title } labels(first:10) { nodes { name } } blockedBy(first:10) { nodes { number state } } issueFieldValues(first:10) { nodes { ... on IssueFieldSingleSelectValue { field { ... on IssueFieldSingleSelect { name } } name } } } } } discussions(first:20) { nodes { number title closed stateReason category { name } labels(first:10) { nodes { name } } comments { totalCount } } } } }'
+gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { items(first:50) { nodes { content { ... on Issue { number title state } } fieldValues(first:15) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { field { ... on ProjectV2SingleSelectField { name } } name } ... on ProjectV2ItemFieldTextValue { field { ... on ProjectV2Field { name } } text } ... on ProjectV2ItemFieldNumberValue { field { ... on ProjectV2Field { name } } number } } } } } } } }'
 ```
 
 ### Mode B — Record-Only Notes / Backlog Creation
 *GitHub metadata writes only. Zero local code edits.*
 
-**Create an Issue (all 5 metadata items are mandatory):**
+**Create an Issue (all 6 metadata items are mandatory):**
 1. Check existing labels: `gh label list --repo TerraSurya/plugin-agent --limit 100`.
 2. Create the issue with existing labels only and a matching open milestone:
    ```bash
@@ -64,7 +77,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    gh api graphql -f query='mutation { setIssueFieldValue(input: { issueId: "<ISSUE_NODE_ID>", issueFields: [ { fieldId: "IFSS_kgDOAxan4A", singleSelectOptionId: "<PRIORITY_OPT_ID>" }, { fieldId: "IFSS_kgDOAxan4Q", singleSelectOptionId: "<EFFORT_OPT_ID>" } ] }) { issue { number } } }'
    ```
    Do not duplicate `Priority` or `Effort` as labels or Project-only fields.
-5. Add the issue to Project #1 (`PVT_kwHOEGj8e84Bw0N7`) with `addProjectV2ItemById`, then set `Status`, `Module`, and `Target Release` via `updateProjectV2ItemFieldValue`.
+5. Add the issue to Project #1 (`PVT_kwHOEGj8e84Bw0N7`) with `addProjectV2ItemById`, then set `Status`, `Module`, `Target Release`, and **`Order`** (`PVTF_lAHOEGj8e84Bw0N7zhuu_rA`, numeric in steps of `10`, e.g. `10, 20, 30`; use `900+` for deferred/no-milestone backlog) via `updateProjectV2ItemFieldValue`.
+6. When the issue depends on another issue, wire native **`blockedBy`** via GraphQL `addBlockedBy(input: { issueId: "<ISSUE_NODE_ID>", blockingIssueId: "<BLOCKING_ISSUE_NODE_ID>" })` instead of prose-only notes.
 
 **Create a Discussion (RFCs, ideas, Q&A, polls, announcements, showcase):**
 1. Pick the category matching the topic using the Section 3 Discussion Categories table (never default blindly to `Ideas`).
@@ -151,6 +165,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 - **Project #1 (`Plugin Agent Development`):** `PVT_kwHOEGj8e84Bw0N7`
   - `Status` (`PVTSSF_lAHOEGj8e84Bw0N7zhuu_nk`): `Todo` (`f75ad846`), `In Progress` (`47fc9ee4`), `Done` (`98236657`)
   - `Module` (`PVTSSF_lAHOEGj8e84Bw0N7zhuu_s0`): `Core`, `Cockpit UI`, `ECC Adapter`, `Skill Injector`, `Token Optimizer`, `MCP Gateway`, `Platform Sync`, `Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Plugins`, `Documentation`, `Tooling`
+  - `Order` (number): `PVTF_lAHOEGj8e84Bw0N7zhuu_rA` — sequence within a milestone in steps of `10` (`10, 20, 30, ...`; `900+` for deferred/backlog)
   - `Target Release` (text): `PVTF_lAHOEGj8e84Bw0N7zhuu_tk`
 - **Account Issue Fields (shared across `TerraSurya`):**
   - `Priority` (`IFSS_kgDOAxan4A`): `Critical` (`IFSSO_kgDOBWiv7w`), `High` (`IFSSO_kgDOBWiv8A`), `Medium` (`IFSSO_kgDOBWiv8Q`), `Low` (`IFSSO_kgDOBWiv8g`)
@@ -163,7 +178,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
   - `Q&A` (`DIC_kwDOWTa3Ms4DOIJ0`) — Technical or usage questions expecting a single accepted answer.
   - `Show and tell` (`DIC_kwDOWTa3Ms4DOIJ2`) — Plugin demos, `pa-cockpit` UI showcases, and experiments.
 - **Discussion Close Reasons (`DiscussionCloseReason`):** `RESOLVED` (locked decisions shipped or fully promoted to Issues), `OUTDATED` (superseded/obsolete), `DUPLICATE` (covered by another Discussion).
-- **Milestones (re-verify via Mode A):** Open: `#6 v0.1.2`, `#3 v0.2.0`, `#4 v0.3.0`. Closed: `#1 v0.0.1`, `#2 v0.1.0`, `#5 v0.1.1`.
+- **Milestones (re-verify via Mode A):** Open: `#3 v0.2.0`, `#4 v0.3.0`. Closed: `#1 v0.0.1`, `#2 v0.1.0`, `#5 v0.1.1`, `#6 v0.1.2`.
 - **Verified Labels (29 — existing labels only):** `accessibility`, `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `dependencies`, `github_actions`, `javascript`, `architecture`, `agent-ready`, `needs-decision`, `needs-design`, `needs-reproduction`, `needs-verification`, `deferred`, `experimental`, `breaking-change`, `regression`, `technical-debt`, `performance`, `security`, `ui`, `ux`, `rfc`.
 - **Label Policy:** Never run `gh label create` unilaterally. If a label is missing, attach the closest existing label and propose `name`, `description`, `color`, and rationale to the owner first.
 
