@@ -23,10 +23,11 @@ plugin/
 │       ├── index.html
 │       ├── styles.css
 │       └── app.js
-└── skills/                                  # Orchestrator-only workflows
+└── skills/                                  # Antigravity plugin-scoped workflows
     ├── orchestra-route-task/SKILL.md
     ├── orchestra-parallel-bakeoff/SKILL.md
-    └── orchestra-review-worktree/SKILL.md
+    ├── orchestra-review-worktree/SKILL.md
+    └── pg-orchestra-worktree-hygiene/SKILL.md
 ```
 
 ### Aux Pane UI (`sidecars/orchestra_board/`)
@@ -72,8 +73,8 @@ If the checkout moves, run `uv sync --locked --reinstall-package orchestra-platf
 
 | Scope | Location | Consumers | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Plugin Skills** | `plugin/skills/` | Google Antigravity only | `orchestra-route-task`, `orchestra-parallel-bakeoff`, `orchestra-review-worktree` |
-| **Shared Global Skills** | `shared-skills/` -> `~/.agents/skills/` | Antigravity, Codex CLI, OpenCode CLI | `orchestra-worker-protocol`, `orchestra-worktree-hygiene` |
+| **Plugin Skills** | `plugin/skills/` | Google Antigravity only (active only when plugin is enabled) | `orchestra-route-task`, `orchestra-parallel-bakeoff`, `orchestra-review-worktree`, `pg-orchestra-worktree-hygiene` |
+| **Worker Shared Skills** | `shared-skills/` -> `~/.agents/skills/` (+ `~/.codex/skills/`) | Codex CLI, OpenCode CLI | `orchestra-worker-protocol`, `orchestra-worktree-hygiene` |
 | **Repo Developer Skill** | `.agents/skills/` | Coding agents working inside this repo | `onboard-orchestra-platform` (researches and onboards new worker CLIs per [PLATFORM_ONBOARDING.md](./PLATFORM_ONBOARDING.md)) |
 
 Workers (`codex` and `opencode`) do **not** need orchestrator skills (`route-task`, `parallel-bakeoff`, `review-worktree`) because workers never dispatch other workers or merge branches. Keeping those inside `plugin/skills/` keeps worker context lean.
@@ -100,7 +101,7 @@ All Orchestra skills use the `orchestra-*` prefix and never touch `.system/` or 
 uv run --offline python scripts/sync_skills.py
 ```
 
-### Apply Symlinks and Register in Antigravity
+### Apply Symlinks for Codex & OpenCode Workers
 
 ```bash
 uv run --offline python scripts/sync_skills.py --apply
@@ -108,13 +109,13 @@ uv run --offline python scripts/sync_skills.py --apply
 
 What `--apply` does:
 1. Validates YAML frontmatter (`name` lowercase-hyphenated matching folder name, non-empty `description`) for every folder in `shared-skills/`.
-2. Symlinks `shared-skills/*` into `~/.agents/skills/`.
-3. Registers `{"path": "~/.agents/skills"}` in `~/.gemini/config/skills.json` **without overwriting** existing `entries` or `inherits`.
-4. Symlinks `shared-skills/*` into `~/.codex/skills/` when `~/.codex` exists (or `--codex` is passed), skipping `.system/` and refusing to clobber non-Orchestra files.
+2. Symlinks `shared-skills/*` into `~/.agents/skills/` (discovered by OpenCode CLI and Codex CLI).
+3. Symlinks `shared-skills/*` into `~/.codex/skills/` when `~/.codex` exists (or `--codex` is passed), skipping `.system/` and refusing to clobber non-Orchestra files.
+4. Intentionally leaves `~/.gemini/config/skills.json` untouched so Antigravity loads Orchestra skills strictly through the `orchestra-platform` / `pg-orchestra-platform` plugin lifecycle.
 
 ### Useful Flags
 
 - `--dry-run` *(default)*: Print planned operations without touching disk.
-- `--apply`: Create symlinks and update `skills.json`.
-- `--skip-codex`: Sync only `~/.agents/skills/` and `~/.gemini/config/skills.json`.
+- `--apply`: Create symlinks in `~/.agents/skills/` and (when present) `~/.codex/skills/`.
+- `--skip-codex`: Sync only `~/.agents/skills/`.
 - `--json`: Machine-readable JSON output for automation or verification.

@@ -1,4 +1,4 @@
-"""Idempotent synchronization script for Orchestra Platform shared global skills."""
+"""Idempotent synchronization script for Orchestra Platform worker shared skills."""
 
 from __future__ import annotations
 
@@ -31,8 +31,6 @@ class SyncReport:
     dry_run: bool
     skills: list[str] = field(default_factory=list)
     actions: list[SymlinkAction] = field(default_factory=list)
-    gemini_skills_json: Path | None = None
-    gemini_entry_status: str = "unchanged"  # add | unchanged | invalid
     codex_synced: bool = False
     conflicts: list[str] = field(default_factory=list)
 
@@ -51,8 +49,6 @@ class SyncReport:
                 }
                 for a in self.actions
             ],
-            "gemini_skills_json": str(self.gemini_skills_json) if self.gemini_skills_json else None,
-            "gemini_entry_status": self.gemini_entry_status,
             "codex_synced": self.codex_synced,
             "conflicts": self.conflicts,
         }
@@ -223,74 +219,23 @@ def _plan_or_apply_symlink(
     )
 
 
-def _format_skills_json_entry(agents_skills_dir: Path) -> str:
-    default_agents = Path("~/.agents/skills").expanduser().resolve()
-    if agents_skills_dir.expanduser().resolve() == default_agents:
-        return "~/.agents/skills"
-    return str(agents_skills_dir.expanduser().resolve())
-
-
-def _sync_gemini_skills_json(
-    gemini_skills_json: Path,
-    agents_skills_dir: Path,
-    *,
-    dry_run: bool,
-) -> str:
-    resolved_agents = agents_skills_dir.expanduser().resolve()
-    data: dict[str, Any]
-    if gemini_skills_json.exists():
-        raw_text = gemini_skills_json.read_text(encoding="utf-8").strip()
-        parsed = json.loads(raw_text) if raw_text else {}
-        if not isinstance(parsed, dict):
-            return "invalid"
-        data = parsed
-    else:
-        data = {}
-
-    entries = data.get("entries")
-    if entries is None:
-        entries = []
-    elif not isinstance(entries, list):
-        return "invalid"
-
-    for item in entries:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            raw_entry_path = item["path"]
-            if raw_entry_path == "~/.agents/skills" and resolved_agents == (
-                Path("~/.agents/skills").expanduser().resolve()
-            ):
-                return "unchanged"
-            try:
-                if Path(raw_entry_path).expanduser().resolve() == resolved_agents:
-                    return "unchanged"
-            except OSError:
-                continue
-
-    new_entries = list(entries)
-    new_entries.append({"path": _format_skills_json_entry(agents_skills_dir)})
-    data["entries"] = new_entries
-
-    if not dry_run:
-        gemini_skills_json.parent.mkdir(parents=True, exist_ok=True)
-        gemini_skills_json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-    return "add"
-
-
 def sync_skills(
     *,
     source_dir: Path | None = None,
     agents_skills_dir: Path | None = None,
-    gemini_skills_json: Path | None = None,
     codex_skills_dir: Path | None = None,
     codex_system_dir: Path | None = None,
     include_codex: bool | None = None,
     dry_run: bool = True,
 ) -> SyncReport:
-    """Sync shared skills to `~/.agents/skills`, `~/.gemini/config/skills.json`, and Codex."""
+    """Sync worker shared skills to `~/.agents/skills` and Codex (`~/.codex/skills`).
+
+    Antigravity receives Orchestra skills exclusively through the `orchestra-platform`
+    plugin (`plugin/skills/`) and is intentionally not registered in
+    `~/.gemini/config/skills.json`.
+    """
     src_dir = (source_dir or (default_repo_root() / "shared-skills")).expanduser()
     agents_dir = (agents_skills_dir or Path("~/.agents/skills")).expanduser()
-    gemini_json = (gemini_skills_json or Path("~/.gemini/config/skills.json")).expanduser()
     codex_dir = (codex_skills_dir or Path("~/.codex/skills")).expanduser()
     system_dir = (codex_system_dir or (codex_dir / ".system")).expanduser()
 
@@ -306,7 +251,6 @@ def sync_skills(
         pass_report = SyncReport(
             dry_run=dry_run,
             skills=[d.name for d in skill_dirs],
-            gemini_skills_json=gemini_json,
             codex_synced=should_sync_codex,
         )
         for skill_dir in skill_dirs:
@@ -319,13 +263,6 @@ def sync_skills(
             pass_report.actions.append(action)
             if action.status == "conflict":
                 pass_report.conflicts.append(f"{action.target}: {action.detail}")
-
-        entry_status = _sync_gemini_skills_json(gemini_json, agents_dir, dry_run=pass_dry_run)
-        pass_report.gemini_entry_status = entry_status
-        if entry_status == "invalid":
-            pass_report.conflicts.append(
-                f"{gemini_json}: existing JSON is not an object with entries list"
-            )
 
         if should_sync_codex:
             for skill_dir in skill_dirs:
@@ -349,7 +286,7 @@ def sync_skills(
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for `sync_skills.py`."""
     parser = argparse.ArgumentParser(
-        description="Idempotently symlink Orchestra shared-skills and register Antigravity skills.",
+        description="Idempotently symlink Orchestra shared-skills for OpenCode and Codex workers.",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -360,7 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode_group.add_argument(
         "--apply",
         action="store_true",
-        help="Apply symlinks and register ~/.agents/skills in ~/.gemini/config/skills.json.",
+        help="Apply symlinks into ~/.agents/skills and (when present) ~/.codex/skills.",
     )
     parser.add_argument("--source-dir", type=Path, default=None, help="Path to shared-skills/.")
     parser.add_argument(
@@ -368,12 +305,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Target global agents skills directory (default: ~/.agents/skills).",
-    )
-    parser.add_argument(
-        "--gemini-skills-json",
-        type=Path,
-        default=None,
-        help="Path to Antigravity skills.json (default: ~/.gemini/config/skills.json).",
     )
     parser.add_argument(
         "--codex-dir",
@@ -410,7 +341,6 @@ def main(argv: list[str] | None = None) -> int:
     report = sync_skills(
         source_dir=args.source_dir,
         agents_skills_dir=args.agents_dir,
-        gemini_skills_json=args.gemini_skills_json,
         codex_skills_dir=args.codex_dir,
         include_codex=include_codex,
         dry_run=dry_run,
@@ -423,7 +353,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{mode_label}] Discovered {len(report.skills)} shared skill(s): {report.skills}")
         for act in report.actions:
             print(f"  - {act.status.upper()}: {act.target} ({act.detail})")
-        print(f"  - GEMINI skills.json ({report.gemini_skills_json}): {report.gemini_entry_status}")
         if report.conflicts:
             print("Conflicts detected:", file=sys.stderr)
             for item in report.conflicts:

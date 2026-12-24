@@ -43,7 +43,7 @@ flowchart TD
 
     subgraph CustomizationLayer["2. Cross-Agent Customization & UI Layer"]
         Plugin["Antigravity Plugin: orchestra-platform\n(plugin.json, mcp_config.json, rules/AGENTS.md, skills/, sidecars/orchestra_board)"]
-        GlobalSkills["Shared Global Skills (~/.agents/skills/)"]
+        GlobalSkills["Worker Shared Skills (~/.agents/skills/)"]
         UIPane["Aux Pane UI Sidecar (orchestra-ui-sidecar)\nRead-only HTTP + Swarm-style UI"]
     end
 
@@ -66,7 +66,6 @@ flowchart TD
 
     Codex --> WT1
     OpenCode --> WT2
-    GlobalSkills -.-> AGY
     GlobalSkills -.-> Codex
     GlobalSkills -.-> OpenCode
 ```
@@ -82,11 +81,11 @@ orchestra-platform/
 │   ├── orchestra.example.toml       # Runtime limits, repo allowlists, worker defaults
 │   └── systemd/                     # `orchestra-model-sync.{service,timer}`
 ├── plugin/                          # Antigravity plugin (`plugin.json`, `mcp_config.json`, `assets/logo.svg`, `rules/AGENTS.md`, `skills/`, `sidecars/orchestra_board/`)
-├── shared-skills/                   # Canonical global skills synced to `~/.agents/skills/`
+├── shared-skills/                   # Canonical worker skills synced to `~/.agents/skills/` (Codex/OpenCode)
 ├── .agents/skills/                  # Repo-local developer skill (`onboard-orchestra-platform`)
 ├── scripts/
 │   ├── sync_free_models.py          # Populate SQLite `model_catalog`
-│   └── sync_skills.py               # Idempotent global skill & `skills.json` symlink manager
+│   └── sync_skills.py               # Idempotent worker skill symlink manager (`~/.agents/skills/` & `~/.codex/skills/`)
 ├── src/orchestra_platform/
 │   ├── server.py                    # MCPServer exposing 10 atomic tools (stdio / streamable-http)
 │   ├── ui_sidecar.py                # Read-only Swarm-style Aux Pane HTTP backend (`orchestra-ui-sidecar`)
