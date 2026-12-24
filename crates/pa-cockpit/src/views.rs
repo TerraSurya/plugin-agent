@@ -9,8 +9,9 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{
-    BudgetWarning, ComponentKind, InjectionMode, MemberFolderKind, PlatformTarget, ProviderKind,
-    RiskTier, SyncActionKind, classify_member_folders,
+    BudgetWarning, ComponentKind, ComponentOwnership, FolderRole, InjectionMode, MemberFolderKind,
+    NativeCollisionKind, NativeCollisionWarning, NativeComponentEntry, PlatformTarget,
+    ProviderKind, RiskTier, SyncActionKind, classify_member_folders,
 };
 
 use crate::config::expand_tilde;
@@ -21,8 +22,9 @@ use crate::controls::{
 use crate::icons;
 use crate::state::{
     BreakdownCategory, CATALOG_SEARCH_ID, CategoryBreakdown, Cockpit, ComponentSyncState,
-    CreateProjectTab, MainView, Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection,
-    make_selection_key,
+    CreateProjectTab, InspectedTarget, InventoryOriginFilter, InventoryPlatformFilter, MainView,
+    Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection, entry_collisions,
+    entry_has_conflict, folder_attribution_label, inventory_folder_options, make_selection_key,
 };
 use crate::theme;
 
@@ -121,16 +123,24 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
 
     shell = shell.push(main_canvas);
 
-    // Optional Right Contextual Inspector Drawer (360px)
-    if let Some(id) = &app.inspected_id
-        && let Some((_, _, idx, comp)) = app.resolve_component(id)
-    {
-        shell = shell.push(inspector_drawer(
-            app,
-            comp,
-            idx.commit_sha.as_deref(),
-            preview,
-        ));
+    // Optional Right Contextual Inspector Drawer (340px)
+    match &app.inspected_id {
+        Some(InspectedTarget::Catalog(id)) => {
+            if let Some((_, _, idx, comp)) = app.resolve_component(id) {
+                shell = shell.push(inspector_drawer(
+                    app,
+                    comp,
+                    idx.commit_sha.as_deref(),
+                    preview,
+                ));
+            }
+        }
+        Some(InspectedTarget::Inventory { .. }) => {
+            if let Some(entry) = app.resolve_inspected_inventory() {
+                shell = shell.push(inventory_inspector_drawer(app, entry));
+            }
+        }
+        None => {}
     }
 
     let base = container(shell)
@@ -509,6 +519,7 @@ fn project_sidebar_item<'a>(
     }
 
     let pending_writes = project_pending_changes(p);
+    let total_components = p.selected_ids.len() + p.cached_inventory.native_unmanaged_count();
     let sub = column![
         sub_link(
             "Overview & Folders",
@@ -516,7 +527,7 @@ fn project_sidebar_item<'a>(
             Message::OpenProjectSub(idx, MainView::ProjectOverview)
         ),
         sub_link(
-            format!("Injected Skills ({})", p.selected_ids.len()),
+            format!("Components ({total_components})"),
             theme::FG_SUBTLE,
             Message::OpenProjectSub(idx, MainView::ProjectInjected),
         ),
@@ -983,7 +994,10 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
         .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
         .unwrap_or(ComponentSyncState::NotSelected);
     let selected = sync_state != ComponentSyncState::NotSelected;
-    let inspected = app.inspected_id.as_deref() == Some(comp_key.as_str());
+    let inspected = matches!(
+        &app.inspected_id,
+        Some(InspectedTarget::Catalog(id)) if id == &comp_key
+    );
     let unsupported =
         active_project.and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
     let no_project = active_project.is_none();
@@ -1506,7 +1520,7 @@ fn project_header<'a>(
                 Message::OpenProjectSub(app.active_project_idx, MainView::ProjectOverview),
             ),
             (
-                "Injected".into(),
+                "Components".into(),
                 app.view == MainView::ProjectInjected,
                 Message::OpenProjectSub(app.active_project_idx, MainView::ProjectInjected),
             ),
@@ -1873,9 +1887,125 @@ fn project_workspace_view<'a>(
     ]
     .spacing(8);
 
-    column![header, folders_section, cost_section, skills_section]
-        .spacing(20)
+    let mut overview_col = column![header, folders_section];
+    if !project.cached_inventory.collisions.is_empty() {
+        overview_col = overview_col.push(collision_warnings_card(
+            &project.cached_inventory.collisions,
+        ));
+    }
+    overview_col = overview_col.push(cost_section).push(skills_section);
+    overview_col.spacing(20).into()
+}
+
+fn collision_warnings_card<'a>(collisions: &'a [NativeCollisionWarning]) -> Element<'a, Message> {
+    let mut rows = column![].spacing(6);
+    rows = rows.push(
+        row![
+            icons::icon(icons::WARNING_TRIANGLE, 14.0, theme::TIER1_AMBER),
+            text(format!(
+                "Pre-sync Native Collisions & Shadowing ({})",
+                collisions.len()
+            ))
+            .size(12)
+            .color(theme::TIER1_AMBER),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+    for w in collisions.iter().take(6) {
+        let (tag, bg, fg) = match w.kind {
+            NativeCollisionKind::CatalogOverridesNative => {
+                ("OVERRIDE", theme::PILL_DANGER.0, theme::PILL_DANGER.1)
+            }
+            NativeCollisionKind::MonorepoFolderOverlap => {
+                ("SHADOW", theme::PILL_WARN.0, theme::PILL_WARN.1)
+            }
+        };
+        rows = rows.push(
+            row![
+                pill(tag, bg, fg, None),
+                text(&w.message)
+                    .size(11)
+                    .color(theme::FG_SOFT)
+                    .width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    if collisions.len() > 6 {
+        rows = rows.push(
+            text(format!(
+                "...and {} more collision warning(s).",
+                collisions.len() - 6
+            ))
+            .size(11)
+            .color(theme::FG_MUTED),
+        );
+    }
+    container(rows)
+        .padding([12, 16])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgb(
+                0.118, 0.086, 0.043,
+            ))),
+            border: iced::Border {
+                color: theme::TIER1_AMBER,
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            ..Default::default()
+        })
         .into()
+}
+
+fn risk_tier_pill<'a>(risk_tier: RiskTier) -> Element<'a, Message> {
+    match risk_tier {
+        RiskTier::Tier0Declarative => pill("Tier 0 · Text", theme::TRACK_BG, theme::FG_MUTED, None),
+        RiskTier::Tier1Executable => pill(
+            "Tier 1 · Script",
+            theme::PILL_WARN.0,
+            theme::TIER1_AMBER,
+            Some(theme::TIER1_AMBER),
+        ),
+        RiskTier::Tier2Runtime => pill(
+            "Tier 2 · Runtime",
+            theme::PILL_DANGER.0,
+            theme::TIER2_RED,
+            Some(theme::TIER2_RED),
+        ),
+    }
+}
+
+fn platform_label(platform: Option<PlatformTarget>) -> &'static str {
+    match platform {
+        Some(p) => p.as_str(),
+        None => "Shared",
+    }
+}
+
+fn component_kind_label(kind: ComponentKind) -> &'static str {
+    match kind {
+        ComponentKind::Skill => "Skill",
+        ComponentKind::Rule => "Rule",
+        ComponentKind::Agent => "Agent",
+        ComponentKind::Command => "Command",
+        ComponentKind::Hook => "Hook",
+        ComponentKind::McpServer => "MCP",
+    }
+}
+
+fn filter_chip<'a>(label: impl Into<String>, active: bool, msg: Message) -> Element<'a, Message> {
+    button(
+        text(label.into())
+            .size(11)
+            .color(if active { theme::FG } else { theme::FG_MUTED }),
+    )
+    .padding([4, 9])
+    .style(theme::segmented_item_button(active))
+    .on_press(msg)
+    .into()
 }
 
 fn project_injected_view<'a>(
@@ -1889,7 +2019,7 @@ fn project_injected_view<'a>(
     let header = project_header(
         app,
         project,
-        "Review and manage components selected for injection into this project.",
+        "Unified read-only view of managed injections and pre-existing native project components.",
     );
 
     let (mode_lbl, (mode_bg, mode_fg)) = match project.injection_mode {
@@ -1897,6 +2027,8 @@ fn project_injected_view<'a>(
         InjectionMode::LocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
     };
     let scope_display = project.scope_glob.trim();
+    let native_count = project.cached_inventory.native_unmanaged_count();
+    let collision_count = project.cached_inventory.collisions.len();
 
     let mut summary_pills = row![
         pill(
@@ -1907,18 +2039,36 @@ fn project_injected_view<'a>(
         ),
         pill(mode_lbl, mode_bg, mode_fg, None),
         pill(
-            if scope_display.is_empty() {
-                String::from("Scope: all files")
-            } else {
-                format!("Scope: {scope_display}")
-            },
+            format!("Managed: {}", project.selected_ids.len()),
+            theme::PILL_TEAM.0,
+            theme::PILL_TEAM.1,
+            None,
+        ),
+        pill(
+            format!("Native: {native_count}"),
             theme::TRACK_BG,
-            theme::FG_MUTED,
+            theme::FG_SOFT,
             None,
         ),
     ]
-    .spacing(8)
+    .spacing(6)
     .align_y(Alignment::Center);
+    if collision_count > 0 {
+        summary_pills = summary_pills.push(pill(
+            format!("{collision_count} collision"),
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    }
+    if !scope_display.is_empty() {
+        summary_pills = summary_pills.push(pill(
+            format!("Scope: {scope_display}"),
+            theme::TRACK_BG,
+            theme::FG_MUTED,
+            None,
+        ));
+    }
     summary_pills = summary_pills.push(Space::new().width(Length::Fill));
     summary_pills = summary_pills.push(
         button(text("Browse Catalog").size(12))
@@ -1932,20 +2082,327 @@ fn project_injected_view<'a>(
         .width(Length::Fill)
         .style(theme::grouped_card_style);
 
-    let injected_card: Element<'a, Message> = if project.selected_ids.is_empty() {
+    // Unified filter bar: Origin, Folder, Platform, Kind, Conflict state
+    let origin_row = row![
+        text("Origin:")
+            .size(11)
+            .color(theme::FG_SUBTLE)
+            .width(Length::Fixed(58.0)),
+        filter_chip(
+            "All",
+            app.inventory_origin_filter == InventoryOriginFilter::All,
+            Message::SetInventoryOriginFilter(InventoryOriginFilter::All),
+        ),
+        filter_chip(
+            "Managed",
+            app.inventory_origin_filter == InventoryOriginFilter::Managed,
+            Message::SetInventoryOriginFilter(InventoryOriginFilter::Managed),
+        ),
+        filter_chip(
+            "Native",
+            app.inventory_origin_filter == InventoryOriginFilter::Native,
+            Message::SetInventoryOriginFilter(InventoryOriginFilter::Native),
+        ),
+        Space::new().width(Length::Fill),
+        filter_chip(
+            "Conflicts only",
+            app.inventory_conflicts_only,
+            Message::ToggleInventoryConflictsOnly,
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+
+    let folder_opts = inventory_folder_options(project);
+    let mut folder_row = row![
+        text("Folder:")
+            .size(11)
+            .color(theme::FG_SUBTLE)
+            .width(Length::Fixed(58.0)),
+        filter_chip(
+            "All",
+            app.inventory_folder_filter.is_none(),
+            Message::SetInventoryFolderFilter(None),
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for (root, lbl) in folder_opts {
+        let active = app.inventory_folder_filter.as_ref() == Some(&root);
+        folder_row = folder_row.push(filter_chip(
+            lbl,
+            active,
+            Message::SetInventoryFolderFilter(Some(root)),
+        ));
+    }
+
+    let mut platform_row = row![
+        text("Platform:")
+            .size(11)
+            .color(theme::FG_SUBTLE)
+            .width(Length::Fixed(58.0)),
+        filter_chip(
+            "All",
+            app.inventory_platform_filter == InventoryPlatformFilter::All,
+            Message::SetInventoryPlatformFilter(InventoryPlatformFilter::All),
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for target in PlatformTarget::ALL {
+        platform_row = platform_row.push(filter_chip(
+            target.as_str(),
+            app.inventory_platform_filter == InventoryPlatformFilter::Platform(target),
+            Message::SetInventoryPlatformFilter(InventoryPlatformFilter::Platform(target)),
+        ));
+    }
+    platform_row = platform_row.push(filter_chip(
+        "Shared",
+        app.inventory_platform_filter == InventoryPlatformFilter::Shared,
+        Message::SetInventoryPlatformFilter(InventoryPlatformFilter::Shared),
+    ));
+
+    let mut kind_row = row![
+        text("Kind:")
+            .size(11)
+            .color(theme::FG_SUBTLE)
+            .width(Length::Fixed(58.0)),
+        filter_chip(
+            "All",
+            app.inventory_kind_filter.is_none(),
+            Message::SetInventoryKindFilter(None),
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for kind in [
+        ComponentKind::Skill,
+        ComponentKind::Rule,
+        ComponentKind::Agent,
+        ComponentKind::Command,
+        ComponentKind::Hook,
+        ComponentKind::McpServer,
+    ] {
+        kind_row = kind_row.push(filter_chip(
+            component_kind_label(kind),
+            app.inventory_kind_filter == Some(kind),
+            Message::SetInventoryKindFilter(Some(kind)),
+        ));
+    }
+
+    let has_active_filter = app.inventory_origin_filter != InventoryOriginFilter::All
+        || app.inventory_folder_filter.is_some()
+        || app.inventory_platform_filter != InventoryPlatformFilter::All
+        || app.inventory_kind_filter.is_some()
+        || app.inventory_conflicts_only;
+    if has_active_filter {
+        kind_row = kind_row.push(Space::new().width(Length::Fill));
+        kind_row = kind_row.push(
+            button(text("Reset").size(11).color(theme::LINK_BLUE))
+                .padding([3, 8])
+                .style(theme::ghost_button)
+                .on_press(Message::ResetInventoryFilters),
+        );
+    }
+
+    let filter_card = container(column![origin_row, folder_row, platform_row, kind_row].spacing(6))
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(theme::grouped_card_style);
+
+    // Build unified rows: Managed selections + Disk inventory entries (deduped)
+    let primary_path = expand_tilde(project.primary_folder.trim());
+    let mut selected_comp_ids = BTreeSet::new();
+    let mut managed_rows: Vec<Element<'a, Message>> = Vec::new();
+
+    if app.inventory_origin_filter != InventoryOriginFilter::Native {
+        let folder_matches_primary = app
+            .inventory_folder_filter
+            .as_ref()
+            .is_none_or(|f| f == &primary_path);
+        let platform_matches_project = match app.inventory_platform_filter {
+            InventoryPlatformFilter::All => true,
+            InventoryPlatformFilter::Platform(p) => p == project.target_platform,
+            InventoryPlatformFilter::Shared => false,
+        };
+        if folder_matches_primary && platform_matches_project {
+            for id in &project.selected_ids {
+                let resolved = app.resolve_component(id);
+                let comp = resolved.map(|(_, _, _, c)| c);
+                let display_id = comp.map(|c| c.id.as_str()).unwrap_or(id.as_str());
+                selected_comp_ids.insert(display_id.to_string());
+
+                if let Some(kind_filter) = app.inventory_kind_filter
+                    && comp.is_some_and(|c| c.kind != kind_filter)
+                {
+                    continue;
+                }
+                let source_id_str = comp
+                    .map(|c| c.source_id.as_str())
+                    .or_else(|| id.split_once("::").map(|(s, _)| s))
+                    .unwrap_or("unknown");
+                let sync_state = app.component_sync_state(
+                    project,
+                    source_id_str,
+                    display_id,
+                    comp.map(|c| c.kind),
+                );
+                let has_collision = project
+                    .cached_inventory
+                    .collisions
+                    .iter()
+                    .any(|w| w.component_id == display_id);
+                if app.inventory_conflicts_only
+                    && sync_state != ComponentSyncState::Conflict
+                    && !has_collision
+                {
+                    continue;
+                }
+
+                let short_sha = resolved
+                    .and_then(|(_, _, idx, _)| idx.commit_sha.as_deref())
+                    .map(|s| &s[..s.len().min(7)]);
+                let unsupported = comp
+                    .and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
+                let (code, t_bg, t_fg) = comp.map(|c| component_tile_spec(c.kind)).unwrap_or((
+                    "CMP",
+                    theme::TRACK_BG,
+                    theme::FG_MUTED,
+                ));
+                let (orig_lbl, (orig_bg, orig_fg)) = match project.injection_mode {
+                    InjectionMode::TeamCommitted => ("Team", theme::PILL_TEAM),
+                    InjectionMode::LocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
+                };
+                let desc = comp
+                    .map(|c| c.description.as_str())
+                    .unwrap_or("Not found in the currently indexed sources.");
+
+                let mut meta_row = row![
+                    text(display_id).size(13).color(theme::FG),
+                    pill(orig_lbl, orig_bg, orig_fg, None),
+                    pill("Primary", theme::PILL_GLOBAL.0, theme::PILL_GLOBAL.1, None),
+                    pill(
+                        format!("Source: {source_id_str}"),
+                        theme::PILL_PLUGIN.0,
+                        theme::PILL_PLUGIN.1,
+                        None
+                    ),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
+                if let Some(status_badge) = sync_state_pill(sync_state) {
+                    meta_row = meta_row.push(status_badge);
+                }
+                if has_collision {
+                    meta_row = meta_row.push(pill(
+                        "Collision",
+                        theme::PILL_DANGER.0,
+                        theme::PILL_DANGER.1,
+                        None,
+                    ));
+                }
+                if let Some(c) = comp
+                    && c.risk_tier != RiskTier::Tier0Declarative
+                {
+                    meta_row = meta_row.push(risk_tier_pill(c.risk_tier));
+                }
+                if unsupported.is_some() {
+                    meta_row = meta_row.push(pill(
+                        "Unsupported",
+                        theme::PILL_WARN.0,
+                        theme::PILL_WARN.1,
+                        None,
+                    ));
+                }
+                if let Some(sha) = short_sha {
+                    meta_row = meta_row.push(pill(
+                        format!("@ {sha}"),
+                        theme::TRACK_BG,
+                        theme::FG_MUTED,
+                        None,
+                    ));
+                }
+
+                managed_rows.push(
+                    container(
+                        row![
+                            source_tile(code, t_bg, t_fg, 34.0),
+                            column![
+                                meta_row,
+                                text(truncate(desc, 72)).size(12).color(theme::FG_MUTED),
+                            ]
+                            .spacing(3)
+                            .width(Length::Fill),
+                            row![
+                                button(
+                                    row![
+                                        icons::icon(icons::COPY, 12.0, theme::FG_MUTED),
+                                        text("Copy ID").size(11).color(theme::FG_MUTED),
+                                    ]
+                                    .spacing(4)
+                                    .align_y(Alignment::Center),
+                                )
+                                .padding([5, 8])
+                                .style(theme::ghost_button)
+                                .on_press(Message::CopyComponentId(id.clone())),
+                                button(text("Inspect").size(11))
+                                    .padding([5, 10])
+                                    .style(theme::secondary_button)
+                                    .on_press(Message::InspectComponent(id.clone())),
+                                button(text("Remove").size(11))
+                                    .padding([5, 10])
+                                    .style(theme::ghost_danger_button)
+                                    .on_press(Message::RequestToggleComponent(id.clone())),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        ]
+                        .spacing(12)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([12, 16])
+                    .into(),
+                );
+            }
+        }
+    }
+
+    let disk_entries = app.filtered_project_inventory(project);
+    let mut disk_rows: Vec<Element<'a, Message>> = Vec::new();
+    for entry in disk_entries {
+        if entry.ownership != ComponentOwnership::NativeUnmanaged
+            && selected_comp_ids.contains(&entry.id)
+        {
+            continue;
+        }
+        disk_rows.push(inventory_item_row(app, project, entry));
+    }
+
+    let total_shown = managed_rows.len() + disk_rows.len();
+    let unified_card: Element<'a, Message> = if total_shown == 0 {
+        let empty_msg = if has_active_filter {
+            "No components match the active filters."
+        } else {
+            "No managed selections or native project components discovered on disk."
+        };
         container(
             column![
                 icons::icon(icons::PLUGINS_GRID, 22.0, theme::FG_SUBTLE),
-                text("No components selected yet")
-                    .size(14)
-                    .color(theme::FG),
-                text("Browse the Plugins catalog to select skills, rules, agents, hooks, or MCP servers for this project.")
+                text(empty_msg).size(13).color(theme::FG),
+                text("Browse the Plugins catalog to stage components, or add folders containing existing agent configs.")
                     .size(12)
                     .color(theme::FG_MUTED),
-                button(text("Browse Catalog").size(12))
-                    .padding([7, 14])
-                    .style(theme::primary_button)
-                    .on_press(Message::OpenPluginsCatalog),
+                if has_active_filter {
+                    button(text("Reset Filters").size(12))
+                        .padding([7, 14])
+                        .style(theme::secondary_button)
+                        .on_press(Message::ResetInventoryFilters)
+                } else {
+                    button(text("Browse Catalog").size(12))
+                        .padding([7, 14])
+                        .style(theme::primary_button)
+                        .on_press(Message::OpenPluginsCatalog)
+                },
             ]
             .spacing(8)
             .align_x(Alignment::Center),
@@ -1957,107 +2414,13 @@ fn project_injected_view<'a>(
         .into()
     } else {
         let mut rows = column![].spacing(0);
-        for (idx, id) in project.selected_ids.iter().enumerate() {
-            if idx > 0 {
+        let mut first = true;
+        for row_el in managed_rows.into_iter().chain(disk_rows) {
+            if !first {
                 rows = rows.push(thin_divider());
             }
-            let resolved = app.resolve_component(id);
-            let comp = resolved.map(|(_, _, _, c)| c);
-            let short_sha = resolved
-                .and_then(|(_, _, idx, _)| idx.commit_sha.as_deref())
-                .map(|s| &s[..s.len().min(7)]);
-            let display_id = comp.map(|c| c.id.as_str()).unwrap_or(id.as_str());
-            let unsupported =
-                comp.and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
-            let (code, t_bg, t_fg) = comp.map(|c| component_tile_spec(c.kind)).unwrap_or((
-                "CMP",
-                theme::TRACK_BG,
-                theme::FG_MUTED,
-            ));
-            let source_id_str = comp
-                .map(|c| c.source_id.as_str())
-                .or_else(|| id.split_once("::").map(|(s, _)| s))
-                .unwrap_or("unknown");
-            let sync_state =
-                app.component_sync_state(project, source_id_str, display_id, comp.map(|c| c.kind));
-            let source_lbl = format!("Source: {source_id_str}");
-            let desc = comp
-                .map(|c| c.description.as_str())
-                .unwrap_or("Not found in the currently indexed sources.");
-
-            let mut meta_row = row![
-                text(display_id).size(13).color(theme::FG),
-                pill(source_lbl, theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1, None),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            if let Some(status_badge) = sync_state_pill(sync_state) {
-                meta_row = meta_row.push(status_badge);
-            }
-            if unsupported.is_some() {
-                meta_row = meta_row.push(pill(
-                    "Unsupported",
-                    theme::PILL_WARN.0,
-                    theme::PILL_WARN.1,
-                    None,
-                ));
-            }
-            if let Some(sha) = short_sha {
-                meta_row = meta_row.push(pill(
-                    format!("@ {sha}"),
-                    theme::TRACK_BG,
-                    theme::FG_MUTED,
-                    None,
-                ));
-            }
-            if !scope_display.is_empty() {
-                meta_row = meta_row.push(pill(
-                    scope_display,
-                    theme::PILL_LOCAL.0,
-                    theme::PILL_LOCAL.1,
-                    None,
-                ));
-            }
-
-            rows = rows.push(
-                container(
-                    row![
-                        source_tile(code, t_bg, t_fg, 34.0),
-                        column![
-                            meta_row,
-                            text(truncate(desc, 72)).size(12).color(theme::FG_MUTED),
-                        ]
-                        .spacing(3)
-                        .width(Length::Fill),
-                        row![
-                            button(
-                                row![
-                                    icons::icon(icons::COPY, 12.0, theme::FG_MUTED),
-                                    text("Copy ID").size(11).color(theme::FG_MUTED),
-                                ]
-                                .spacing(4)
-                                .align_y(Alignment::Center),
-                            )
-                            .padding([5, 8])
-                            .style(theme::ghost_button)
-                            .on_press(Message::CopyComponentId(id.clone())),
-                            button(text("Inspect").size(11))
-                                .padding([5, 10])
-                                .style(theme::secondary_button)
-                                .on_press(Message::InspectComponent(id.clone())),
-                            button(text("Remove").size(11))
-                                .padding([5, 10])
-                                .style(theme::ghost_danger_button)
-                                .on_press(Message::RequestToggleComponent(id.clone())),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .padding([12, 16]),
-            );
+            first = false;
+            rows = rows.push(row_el);
         }
         container(rows)
             .width(Length::Fill)
@@ -2067,23 +2430,154 @@ fn project_injected_view<'a>(
 
     let list_section = column![
         row![
-            text("Selected Components").size(14).color(theme::FG),
+            text("Project Components").size(14).color(theme::FG),
             pill(
-                project.selected_ids.len().to_string(),
+                total_shown.to_string(),
                 theme::TRACK_BG,
                 theme::FG_MUTED,
                 None,
             ),
+            Space::new().width(Length::Fill),
+            text("Native items are read-only")
+                .size(11)
+                .color(theme::FG_SUBTLE),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
-        injected_card,
+        unified_card,
     ]
     .spacing(8);
 
-    column![header, summary_bar, list_section]
-        .spacing(20)
-        .into()
+    let mut page = column![header, summary_bar];
+    if !project.cached_inventory.collisions.is_empty() {
+        page = page.push(collision_warnings_card(
+            &project.cached_inventory.collisions,
+        ));
+    }
+    page = page.push(filter_card).push(list_section);
+    page.spacing(16).into()
+}
+
+fn inventory_item_row<'a>(
+    app: &'a Cockpit,
+    project: &'a crate::state::ProjectEntry,
+    entry: &'a NativeComponentEntry,
+) -> Element<'a, Message> {
+    let inspected = matches!(
+        &app.inspected_id,
+        Some(InspectedTarget::Inventory {
+            folder_root,
+            relative_path,
+        }) if folder_root == &entry.folder_root && relative_path == &entry.relative_path
+    );
+    let (code, t_bg, t_fg) = component_tile_spec(entry.kind);
+    let folder_lbl = folder_attribution_label(&entry.folder_role);
+    let (folder_bg, folder_fg) = if matches!(entry.folder_role, FolderRole::Primary) {
+        theme::PILL_GLOBAL
+    } else {
+        (theme::TRACK_BG, theme::FG_MUTED)
+    };
+    let (orig_lbl, (orig_bg, orig_fg)) = match entry.ownership {
+        ComponentOwnership::ManagedTeam => ("Team", theme::PILL_TEAM),
+        ComponentOwnership::ManagedLocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
+        ComponentOwnership::NativeUnmanaged => ("Native", (theme::TRACK_BG, theme::FG_SOFT)),
+    };
+    let is_unmanaged = entry.ownership == ComponentOwnership::NativeUnmanaged;
+    let is_sensitive_unmanaged = is_unmanaged
+        && (entry.risk_tier != RiskTier::Tier0Declarative
+            || matches!(
+                entry.kind,
+                ComponentKind::Hook | ComponentKind::Command | ComponentKind::McpServer
+            ));
+    let has_collision = !entry_collisions(project, entry).is_empty();
+    let has_disk_conflict = entry_has_conflict(project, entry);
+
+    let mut meta_row = row![
+        text(&entry.id).size(13).color(theme::FG),
+        pill(orig_lbl, orig_bg, orig_fg, None),
+        pill(folder_lbl, folder_bg, folder_fg, None),
+        pill(
+            platform_label(entry.platform),
+            theme::TRACK_BG,
+            theme::FG_MUTED,
+            None,
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    if entry.risk_tier != RiskTier::Tier0Declarative {
+        meta_row = meta_row.push(risk_tier_pill(entry.risk_tier));
+    }
+    if is_sensitive_unmanaged {
+        meta_row = meta_row.push(pill(
+            "Unmanaged",
+            if entry.risk_tier == RiskTier::Tier2Runtime {
+                theme::PILL_DANGER.0
+            } else {
+                theme::PILL_WARN.0
+            },
+            if entry.risk_tier == RiskTier::Tier2Runtime {
+                theme::TIER2_RED
+            } else {
+                theme::TIER1_AMBER
+            },
+            None,
+        ));
+    } else if is_unmanaged {
+        meta_row = meta_row.push(pill("Unmanaged", theme::TRACK_BG, theme::FG_SUBTLE, None));
+    }
+    if has_collision {
+        meta_row = meta_row.push(pill(
+            "Collision",
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    } else if has_disk_conflict {
+        meta_row = meta_row.push(pill(
+            "Conflict",
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    }
+
+    let tok_label = format!("~{} tok", entry.token_estimate.total_tokens);
+    let sub_text = if entry.paths.is_empty() {
+        entry.relative_path.clone()
+    } else {
+        format!(
+            "{} · paths: {}",
+            entry.relative_path,
+            entry.paths.join(", ")
+        )
+    };
+
+    button(
+        row![
+            source_tile(code, t_bg, t_fg, 34.0),
+            column![
+                meta_row,
+                text(truncate(&sub_text, 82))
+                    .size(11)
+                    .color(theme::FG_MUTED),
+            ]
+            .spacing(3)
+            .width(Length::Fill),
+            text(tok_label).size(11).color(theme::FG_SUBTLE),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding([11, 16])
+    .width(Length::Fill)
+    .style(theme::borderless_row_button(inspected))
+    .on_press(Message::InspectInventory {
+        folder_root: entry.folder_root.clone(),
+        relative_path: entry.relative_path.clone(),
+    })
+    .into()
 }
 
 fn breakdown_row<'a>(
@@ -2224,7 +2718,7 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
         lines.join("\n")
     };
 
-    column![
+    let mut page = column![
         row![
             column![
                 text("Diff & Sync Preview").size(22).color(theme::FG),
@@ -2248,20 +2742,27 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
         ]
         .spacing(10)
         .align_y(Alignment::Center),
-        target_cards,
-        column![
-            text("MANAGED .git/info/exclude (LOCAL OVERLAY)")
-                .size(10)
-                .color(theme::FG_SUBTLE),
-            container(text(exclude_preview).size(11).color(theme::FG_MUTED))
-                .padding(12)
-                .width(Length::Fill)
-                .style(theme::code_box_style),
-        ]
-        .spacing(6),
-    ]
-    .spacing(18)
-    .into()
+    ];
+    if !project.cached_inventory.collisions.is_empty() {
+        page = page.push(collision_warnings_card(
+            &project.cached_inventory.collisions,
+        ));
+    }
+    page.push(target_cards)
+        .push(
+            column![
+                text("MANAGED .git/info/exclude (LOCAL OVERLAY)")
+                    .size(10)
+                    .color(theme::FG_SUBTLE),
+                container(text(exclude_preview).size(11).color(theme::FG_MUTED))
+                    .padding(12)
+                    .width(Length::Fill)
+                    .style(theme::code_box_style),
+            ]
+            .spacing(6),
+        )
+        .spacing(18)
+        .into()
 }
 
 fn diff_target_card<'a>(
@@ -2472,6 +2973,270 @@ fn inspector_drawer<'a>(
         .push(cta_btn);
 
     container(body_col)
+        .padding([20, 16])
+        .width(Length::Fixed(
+            (app.viewport_size.0 * 0.30).clamp(240.0, 340.0),
+        ))
+        .height(Length::Fill)
+        .style(theme::drawer_style)
+        .into()
+}
+
+fn inventory_inspector_drawer<'a>(
+    app: &'a Cockpit,
+    entry: &'a NativeComponentEntry,
+) -> Element<'a, Message> {
+    let project = app.active_project();
+    let (code, t_bg, t_fg) = component_tile_spec(entry.kind);
+    let (orig_lbl, (orig_bg, orig_fg)) = match entry.ownership {
+        ComponentOwnership::ManagedTeam => ("Team", theme::PILL_TEAM),
+        ComponentOwnership::ManagedLocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
+        ComponentOwnership::NativeUnmanaged => {
+            ("Native · Unmanaged", (theme::TRACK_BG, theme::FG_SOFT))
+        }
+    };
+    let folder_lbl = folder_attribution_label(&entry.folder_role);
+    let (folder_bg, folder_fg) = if matches!(entry.folder_role, FolderRole::Primary) {
+        theme::PILL_GLOBAL
+    } else {
+        (theme::TRACK_BG, theme::FG_MUTED)
+    };
+    let collisions = project
+        .map(|p| entry_collisions(p, entry))
+        .unwrap_or_default();
+    let short_hash = &entry.content_hash[..entry.content_hash.len().min(12)];
+    let full_path = entry.folder_root.join(&entry.relative_path);
+    let containing_dir = full_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| entry.folder_root.clone());
+
+    let mut body_col = column![
+        row![
+            source_tile(code, t_bg, t_fg, 28.0),
+            text(&entry.id)
+                .size(14)
+                .color(theme::FG)
+                .width(Length::Fill),
+            icon_btn(
+                icons::CLOSE,
+                15.0,
+                theme::FG_SUBTLE,
+                Message::CloseInspector,
+                "Close inspector (Esc)",
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+        row![
+            pill(orig_lbl, orig_bg, orig_fg, None),
+            pill(folder_lbl, folder_bg, folder_fg, None),
+        ]
+        .spacing(6),
+        row![
+            pill(
+                platform_label(entry.platform),
+                theme::TRACK_BG,
+                theme::FG_MUTED,
+                None,
+            ),
+            pill(
+                component_kind_label(entry.kind),
+                theme::PILL_PLUGIN.0,
+                theme::PILL_PLUGIN.1,
+                None,
+            ),
+            risk_tier_pill(entry.risk_tier),
+        ]
+        .spacing(6),
+        thin_divider(),
+    ]
+    .spacing(12);
+
+    if entry.ownership == ComponentOwnership::NativeUnmanaged
+        && (entry.risk_tier != RiskTier::Tier0Declarative
+            || matches!(
+                entry.kind,
+                ComponentKind::Hook | ComponentKind::Command | ComponentKind::McpServer
+            ))
+    {
+        let accent = if entry.risk_tier == RiskTier::Tier2Runtime {
+            theme::TIER2_RED
+        } else {
+            theme::TIER1_AMBER
+        };
+        let notice = if entry.risk_tier == RiskTier::Tier2Runtime {
+            "Unmanaged Tier 2 external server/runtime config. Not pinned or audited by Plugin Agent — review before trusting."
+        } else {
+            "Unmanaged Tier 1 executable script, hook, or command. Can run local code outside Plugin Agent approval gates."
+        };
+        body_col = body_col.push(
+            container(
+                row![
+                    icons::icon(icons::WARNING_TRIANGLE, 13.0, accent),
+                    text(notice).size(11).color(accent),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(10)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(Color::from_rgb(
+                    0.118, 0.086, 0.043,
+                ))),
+                border: iced::Border {
+                    color: accent,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
+
+    body_col = body_col
+        .push(
+            column![
+                text("LOCATION (READ-ONLY)")
+                    .size(10)
+                    .color(theme::FG_SUBTLE),
+                container(
+                    column![
+                        text(entry.folder_root.display().to_string())
+                            .size(10)
+                            .color(theme::FG_SUBTLE),
+                        text(&entry.relative_path).size(11).color(theme::FG_SOFT),
+                        text(format!("sha256: {short_hash}"))
+                            .size(10)
+                            .color(theme::FG_SUBTLE),
+                    ]
+                    .spacing(4),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .style(theme::code_box_style),
+            ]
+            .spacing(6),
+        )
+        .push(
+            column![
+                text("TOKEN BREAKDOWN").size(10).color(theme::FG_SUBTLE),
+                container(
+                    column![
+                        row![
+                            text("Tier 1 (always-on)")
+                                .size(11)
+                                .color(theme::FG_MUTED)
+                                .width(Length::Fill),
+                            text(format!(
+                                "{} tok",
+                                entry.token_estimate.tier1_metadata_tokens
+                            ))
+                            .size(11)
+                            .color(theme::FG),
+                        ],
+                        row![
+                            text("Tier 2 (body / config)")
+                                .size(11)
+                                .color(theme::FG_MUTED)
+                                .width(Length::Fill),
+                            text(format!("{} tok", entry.token_estimate.tier2_body_tokens))
+                                .size(11)
+                                .color(theme::FG),
+                        ],
+                        row![
+                            text("Tier 3 (references)")
+                                .size(11)
+                                .color(theme::FG_MUTED)
+                                .width(Length::Fill),
+                            text(format!(
+                                "{} tok",
+                                entry.token_estimate.tier3_references_tokens
+                            ))
+                            .size(11)
+                            .color(theme::FG),
+                        ],
+                        thin_divider(),
+                        row![
+                            text("Active total")
+                                .size(11)
+                                .color(theme::FG)
+                                .width(Length::Fill),
+                            text(format!(
+                                "{} tok ({} lines)",
+                                entry.token_estimate.total_tokens, entry.token_estimate.body_lines
+                            ))
+                            .size(11)
+                            .color(theme::LINK_BLUE),
+                        ],
+                    ]
+                    .spacing(5),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .style(theme::code_box_style),
+            ]
+            .spacing(6),
+        )
+        .push(
+            column![
+                text("PARSED PATHS: SCOPES")
+                    .size(10)
+                    .color(theme::FG_SUBTLE),
+                text(if entry.paths.is_empty() {
+                    String::from("Global / unscoped")
+                } else {
+                    entry.paths.join(", ")
+                })
+                .size(11)
+                .color(theme::FG_MUTED),
+            ]
+            .spacing(4),
+        );
+
+    if !collisions.is_empty() {
+        let mut warn_col = column![
+            text(format!("COLLISION WARNINGS ({})", collisions.len()))
+                .size(10)
+                .color(theme::TIER1_AMBER),
+        ]
+        .spacing(4);
+        for w in collisions {
+            warn_col = warn_col.push(text(&w.message).size(11).color(theme::FG_SOFT));
+        }
+        body_col = body_col.push(
+            container(warn_col)
+                .padding(10)
+                .width(Length::Fill)
+                .style(theme::code_box_style),
+        );
+    }
+
+    let open_btn = button(
+        row![
+            icons::icon(icons::FOLDER, 13.0, theme::FG),
+            text("Open Containing Folder").size(12).color(theme::FG),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Length::Fill)
+    .style(theme::secondary_button)
+    .on_press(Message::OpenContainingFolder(containing_dir));
+
+    let drawer_body = column![
+        scrollable(body_col).height(Length::Fill),
+        thin_divider(),
+        text("Read-only inspection — no disk mutations in Phase 1.")
+            .size(10)
+            .color(theme::FG_SUBTLE),
+        open_btn,
+    ]
+    .spacing(10);
+
+    container(drawer_body)
         .padding([20, 16])
         .width(Length::Fixed(
             (app.viewport_size.0 * 0.30).clamp(240.0, 340.0),

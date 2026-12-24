@@ -110,14 +110,15 @@ mod tests {
 
     use pa_adapters::{DiscoveredComponent, UpstreamIndex};
     use pa_core::{
-        BudgetWarning, ComponentKind, InjectionMode, PlatformTarget, ProviderKind, RiskTier,
-        load_lockfile, load_manifest,
+        BudgetWarning, ComponentKind, ComponentOwnership, InjectionMode, NativeCollisionKind,
+        PlatformTarget, ProviderKind, RiskTier, load_lockfile, load_manifest,
     };
 
     use crate::config::{SourceConfig, expand_tilde, load_config};
     use crate::state::{
-        BreakdownCategory, Cockpit, ComponentSyncState, CreateProjectTab, MainView, Message,
-        OverlayModal, SettingsSection, is_component_selected, make_selection_key,
+        BreakdownCategory, Cockpit, ComponentSyncState, CreateProjectTab, InspectedTarget,
+        InventoryOriginFilter, InventoryPlatformFilter, MainView, Message, OverlayModal,
+        SettingsSection, folder_attribution_label, is_component_selected, make_selection_key,
     };
 
     struct TempConfigGuard {
@@ -340,7 +341,7 @@ mod tests {
         assert!(!app.sidebar_collapsed);
 
         // Esc closes overlay first, then inspector drawer
-        app.inspected_id = Some("demo".into());
+        app.inspected_id = Some(InspectedTarget::Catalog("demo".into()));
         let _ = app.update(Message::ToggleSettings);
         assert_eq!(
             app.overlay,
@@ -373,7 +374,10 @@ mod tests {
         assert!(matches!(fallback_esc, Some(Message::DismissTop)));
         let _ = app.update(Message::DismissTop);
         assert_eq!(app.overlay, OverlayModal::None);
-        assert_eq!(app.inspected_id.as_deref(), Some("demo"));
+        assert_eq!(
+            app.inspected_id,
+            Some(InspectedTarget::Catalog("demo".into()))
+        );
 
         let _ = app.update(Message::DismissTop);
         assert_eq!(app.inspected_id, None);
@@ -1261,5 +1265,220 @@ mod tests {
         let after_second = crate::icons::cache_len_for_test();
         assert!(after_first >= before_cache);
         assert_eq!(after_first, after_second);
+    }
+
+    #[test]
+    fn native_inventory_cost_collisions_filters_and_readonly_inspector() {
+        let ws = temp_workspace_dir("native-inventory-ui");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("catalog");
+        let primary = ws.join("mono");
+        let subfolder = primary.join("services/api");
+        let sibling = ws.join("sibling");
+
+        fs::create_dir_all(&subfolder).expect("mkdir sub");
+        fs::create_dir_all(&sibling).expect("mkdir sibling");
+
+        // Catalog skill that collides with a native skill of the same ID
+        write_test_file(
+            &src_dir.join("skills/shared-skill/SKILL.md"),
+            "---\nname: shared-skill\ndescription: Managed catalog version\n---\nCatalog body.\n",
+        );
+
+        // Pre-existing native components on disk
+        let agents_md_path = primary.join("AGENTS.md");
+        write_test_file(
+            &agents_md_path,
+            "# Root project instructions\nKeep it concise.\n",
+        );
+        write_test_file(
+            &primary.join(".agents/skills/shared-skill/SKILL.md"),
+            "---\nname: shared-skill\ndescription: Native version\npaths:\n  - \"crates/**\"\n---\nNative body.\n",
+        );
+        write_test_file(
+            &primary.join(".claude/hooks/guard.sh"),
+            "#!/bin/sh\necho guard\n",
+        );
+        write_test_file(
+            &primary.join(".mcp.json"),
+            r#"{"mcpServers":{"demo":{"command":"demo-mcp"}}}"#,
+        );
+        // Monorepo subfolder shadowing AGENTS.md
+        write_test_file(
+            &subfolder.join("AGENTS.md"),
+            "# API subfolder instructions\n",
+        );
+        // External sibling folder with a native skill
+        write_test_file(
+            &sibling.join(".codex/skills/ext-native/SKILL.md"),
+            "---\nname: ext-native\ndescription: External Codex skill\n---\nExternal body.\n",
+        );
+
+        let before_agents_bytes = fs::read(&agents_md_path).expect("read AGENTS.md");
+
+        // Boot with NO catalog sources first — native inventory cost must still count!
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+        app.sources.clear();
+        app.source_indices.clear();
+        app.source_roots.clear();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            primary.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            subfolder.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            sibling.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        let proj = app.active_project().expect("created project");
+        assert!(proj.cached_inventory.native_unmanaged_count() >= 6);
+        assert!(
+            proj.cached_inventory
+                .collisions
+                .iter()
+                .any(|w| w.kind == NativeCollisionKind::MonorepoFolderOverlap)
+        );
+
+        let (_, budget_no_src, bd_no_src) = app.compute_preview();
+        assert!(budget_no_src.total_active_tokens > 0);
+        assert!(bd_no_src.rules_tokens > 0);
+        assert!(bd_no_src.skills_tokens > 0);
+        assert!(bd_no_src.hooks_tokens > 0);
+        assert!(bd_no_src.mcp_tokens > 0);
+        assert!(
+            bd_no_src
+                .rules_items
+                .iter()
+                .any(|(label, _)| label.contains("native"))
+        );
+
+        // Verify native Hook (Tier 1) and McpServer (Tier 2) badges metadata
+        let hook_entry = proj
+            .cached_inventory
+            .components
+            .iter()
+            .find(|c| c.relative_path == ".claude/hooks/guard.sh")
+            .expect("native hook");
+        assert_eq!(hook_entry.ownership, ComponentOwnership::NativeUnmanaged);
+        assert_eq!(hook_entry.risk_tier, RiskTier::Tier1Executable);
+
+        let mcp_entry = proj
+            .cached_inventory
+            .components
+            .iter()
+            .find(|c| c.relative_path == ".mcp.json")
+            .expect("native mcp");
+        assert_eq!(mcp_entry.ownership, ComponentOwnership::NativeUnmanaged);
+        assert_eq!(mcp_entry.risk_tier, RiskTier::Tier2Runtime);
+
+        let ext_entry = proj
+            .cached_inventory
+            .components
+            .iter()
+            .find(|c| c.relative_path == ".codex/skills/ext-native/SKILL.md")
+            .expect("external native skill");
+        assert_eq!(
+            folder_attribution_label(&ext_entry.folder_role),
+            "Member: sibling"
+        );
+
+        // Now add catalog source and stage colliding skill -> CatalogOverridesNative appears
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+        let key = make_selection_key("local", "shared-skill");
+        let _ = app.update(Message::RequestToggleComponent(key));
+
+        let proj = app.active_project().expect("active");
+        assert!(
+            proj.cached_inventory
+                .collisions
+                .iter()
+                .any(|w| w.kind == NativeCollisionKind::CatalogOverridesNative)
+        );
+
+        // Test inventory filters (Origin, Folder, Platform, Kind, Conflicts only)
+        let _ = app.update(Message::SetInventoryOriginFilter(
+            InventoryOriginFilter::Native,
+        ));
+        assert!(
+            app.filtered_project_inventory(app.active_project().expect("active"))
+                .iter()
+                .all(|c| c.ownership == ComponentOwnership::NativeUnmanaged)
+        );
+
+        let _ = app.update(Message::SetInventoryFolderFilter(Some(sibling.clone())));
+        assert_eq!(
+            app.filtered_project_inventory(app.active_project().expect("active"))
+                .len(),
+            1
+        );
+
+        let _ = app.update(Message::SetInventoryFolderFilter(None));
+        let _ = app.update(Message::SetInventoryPlatformFilter(
+            InventoryPlatformFilter::Platform(PlatformTarget::ClaudeCode),
+        ));
+        let cc_items = app.filtered_project_inventory(app.active_project().expect("active"));
+        assert!(
+            cc_items
+                .iter()
+                .all(|c| c.platform == Some(PlatformTarget::ClaudeCode))
+        );
+        assert!(cc_items.len() >= 2);
+
+        let _ = app.update(Message::SetInventoryKindFilter(Some(
+            ComponentKind::McpServer,
+        )));
+        let mcp_only = app.filtered_project_inventory(app.active_project().expect("active"));
+        assert_eq!(mcp_only.len(), 1);
+        assert_eq!(mcp_only[0].relative_path, ".mcp.json");
+
+        let _ = app.update(Message::ResetInventoryFilters);
+        let _ = app.update(Message::ToggleInventoryConflictsOnly);
+        let conflicts = app.filtered_project_inventory(app.active_project().expect("active"));
+        assert!(!conflicts.is_empty());
+        let _ = app.update(Message::ResetInventoryFilters);
+
+        // Inspect native component in read-only drawer & verify zero disk mutations
+        let _ = app.update(Message::InspectInventory {
+            folder_root: primary.clone(),
+            relative_path: String::from(".mcp.json"),
+        });
+        assert!(matches!(
+            &app.inspected_id,
+            Some(InspectedTarget::Inventory { relative_path, .. }) if relative_path == ".mcp.json"
+        ));
+        assert!(app.resolve_inspected_inventory().is_some());
+
+        // Exercise OpenContainingFolder safely in tests
+        let _ = app.update(Message::OpenContainingFolder(primary.join(".mcp.json")));
+        assert!(app.status_message.contains("Opening"));
+
+        // Smoke-build views for ProjectInjected / ProjectOverview / DiffAndSync with drawer open
+        let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectInjected));
+        let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+        let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectOverview));
+        let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+        let _ = app.update(Message::OpenProjectSub(0, MainView::DiffAndSync));
+        let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+
+        // Verify read-only invariant: native AGENTS.md was untouched
+        let after_agents_bytes = fs::read(&agents_md_path).expect("re-read AGENTS.md");
+        assert_eq!(before_agents_bytes, after_agents_bytes);
+
+        let _ = fs::remove_dir_all(&ws);
     }
 }
