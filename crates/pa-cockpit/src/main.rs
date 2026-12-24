@@ -1485,4 +1485,121 @@ mod tests {
 
         let _ = fs::remove_dir_all(&ws);
     }
+
+    #[test]
+    fn platform_filter_cherry_pick_and_standalone_skill_detach() {
+        let ws = temp_workspace_dir("cherry-pick-standalone");
+        let cfg_path = ws.join("cockpit.toml");
+        let src_dir = ws.join("sources");
+        let plugin_dir = src_dir.join("mega-plugin");
+
+        write_test_file(
+            &plugin_dir.join("plugin-source.json"),
+            r#"{
+  "name": "mega-plugin",
+  "version": "1.0.0",
+  "description": "Multi-component plugin",
+  "license": "MIT",
+  "supported_platforms": ["antigravity", "claude-code"],
+  "components": [
+    {
+      "id": "alpha-skill",
+      "kind": "skill",
+      "path": "skills/alpha-skill/SKILL.md",
+      "platforms": ["antigravity", "claude-code"]
+    },
+    {
+      "id": "cc-only-hook",
+      "kind": "hook",
+      "path": "hooks/check.sh",
+      "platforms": ["claude-code"],
+      "riskTier": 1
+    }
+  ],
+  "targets": {
+    "antigravity": {},
+    "claude-code": {}
+  }
+}"#,
+        );
+        write_test_file(
+            &plugin_dir.join("skills/alpha-skill/SKILL.md"),
+            "---\nname: alpha-skill\ndescription: Alpha skill\n---\n\n# Alpha\n",
+        );
+        write_test_file(&plugin_dir.join("hooks/check.sh"), "#!/bin/sh\nexit 0\n");
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg_path.clone()));
+        app.sources = vec![SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        }];
+        app.reload_all_sources();
+
+        // Both components visible without platform filter
+        assert_eq!(app.filtered_components().len(), 2);
+        let groups = app.multi_component_plugins();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.len(), 2);
+
+        // Filter to Antigravity: only alpha-skill matches
+        let _ = app.update(Message::SetCatalogPlatformFilter(Some(
+            PlatformTarget::Antigravity,
+        )));
+        let agy_ids: Vec<&str> = app
+            .filtered_components()
+            .into_iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(agy_ids, vec!["alpha-skill"]);
+
+        // Filter to Claude Code: both match
+        let _ = app.update(Message::SetCatalogPlatformFilter(Some(
+            PlatformTarget::ClaudeCode,
+        )));
+        assert_eq!(app.filtered_components().len(), 2);
+
+        // Clear filter & expand plugin for cherry-picking
+        let _ = app.update(Message::SetCatalogPlatformFilter(None));
+        let group_key = make_selection_key("local", "mega-plugin");
+        let _ = app.update(Message::ToggleExpandPlugin(group_key.clone()));
+        assert!(app.expanded_plugins.contains(&group_key));
+
+        // Save standalone skill (default: PinnedUpstream)
+        let skill_key = make_selection_key("local", "alpha-skill");
+        let _ = app.update(Message::SaveStandaloneSkill {
+            key: skill_key,
+            detach: false,
+        });
+        assert_eq!(app.standalone_skills.len(), 1);
+        assert!(app.standalone_skills[0].origin.is_pinned());
+        assert!(app.standalone_skills[0].local_path.is_none());
+
+        // Detach / Fork to local copy
+        let _ = app.update(Message::DetachStandaloneSkill(String::from("alpha-skill")));
+        assert_eq!(app.standalone_skills.len(), 1);
+        assert!(app.standalone_skills[0].origin.is_detached());
+        let local_copy = app.standalone_skills[0]
+            .local_path
+            .as_ref()
+            .expect("detached copy path");
+        assert!(std::path::Path::new(local_copy).is_file());
+
+        // Persists across reload
+        let reloaded = Cockpit::boot_with_config_path(Some(cfg_path));
+        assert_eq!(reloaded.standalone_skills.len(), 1);
+        assert!(reloaded.standalone_skills[0].origin.is_detached());
+
+        // Smoke render catalog view with expanded cherry-pick and standalone sections
+        let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+
+        // Remove standalone skill
+        let _ = app.update(Message::RemoveStandaloneSkill(String::from("alpha-skill")));
+        assert!(app.standalone_skills.is_empty());
+
+        let _ = fs::remove_dir_all(&ws);
+    }
 }

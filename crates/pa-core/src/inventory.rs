@@ -339,6 +339,7 @@ mod tests {
                 content_hash: "h1".into(),
                 risk_tier: RiskTier::Tier0Declarative,
                 emitted_files: emitted,
+                origin: None,
             },
         );
 

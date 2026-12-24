@@ -820,8 +820,10 @@ fn search_row<'a>(
 }
 
 fn catalog_search_block<'a>(app: &'a Cockpit, placeholder: &'a str) -> Element<'a, Message> {
-    let filter_active =
-        app.catalog_filter_open || app.kind_filter.is_some() || app.source_filter.is_some();
+    let filter_active = app.catalog_filter_open
+        || app.kind_filter.is_some()
+        || app.source_filter.is_some()
+        || app.platform_filter.is_some();
     let mut block = column![search_row(&app.search_query, placeholder, filter_active)].spacing(10);
 
     if app.catalog_filter_open {
@@ -881,12 +883,47 @@ fn catalog_search_block<'a>(app: &'a Cockpit, placeholder: &'a str) -> Element<'
             );
         }
 
+        let mut platform_chip_row = row![].spacing(4).align_y(Alignment::Center);
+        let all_plat_active = app.platform_filter.is_none();
+        platform_chip_row = platform_chip_row.push(
+            button(text("All Platforms").size(12).color(if all_plat_active {
+                theme::FG
+            } else {
+                theme::FG_MUTED
+            }))
+            .padding([5, 12])
+            .style(theme::segmented_item_button(all_plat_active))
+            .on_press(Message::SetCatalogPlatformFilter(None)),
+        );
+        for target in PlatformTarget::ALL {
+            let active = app.platform_filter == Some(target);
+            platform_chip_row = platform_chip_row.push(
+                button(text(target.as_str()).size(12).color(if active {
+                    theme::FG
+                } else {
+                    theme::FG_MUTED
+                }))
+                .padding([5, 12])
+                .style(theme::segmented_item_button(active))
+                .on_press(Message::SetCatalogPlatformFilter(Some(target))),
+            );
+        }
+
         block = block.push(
             row![
                 container(chip_row)
                     .padding(3)
                     .style(theme::segmented_track_style),
                 container(source_chip_row)
+                    .padding(3)
+                    .style(theme::segmented_track_style),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        block = block.push(
+            row![
+                container(platform_chip_row)
                     .padding(3)
                     .style(theme::segmented_track_style),
             ]
@@ -984,7 +1021,222 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         }
     }
 
+    let plugin_groups = app.multi_component_plugins();
+    if !plugin_groups.is_empty() {
+        content = content.push(multi_component_plugins_section(app, plugin_groups));
+    }
+    if !app.standalone_skills.is_empty() {
+        content = content.push(standalone_skills_section(app));
+    }
+
     content.into()
+}
+
+fn multi_component_plugins_section<'a>(
+    app: &'a Cockpit,
+    groups: Vec<(String, Vec<&'a DiscoveredComponent>)>,
+) -> Element<'a, Message> {
+    let mut card = column![].spacing(0);
+    for (idx, (group_key, items)) in groups.into_iter().enumerate() {
+        if idx > 0 {
+            card = card.push(thin_divider());
+        }
+        let expanded = app.expanded_plugins.contains(&group_key);
+        let (src_id, plugin_id) = group_key
+            .split_once("::")
+            .unwrap_or(("", group_key.as_str()));
+        let mut hdr_row = row![
+            icons::icon(
+                icons::CHEVRON_DOWN,
+                13.0,
+                if expanded {
+                    theme::FG
+                } else {
+                    theme::FG_SUBTLE
+                }
+            ),
+            text(plugin_id.to_string()).size(13).color(theme::FG),
+            pill(
+                src_id.to_string(),
+                theme::PILL_PLUGIN.0,
+                theme::PILL_PLUGIN.1,
+                None
+            ),
+            pill(
+                format!("{} components", items.len()),
+                theme::TRACK_BG,
+                theme::FG_MUTED,
+                None,
+            ),
+            Space::new().width(Length::Fill),
+            text(if expanded { "Collapse" } else { "Cherry-Pick" })
+                .size(11)
+                .color(theme::LINK_BLUE),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(license) = items.iter().find_map(|c| c.license.as_deref()) {
+            hdr_row = hdr_row.push(pill(license, theme::TRACK_BG, theme::FG_SUBTLE, None));
+        }
+
+        card = card.push(
+            button(hdr_row)
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(theme::borderless_row_button(expanded))
+                .on_press(Message::ToggleExpandPlugin(group_key.clone())),
+        );
+
+        if expanded {
+            let mut inner = column![].spacing(4);
+            for comp in items {
+                let comp_key = make_selection_key(&comp.source_id, &comp.id);
+                let active_project = app.active_project();
+                let sync_state = active_project
+                    .map(|p| {
+                        app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind))
+                    })
+                    .unwrap_or(ComponentSyncState::NotSelected);
+                let selected = sync_state != ComponentSyncState::NotSelected;
+                let mut item_row = row![
+                    pill(
+                        component_kind_label(comp.kind),
+                        theme::TRACK_BG,
+                        theme::FG_SOFT,
+                        None,
+                    ),
+                    text(&comp.id).size(12).color(theme::FG),
+                    Space::new().width(Length::Fill),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
+                for plat in &comp.supported_platforms {
+                    item_row = item_row.push(pill(
+                        plat.as_str(),
+                        theme::PILL_GLOBAL.0,
+                        theme::PILL_GLOBAL.1,
+                        None,
+                    ));
+                }
+                item_row = item_row.push(
+                    button(text("Pin").size(10).color(theme::FG_SOFT))
+                        .padding([3, 7])
+                        .style(theme::secondary_button)
+                        .on_press(Message::SaveStandaloneSkill {
+                            key: comp_key.clone(),
+                            detach: false,
+                        }),
+                );
+                item_row = item_row.push(
+                    button(text("Detach").size(10).color(theme::FG_SOFT))
+                        .padding([3, 7])
+                        .style(theme::secondary_button)
+                        .on_press(Message::SaveStandaloneSkill {
+                            key: comp_key.clone(),
+                            detach: true,
+                        }),
+                );
+                item_row = item_row.push(
+                    button(text(if selected { "Remove" } else { "Add" }).size(10))
+                        .padding([3, 8])
+                        .style(if selected {
+                            theme::ghost_danger_button
+                        } else {
+                            theme::primary_button
+                        })
+                        .on_press(Message::RequestToggleComponent(comp_key.clone())),
+                );
+                inner = inner.push(
+                    container(item_row)
+                        .padding([6, 12])
+                        .width(Length::Fill)
+                        .style(theme::code_box_style),
+                );
+            }
+            card = card.push(
+                container(inner)
+                    .padding(iced::Padding {
+                        top: 0.0,
+                        right: 14.0,
+                        bottom: 12.0,
+                        left: 28.0,
+                    })
+                    .width(Length::Fill),
+            );
+        }
+    }
+
+    column![
+        text("Multi-Component Plugins (Cherry-Pick)")
+            .size(14)
+            .color(theme::FG),
+        container(card)
+            .width(Length::Fill)
+            .style(theme::grouped_card_style),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn standalone_skills_section<'a>(app: &'a Cockpit) -> Element<'a, Message> {
+    let mut rows = column![].spacing(0);
+    for (idx, rec) in app.standalone_skills.iter().enumerate() {
+        if idx > 0 {
+            rows = rows.push(thin_divider());
+        }
+        let (badge_lbl, (bg, fg)) = if rec.origin.is_detached() {
+            ("Detached Local", theme::PILL_WARN)
+        } else {
+            ("Pinned Upstream", theme::PILL_TEAM)
+        };
+        let mut r = row![
+            text(&rec.id).size(12).color(theme::FG),
+            pill(
+                &rec.source_id,
+                theme::PILL_PLUGIN.0,
+                theme::PILL_PLUGIN.1,
+                None
+            ),
+            pill(badge_lbl, bg, fg, None),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if rec.origin.is_pinned() {
+            r = r.push(
+                button(text("Detach / Fork").size(11))
+                    .padding([4, 9])
+                    .style(theme::secondary_button)
+                    .on_press(Message::DetachStandaloneSkill(rec.id.clone())),
+            );
+        }
+        r = r.push(
+            button(text("Remove").size(11))
+                .padding([4, 9])
+                .style(theme::ghost_danger_button)
+                .on_press(Message::RemoveStandaloneSkill(rec.id.clone())),
+        );
+        rows = rows.push(container(r).padding([10, 14]).width(Length::Fill));
+    }
+
+    column![
+        row![
+            text("Saved Standalone Skills").size(14).color(theme::FG),
+            pill(
+                app.standalone_skills.len().to_string(),
+                theme::TRACK_BG,
+                theme::FG_MUTED,
+                None,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        container(rows)
+            .width(Length::Fill)
+            .style(theme::grouped_card_style),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Element<'a, Message> {
@@ -1041,6 +1293,23 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
             "Unsupported",
             theme::PILL_WARN.0,
             theme::PILL_WARN.1,
+            None,
+        ));
+    }
+    if !comp.supported_platforms.is_empty() {
+        let plat_lbl = if comp.supported_platforms.len() == PlatformTarget::ALL.len() {
+            String::from("All platforms")
+        } else {
+            comp.supported_platforms
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        title_row = title_row.push(pill(
+            plat_lbl,
+            theme::PILL_GLOBAL.0,
+            theme::PILL_GLOBAL.1,
             None,
         ));
     }
@@ -2933,8 +3202,28 @@ fn inspector_drawer<'a>(
             theme::primary_button
         });
     if !blocked {
-        cta_btn = cta_btn.on_press(Message::RequestToggleComponent(comp_key));
+        cta_btn = cta_btn.on_press(Message::RequestToggleComponent(comp_key.clone()));
     }
+
+    let standalone_actions = row![
+        button(text("Save Pinned").size(11))
+            .padding([7, 10])
+            .width(Length::FillPortion(1))
+            .style(theme::secondary_button)
+            .on_press(Message::SaveStandaloneSkill {
+                key: comp_key.clone(),
+                detach: false,
+            }),
+        button(text("Detach / Fork").size(11))
+            .padding([7, 10])
+            .width(Length::FillPortion(1))
+            .style(theme::secondary_button)
+            .on_press(Message::SaveStandaloneSkill {
+                key: comp_key,
+                detach: true,
+            }),
+    ]
+    .spacing(8);
 
     body_col = body_col
         .push(thin_divider())
@@ -2970,6 +3259,7 @@ fn inspector_drawer<'a>(
             .spacing(4),
         )
         .push(Space::new().height(Length::Fill))
+        .push(standalone_actions)
         .push(cta_btn);
 
     container(body_col)

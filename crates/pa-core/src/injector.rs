@@ -523,6 +523,7 @@ pub fn apply_project_injection(
                         content_hash: (*prev_hash).to_string(),
                         risk_tier: prev_entry.risk_tier,
                         emitted_files: BTreeMap::new(),
+                        origin: prev_entry.origin.clone(),
                     });
                 entry
                     .emitted_files
@@ -542,6 +543,11 @@ pub fn apply_project_injection(
                 content_hash: hash.clone(),
                 risk_tier: item.risk_tier,
                 emitted_files: BTreeMap::new(),
+                origin: Some(crate::model::ComponentOrigin::PinnedUpstream {
+                    source_id: item.source_id.clone(),
+                    plugin_id: None,
+                    commit_sha: item.commit_sha.clone(),
+                }),
             });
         entry
             .emitted_files
@@ -562,6 +568,7 @@ pub fn apply_project_injection(
                     content_hash: prev_hash.to_string(),
                     risk_tier: prev_entry.risk_tier,
                     emitted_files: BTreeMap::new(),
+                    origin: prev_entry.origin.clone(),
                 });
             entry
                 .emitted_files
@@ -1033,6 +1040,7 @@ mod tests {
                     kind: ComponentKind::Skill,
                     mode: InjectionMode::TeamCommitted,
                     paths: vec![],
+                    origin: None,
                 },
                 ComponentSelection {
                     id: "local-skill".into(),
@@ -1040,6 +1048,7 @@ mod tests {
                     kind: ComponentKind::Skill,
                     mode: InjectionMode::LocalOverlay,
                     paths: vec![],
+                    origin: None,
                 },
             ],
         );
@@ -1205,6 +1214,7 @@ mod tests {
                     content_hash: v1_hash.clone(),
                     risk_tier: RiskTier::Tier0Declarative,
                     emitted_files: BTreeMap::from([(rel.into(), v1_hash.clone())]),
+                    origin: None,
                 },
             )]),
         };

@@ -119,6 +119,62 @@ pub struct UpstreamSpec {
     pub license: Option<String>,
 }
 
+/// Origin tracking for cherry-picked or extracted components (Issue #82).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum ComponentOrigin {
+    /// Pinned reference to an upstream source/plugin commit (default).
+    PinnedUpstream {
+        source_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit_sha: Option<String>,
+    },
+    /// Explicitly detached independent local copy forked from an upstream reference.
+    DetachedLocal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<String>,
+    },
+}
+
+impl ComponentOrigin {
+    pub fn is_pinned(&self) -> bool {
+        matches!(self, Self::PinnedUpstream { .. })
+    }
+
+    pub fn is_detached(&self) -> bool {
+        matches!(self, Self::DetachedLocal { .. })
+    }
+
+    /// Converts a pinned upstream reference into a detached local copy while
+    /// preserving provenance in `forked_from`.
+    pub fn detach(&self, component_id: &str) -> Self {
+        match self {
+            Self::PinnedUpstream {
+                source_id,
+                plugin_id,
+                commit_sha,
+            } => {
+                let mut label = if let Some(pid) = plugin_id.as_deref() {
+                    format!("{source_id}/{pid}:{component_id}")
+                } else {
+                    format!("{source_id}:{component_id}")
+                };
+                if let Some(sha) = commit_sha.as_deref() {
+                    let short = &sha[..sha.len().min(7)];
+                    label.push('@');
+                    label.push_str(short);
+                }
+                Self::DetachedLocal {
+                    forked_from: Some(label),
+                }
+            }
+            Self::DetachedLocal { .. } => self.clone(),
+        }
+    }
+}
+
 /// Desired component injection entry inside `.plugin-agent/manifest.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentSelection {
@@ -130,6 +186,9 @@ pub struct ComponentSelection {
     /// Optional glob scopes restricting when the component activates across member folders.
     #[serde(default)]
     pub paths: Vec<String>,
+    /// Optional provenance distinguishing pinned upstream references from detached local copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ComponentOrigin>,
 }
 
 /// Layer 1 team-committed desired state (`.plugin-agent/manifest.toml`).
@@ -155,6 +214,9 @@ pub struct LockEntry {
     pub risk_tier: RiskTier,
     #[serde(default)]
     pub emitted_files: BTreeMap<String, String>,
+    /// Optional provenance distinguishing pinned upstream references from detached local copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ComponentOrigin>,
 }
 
 /// Layer 2 team-committed lockfile (`.plugin-agent/lock.json`).
@@ -188,6 +250,11 @@ mod tests {
                 kind: ComponentKind::Skill,
                 mode: InjectionMode::LocalOverlay,
                 paths: vec!["crates/**".into()],
+                origin: Some(ComponentOrigin::PinnedUpstream {
+                    source_id: "ecc".into(),
+                    plugin_id: Some("core-pack".into()),
+                    commit_sha: Some("a1b2c3d4e5f6".into()),
+                }),
             }],
         };
 
@@ -212,6 +279,9 @@ mod tests {
                     ".agents/skills/rust-patterns/SKILL.md".into(),
                     "deadbeef".into(),
                 )]),
+                origin: Some(ComponentOrigin::DetachedLocal {
+                    forked_from: Some("ecc/core-pack:rust-patterns@a1b2c3d".into()),
+                }),
             },
         );
 
@@ -223,5 +293,27 @@ mod tests {
         let decoded: ProjectLockfile =
             serde_json::from_str(&encoded).expect("deserialize lockfile");
         assert_eq!(decoded, lock);
+    }
+
+    #[test]
+    fn component_origin_detach_preserves_provenance() {
+        let pinned = ComponentOrigin::PinnedUpstream {
+            source_id: "ecc".into(),
+            plugin_id: Some("big-plugin".into()),
+            commit_sha: Some("1234567890abcdef".into()),
+        };
+        assert!(pinned.is_pinned());
+        assert!(!pinned.is_detached());
+
+        let detached = pinned.detach("review-skill");
+        assert!(detached.is_detached());
+        assert_eq!(
+            detached,
+            ComponentOrigin::DetachedLocal {
+                forked_from: Some("ecc/big-plugin:review-skill@1234567".into()),
+            }
+        );
+        // Detaching again is idempotent
+        assert_eq!(detached.detach("review-skill"), detached);
     }
 }
