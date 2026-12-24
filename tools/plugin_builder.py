@@ -25,6 +25,17 @@ TARGETS = {
     "opencode": ("OpenCode", ".opencode/skills"),
     "claude-code": ("Claude Code", "skills"),
 }
+PLATFORM_NAMES = set(TARGETS.keys()) | {"codex"}
+UPSTREAM_PROVIDERS = {"git", "local", "npm", "pypi", "cargo", "release-asset", "remote-http"}
+UPSTREAM_MODES = {"vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package"}
+COMPONENT_KINDS = {"skill", "rule", "agent", "command", "hook", "cli", "mcp-server"}
+RISK_TIER_STRINGS = {
+    "tier0-declarative": 0,
+    "tier1-executable": 1,
+    "tier2-runtime": 2,
+}
+UPSTREAM_FIELDS = {"provider", "url", "ref", "mode", "riskTier"}
+COMPONENT_FIELDS = {"id", "kind", "path", "platforms", "description", "riskTier", "dependsOn"}
 FRONTMATTER = re.compile(r"(?m)^([a-z][a-z0-9-]*):[ \t]*")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONTROL_FILES = {"SKILL.md", "append.md", "frontmatter.json"}
@@ -53,6 +64,161 @@ def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def validate_relative_posix_path(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Invalid {label}: expected a non-empty relative path")
+    if value.startswith("/") or "\\" in value or "\x00" in value:
+        raise ValueError(f"Invalid {label}: must be a relative POSIX path: {value!r}")
+    parts = value.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Invalid {label}: unsafe path segment in {value!r}")
+    return value
+
+
+def validate_risk_tier(value: object, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid {label}: boolean is not a valid riskTier")
+    if isinstance(value, int) and value in (0, 1, 2):
+        return value
+    if isinstance(value, str) and value in RISK_TIER_STRINGS:
+        return RISK_TIER_STRINGS[value]
+    raise ValueError(
+        f"Invalid {label}: expected 0, 1, 2, or tier0-declarative/tier1-executable/tier2-runtime"
+    )
+
+
+def validate_platform_list(value: object, label: str) -> list[str]:
+    if not isinstance(value, list) or not value or not all(isinstance(p, str) for p in value):
+        raise ValueError(f"Invalid {label}: expected a non-empty list of platform names")
+    unknown = set(value) - PLATFORM_NAMES
+    if unknown:
+        raise ValueError(f"Invalid {label}: unknown platform(s): {', '.join(sorted(unknown))}")
+    return value
+
+
+def validate_handoff_contract(manifest: dict, name: str, *, source_dir: Path | None = None, check_paths: bool = False) -> dict:
+    summary: dict = {"plugin": name, "hasContractFields": False}
+
+    if "license" in manifest:
+        lic = manifest["license"]
+        if not isinstance(lic, str) or not lic.strip():
+            raise ValueError(f"Invalid license for {name}: expected a non-empty SPDX identifier or note")
+        summary["license"] = lic.strip()
+        summary["hasContractFields"] = True
+
+    if "supported_platforms" in manifest:
+        summary["supported_platforms"] = validate_platform_list(
+            manifest["supported_platforms"], f"supported_platforms for {name}"
+        )
+        summary["hasContractFields"] = True
+
+    if "upstream" in manifest:
+        upstream = manifest["upstream"]
+        if not isinstance(upstream, dict):
+            raise ValueError(f"Invalid upstream for {name}: expected an object")
+        unknown_keys = upstream.keys() - UPSTREAM_FIELDS
+        if unknown_keys:
+            raise ValueError(f"Unknown upstream field(s) for {name}: {', '.join(sorted(unknown_keys))}")
+        provider = upstream.get("provider")
+        if not isinstance(provider, str) or provider not in UPSTREAM_PROVIDERS:
+            raise ValueError(
+                f"Invalid upstream.provider for {name}: expected one of {', '.join(sorted(UPSTREAM_PROVIDERS))}"
+            )
+        url = upstream.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError(f"Invalid upstream.url for {name}: expected a non-empty string")
+        ref = upstream.get("ref")
+        if ref is not None and (not isinstance(ref, str) or not ref.strip()):
+            raise ValueError(f"Invalid upstream.ref for {name}: expected a non-empty string")
+        mode = upstream.get("mode")
+        if mode is not None and (not isinstance(mode, str) or mode not in UPSTREAM_MODES):
+            raise ValueError(
+                f"Invalid upstream.mode for {name}: expected one of {', '.join(sorted(UPSTREAM_MODES))}"
+            )
+        risk_tier = validate_risk_tier(upstream.get("riskTier"), f"upstream.riskTier for {name}")
+        summary["upstream"] = {
+            "provider": provider,
+            "url": url.strip(),
+            "riskTier": risk_tier,
+        }
+        if ref is not None:
+            summary["upstream"]["ref"] = ref.strip()
+        if mode is not None:
+            summary["upstream"]["mode"] = mode
+        summary["hasContractFields"] = True
+
+    if "components" in manifest:
+        components = manifest["components"]
+        if not isinstance(components, list):
+            raise ValueError(f"Invalid components for {name}: expected a list")
+        seen_keys: set[tuple[str, str]] = set()
+        normalized: list[dict] = []
+        for idx, item in enumerate(components):
+            label = f"components[{idx}] for {name}"
+            if not isinstance(item, dict):
+                raise ValueError(f"Invalid {label}: expected an object")
+            unknown_keys = item.keys() - COMPONENT_FIELDS
+            if unknown_keys:
+                raise ValueError(f"Unknown field(s) in {label}: {', '.join(sorted(unknown_keys))}")
+            comp_id = identifier(item.get("id"))
+            kind = item.get("kind")
+            if not isinstance(kind, str) or kind not in COMPONENT_KINDS:
+                raise ValueError(
+                    f"Invalid kind in {label}: expected one of {', '.join(sorted(COMPONENT_KINDS))}"
+                )
+            key = (comp_id, kind)
+            if key in seen_keys:
+                raise ValueError(f"Duplicate component ({comp_id}, {kind}) in {name}")
+            seen_keys.add(key)
+            rel_path = validate_relative_posix_path(item.get("path"), f"path in {label}")
+            platforms = validate_platform_list(item.get("platforms"), f"platforms in {label}")
+            if "description" in item and (not isinstance(item["description"], str) or not item["description"].strip()):
+                raise ValueError(f"Invalid description in {label}: expected a non-empty string")
+            if "riskTier" in item:
+                validate_risk_tier(item["riskTier"], f"riskTier in {label}")
+            if "dependsOn" in item:
+                deps = item["dependsOn"]
+                if not isinstance(deps, list):
+                    raise ValueError(f"Invalid dependsOn in {label}: expected a list of skill IDs")
+                for dep in deps:
+                    identifier(dep)
+            if check_paths and source_dir is not None:
+                resolved = (source_dir / rel_path).resolve()
+                if not resolved.is_relative_to(source_dir.resolve()):
+                    raise ValueError(f"Component path escapes plugin root in {label}: {rel_path}")
+                if not resolved.exists():
+                    raise ValueError(f"Declared component path does not exist in {label}: {rel_path}")
+            normalized.append({"id": comp_id, "kind": kind, "path": rel_path, "platforms": platforms})
+        summary["components"] = normalized
+        summary["hasContractFields"] = True
+
+    return summary
+
+
+def validate_contract_target(root: Path, target: str) -> dict:
+    candidate = Path(target)
+    if candidate.exists() or target.startswith(("./", "../", "/")) or target.endswith("plugin-source.json"):
+        descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
+        if not descriptor.is_file():
+            raise ValueError(f"Plugin descriptor not found: {descriptor}")
+        if descriptor.is_symlink() or descriptor.parent.is_symlink():
+            raise ValueError(f"Symlinks are not validated: {descriptor}")
+        manifest = read_json(descriptor)
+        name = identifier(manifest.get("name"))
+        for field in ("version", "description"):
+            if not isinstance(manifest.get(field), str) or not manifest[field].strip():
+                raise ValueError(f"Invalid {field} for {name}")
+        supported = manifest.get("targets")
+        if not isinstance(supported, dict) or not supported or supported.keys() - TARGETS.keys():
+            raise ValueError(f"Invalid target profiles for {name}")
+        source_dir = descriptor.parent
+    else:
+        source_dir, manifest = read_source(root, target)
+        name = manifest["name"]
+    summary = validate_handoff_contract(manifest, name, source_dir=source_dir, check_paths=True)
+    return {"ok": True, "descriptor": str(source_dir / "plugin-source.json")} | summary
+
+
 def read_source(root: Path, name: str) -> tuple[Path, dict]:
     source = root / "plugins" / identifier(name)
     descriptor = source / "plugin-source.json"
@@ -70,6 +236,7 @@ def read_source(root: Path, name: str) -> tuple[Path, dict]:
     for target, options in supported.items():
         if not isinstance(options, dict):
             raise ValueError(f"Invalid profile {target} for {name}")
+    validate_handoff_contract(manifest, name, source_dir=source, check_paths=False)
     return source, manifest
 
 
@@ -567,6 +734,9 @@ def main() -> int:
         if action == "build":
             command.add_argument("--output-root", type=Path)
             command.add_argument("--replace", action="store_true")
+    contract = commands.add_parser("validate-contract", help="Validate extended plugin-source.json handoff contract")
+    contract.add_argument("target", nargs="?", help="Plugin ID under plugins/ or path to plugin dir / plugin-source.json")
+    contract.add_argument("--all", action="store_true", help="Validate all canonical sources under plugins/")
     args = parser.parse_args()
     root = args.workspace.resolve()
     try:
@@ -598,6 +768,17 @@ def main() -> int:
             result = {"ok": True, "plugin": args.plugin, "targets": args.target, "path": str(path)}
         elif args.action == "check":
             result = check_plugin(root, args.plugin, args.target)
+        elif args.action == "validate-contract":
+            if args.all:
+                reports = [
+                    validate_contract_target(root, path.parent.name)
+                    for path in sorted((root / "plugins").glob("*/plugin-source.json"))
+                ]
+                result = {"ok": all(r["ok"] for r in reports), "reports": reports}
+            elif args.target:
+                result = validate_contract_target(root, args.target)
+            else:
+                raise ValueError("Provide a plugin ID/path or pass --all")
         else:
             path = build_plugin(root, args.plugin, args.target, args.output_root or root / "dist/plugins",
                                 replace=args.replace)

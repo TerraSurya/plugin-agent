@@ -9,6 +9,7 @@ use pa_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::{ParsedPluginMeta, nearest_plugin_dir};
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
 
 /// Resolves the XDG cache root for upstream source checkouts:
@@ -289,12 +290,54 @@ pub fn index_upstream_tree(
 
     let mut components = Vec::new();
     let mut skill_bodies: BTreeMap<String, String> = BTreeMap::new();
+    let mut plugin_manifests: BTreeMap<PathBuf, ParsedPluginMeta> = BTreeMap::new();
+    let mut declared_plugin_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+
+    // First pass: load any plugin-source.json manifests and materialize declared components[].
+    for path in &files {
+        if path.file_name().and_then(|n| n.to_str()) != Some("plugin-source.json") {
+            continue;
+        }
+        let Some(plugin_dir) = path.parent() else {
+            continue;
+        };
+        if let Ok(meta) = ParsedPluginMeta::load(path) {
+            if !meta.declared_components.is_empty() {
+                let declared = meta.build_declared_components(source_id, root, plugin_dir)?;
+                for comp in declared {
+                    if comp.kind == ComponentKind::Skill {
+                        let abs = root.join(&comp.relative_path);
+                        let skill_md = if abs.is_dir() {
+                            abs.join("SKILL.md")
+                        } else {
+                            abs
+                        };
+                        if let Ok(raw) = read_text(&skill_md)
+                            && let Ok(doc) = parse_skill_markdown(&raw)
+                        {
+                            skill_bodies.insert(comp.id.clone(), doc.body);
+                        }
+                    }
+                    components.push(comp);
+                }
+                declared_plugin_dirs.insert(plugin_dir.to_path_buf());
+            }
+            plugin_manifests.insert(plugin_dir.to_path_buf(), meta);
+        }
+    }
 
     for path in files {
         let rel = match path.strip_prefix(root) {
             Ok(r) => r,
             Err(_) => continue,
         };
+        if declared_plugin_dirs
+            .iter()
+            .any(|plugin_dir| path.starts_with(plugin_dir))
+        {
+            continue;
+        }
+        let enclosing_meta = nearest_plugin_dir(root, &path).and_then(|d| plugin_manifests.get(&d));
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
@@ -307,7 +350,7 @@ pub fn index_upstream_tree(
                 let hash = hash_directory_deterministic(skill_dir)?;
                 let tokens = estimate_skill_tokens(&doc);
                 skill_bodies.insert(doc.name.clone(), doc.body.clone());
-                components.push(DiscoveredComponent {
+                let mut comp = DiscoveredComponent {
                     id: doc.name,
                     source_id: source_id.to_string(),
                     kind: ComponentKind::Skill,
@@ -321,7 +364,15 @@ pub fn index_upstream_tree(
                     content_hash: hash,
                     estimated_tokens: tokens.total_tokens,
                     references: doc.depends_on,
-                });
+                    supported_platforms: Vec::new(),
+                    plugin_id: None,
+                    license: None,
+                    upstream: None,
+                };
+                if let Some(meta) = enclosing_meta {
+                    meta.apply_to(&mut comp);
+                }
+                components.push(comp);
             }
             continue;
         }
@@ -348,7 +399,7 @@ pub fn index_upstream_tree(
                 stem
             );
             let description = first_summary_line(&text, &rel_str);
-            components.push(DiscoveredComponent {
+            let mut comp = DiscoveredComponent {
                 id,
                 source_id: source_id.to_string(),
                 kind,
@@ -358,7 +409,15 @@ pub fn index_upstream_tree(
                 content_hash: sha256_hex(&bytes),
                 estimated_tokens: estimate_text_tokens(&text),
                 references: Vec::new(),
-            });
+                supported_platforms: Vec::new(),
+                plugin_id: None,
+                license: None,
+                upstream: None,
+            };
+            if let Some(meta) = enclosing_meta {
+                meta.apply_to(&mut comp);
+            }
+            components.push(comp);
         }
     }
 

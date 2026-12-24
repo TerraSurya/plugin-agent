@@ -5,9 +5,13 @@ use pa_core::{
     ComponentKind, ProviderKind, RiskTier, estimate_skill_tokens, parse_skill_markdown, sha256_hex,
 };
 
+use crate::manifest::ParsedPluginMeta;
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
 
-/// Discovers `SKILL.md` components from a local directory tree (e.g. `plugins/`).
+/// Discovers components from a local directory tree (e.g. `plugins/`).
+/// Reads `plugin-source.json` when present (emitting declared `components[]` or attaching
+/// plugin-level metadata to auto-discovered `SKILL.md` files), and falls back cleanly to
+/// plain `SKILL.md` discovery when no `plugin-source.json` exists.
 #[derive(Debug, Clone)]
 pub struct LocalPluginsSource {
     id: String,
@@ -26,7 +30,30 @@ impl LocalPluginsSource {
         &self.root
     }
 
-    fn walk_dir(&self, dir: &Path, out: &mut Vec<DiscoveredComponent>) -> AdapterResult<()> {
+    fn walk_dir(
+        &self,
+        dir: &Path,
+        inherited_meta: Option<&ParsedPluginMeta>,
+        out: &mut Vec<DiscoveredComponent>,
+    ) -> AdapterResult<()> {
+        let descriptor = dir.join("plugin-source.json");
+        let parsed_here = if fs::symlink_metadata(&descriptor)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+        {
+            ParsedPluginMeta::load(&descriptor).ok()
+        } else {
+            None
+        };
+
+        if let Some(meta) = parsed_here.as_ref()
+            && !meta.declared_components.is_empty()
+        {
+            let declared = meta.build_declared_components(&self.id, &self.root, dir)?;
+            out.extend(declared);
+            return Ok(());
+        }
+
+        let active_meta = parsed_here.as_ref().or(inherited_meta);
         let entries = fs::read_dir(dir).map_err(|source| AdapterError::Io {
             path: dir.to_path_buf(),
             source,
@@ -48,7 +75,7 @@ impl LocalPluginsSource {
                 {
                     continue;
                 }
-                self.walk_dir(&path, out)?;
+                self.walk_dir(&path, active_meta, out)?;
             } else if path.file_name().and_then(|n| n.to_str()) == Some("SKILL.md") {
                 let raw = fs::read_to_string(&path).map_err(|source| AdapterError::Io {
                     path: path.clone(),
@@ -60,7 +87,7 @@ impl LocalPluginsSource {
                     let has_scripts = path
                         .parent()
                         .is_some_and(|parent| parent.join("scripts").is_dir());
-                    out.push(DiscoveredComponent {
+                    let mut comp = DiscoveredComponent {
                         id: doc.name,
                         source_id: self.id.clone(),
                         kind: ComponentKind::Skill,
@@ -74,7 +101,15 @@ impl LocalPluginsSource {
                         content_hash: sha256_hex(raw.as_bytes()),
                         estimated_tokens: tokens.total_tokens,
                         references: doc.depends_on,
-                    });
+                        supported_platforms: Vec::new(),
+                        plugin_id: None,
+                        license: None,
+                        upstream: None,
+                    };
+                    if let Some(meta) = active_meta {
+                        meta.apply_to(&mut comp);
+                    }
+                    out.push(comp);
                 }
             }
         }
@@ -99,7 +134,7 @@ impl SourceProvider for LocalPluginsSource {
             });
         }
         let mut found = Vec::new();
-        self.walk_dir(&self.root, &mut found)?;
+        self.walk_dir(&self.root, None, &mut found)?;
         Ok(found)
     }
 }

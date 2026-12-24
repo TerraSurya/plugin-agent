@@ -427,6 +427,10 @@ mod tests {
             content_hash: String::from("deadbeef"),
             estimated_tokens: 100,
             references: Vec::new(),
+            supported_platforms: Vec::new(),
+            plugin_id: None,
+            license: None,
+            upstream: None,
         }
     }
 
