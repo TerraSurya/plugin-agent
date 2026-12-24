@@ -511,6 +511,123 @@ class BuilderTests(unittest.TestCase):
         )
         self.assertEqual(proc_standalone.returncode, 0, proc_standalone.stdout + proc_standalone.stderr)
 
+    def test_plugin_agent_package_builds_all_targets_and_standalone_lifecycle(self):
+        # Verify canonical plugin-agent builds across all 4 targets with 4 lifecycle skills
+        for target in ("antigravity", "codex-local", "opencode", "claude-code"):
+            with self.subTest(target=target):
+                package = build_plugin(REPO, "plugin-agent", target, self.root / "pa-out")
+                skill_root = ".opencode/skills" if target == "opencode" else "skills"
+                for skill_id in ("plan-plugin", "create-plugin", "edit-plugin", "manage-platforms"):
+                    self.assertTrue((package / skill_root / skill_id / "SKILL.md").is_file())
+                self.assertTrue((package / "scripts/mcp_server.py").is_file())
+
+        # Verify standalone init + add-target + validate-contract flow
+        standalone_parent = self.root / "standalone-repo"
+        init_proc = subprocess.run(
+            [
+                sys.executable,
+                str(BUILDER),
+                "init",
+                "my-tool",
+                "--output-dir",
+                str(standalone_parent),
+                "--target",
+                "antigravity",
+                "--license",
+                "MIT",
+                "--upstream-provider",
+                "git",
+                "--upstream-url",
+                "https://example.invalid/my-tool.git",
+                "--upstream-ref",
+                "main",
+                "--upstream-mode",
+                "pinned-ref",
+                "--risk-tier",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(init_proc.returncode, 0, init_proc.stdout + init_proc.stderr)
+        plugin_dir = standalone_parent / "my-tool"
+        manifest = json.loads((plugin_dir / "plugin-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["license"], "MIT")
+        self.assertEqual(manifest["upstream"]["riskTier"], 1)
+        self.assertEqual(manifest["supported_platforms"], ["antigravity"])
+        self.assertEqual(len(manifest["components"]), 1)
+
+        add_proc = subprocess.run(
+            [
+                sys.executable,
+                str(BUILDER),
+                "add-target",
+                str(plugin_dir),
+                "--target",
+                "claude-code",
+                "--capability",
+                "skills",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(add_proc.returncode, 0, add_proc.stdout + add_proc.stderr)
+        updated = json.loads((plugin_dir / "plugin-source.json").read_text(encoding="utf-8"))
+        self.assertIn("claude-code", updated["targets"])
+        self.assertEqual(updated["supported_platforms"], ["antigravity", "claude-code"])
+
+        # Duplicate add-target fails cleanly
+        dup_proc = subprocess.run(
+            [
+                sys.executable,
+                str(BUILDER),
+                "add-target",
+                str(plugin_dir),
+                "--target",
+                "claude-code",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(dup_proc.returncode, 0)
+
+        # Contract validates cleanly on standalone plugin dir
+        val_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "validate-contract", str(plugin_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(val_proc.returncode, 0, val_proc.stdout + val_proc.stderr)
+
+        # Verify unified MCP server lists new tools and serves architecture guide
+        mcp_script = REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"
+        requests = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "get_architecture_guide", "arguments": {}},
+            }),
+        ]) + "\n"
+        mcp_proc = subprocess.run(
+            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            input=requests,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(mcp_proc.returncode, 0, mcp_proc.stderr)
+        responses = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
+        tool_names = {tool["name"] for tool in responses[0]["result"]["tools"]}
+        self.assertTrue({"init", "add_target", "validate_contract", "build", "check"}.issubset(tool_names))
+        self.assertFalse(responses[1]["result"]["isError"])
+        self.assertIn("manage-platforms", responses[1]["result"]["structuredContent"]["guide"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
