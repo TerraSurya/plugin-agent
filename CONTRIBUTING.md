@@ -68,6 +68,10 @@ Run the relevant checks before pushing:
 - Use `.github/ISSUE_TEMPLATE/` when reporting bugs, proposing features, planning tasks, or drafting RFCs.
 - Keep PRs focused; avoid mixing unrelated changes or committing temporary artifacts.
 
+### Language Policy
+
+Write all repository documentation, commit messages, Issues, Pull Requests, Discussions, and AI-agent interactions in **clear, concise English** for consistency, token efficiency, and international readability.
+
 ### Native Issue Types (Required)
 
 Every Issue must have one of the repository's enabled native GitHub Issue Types: **`Bug`**, **`Feature`**, or **`Task`**.
@@ -95,6 +99,21 @@ Keep `Priority` and `Effort` exclusively in Issue Fields — do not duplicate th
 
 ### Discussions & Label Policy
 
+- **Choose the matching Discussion category** (do not put every thread in `Ideas`):
+  - **`Ideas`** — Feature proposals, architecture RFCs, and design explorations.
+  - **`Q&A`** — Technical or usage questions expecting a single accepted answer.
+  - **`General`** — Open-ended discussions, workflow coordination, and cross-cutting topics.
+  - **`Polls`** — Quick votes between concrete design or priority options.
+  - **`Announcements`** — Version releases, major milestones, and breaking-change notices.
+  - **`Show and tell`** — Plugin demos, `pa-cockpit` UI showcases, and experiments.
+- **Discussion lifecycle & closure policy:**
+  - **Keep open** while brainstorming is active, `needs-decision` / `needs-design` questions remain unanswered, or later phases of a multi-phase RFC are still undecided.
+  - **Close using GitHub's native close reasons** once settled (owner approval required; post a brief summary comment linking the relevant PRs/Issues and remove stale `needs-decision` / `needs-design` labels first):
+    - **`RESOLVED`** — Decisions are locked (ADR recorded) and either shipped in merged PRs or fully promoted into tracked Issues.
+    - **`OUTDATED`** — Superseded by a newer RFC/architecture direction or no longer applicable.
+    - **`DUPLICATE`** — Already covered by another Discussion (link the canonical thread).
+  - **`Q&A` threads:** Use GitHub's **Mark as answer** on the accepted reply before closing (or to signal resolution).
+  - Closed Discussions remain searchable as architecture decision history (ADR trail) and can be reopened if assumptions change.
 - **Check existing labels first:** Run `gh label list --repo TerraSurya/plugin-agent` before labeling any Discussion, Issue, or PR.
 - **Existing labels only:** Attach only labels that already exist in the repository. Discussions should use existing repository labels (rather than ad-hoc tags or creating new discussion categories).
 - **Propose before creating new labels:** Never create a new label unilaterally (`gh label create`). If a relevant label does not exist, apply the closest existing label and **propose the new label** (`name`, `description`, `color`, and rationale) to the repository owner for approval first.
