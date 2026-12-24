@@ -12,7 +12,9 @@ PROJECT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("plugin_id", [None, "pg-orchestra-platform"])
-def test_render_from_relocated_checkout_preserves_config_and_state(tmp_path, monkeypatch, plugin_id):
+def test_render_from_relocated_checkout_preserves_config_and_state(
+    tmp_path, monkeypatch, plugin_id
+):
     checkout = tmp_path / "Alternate checkout"
     (checkout / "scripts").mkdir(parents=True)
     script = checkout / "scripts" / "render_antigravity_plugin.py"
@@ -50,7 +52,10 @@ def test_render_from_relocated_checkout_preserves_config_and_state(tmp_path, mon
     subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True)
     expected_id = plugin_id or "orchestra-platform"
     assert json.loads((result_dir / "plugin.json").read_text())["name"] == expected_id
-    assert f"sidecar://{expected_id}/orchestra_board/" in (result_dir / "rules/AGENTS.md").read_text()
+    assert (
+        f"sidecar://{expected_id}/orchestra_board/"
+        in (result_dir / "rules/AGENTS.md").read_text()
+    )
     mcp = json.loads((result_dir / "mcp_config.json").read_text())["mcpServers"]["mcp"]
     sidecar_path = result_dir / "sidecars" / "orchestra_board" / "sidecar.json"
     sidecar = json.loads(sidecar_path.read_text())
