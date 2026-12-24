@@ -15,10 +15,10 @@ use pa_adapters::{
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentSelection, DesiredInjection,
     GraphPreview, InjectionMode, InjectionReport, MemberFolderKind, MultiTargetInjectionReport,
-    PlatformTarget, ProviderKind, RiskTier, UpstreamSpec, apply_multi_target_injection,
-    build_project_manifest, classify_member_folders, detect_overlapping_scopes,
-    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, parse_skill_markdown,
-    sha256_hex, summarize_budget,
+    PlatformTarget, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind, UpstreamSpec,
+    apply_multi_target_injection, build_project_manifest, classify_member_folders,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile,
+    parse_skill_markdown, sha256_hex, summarize_budget,
 };
 
 use crate::config::{self, CONFIG_SCHEMA_VERSION, CockpitConfig, PersistedProject, SourceConfig};
@@ -85,6 +85,18 @@ pub fn is_component_selected(project: &ProjectEntry, source_id: &str, comp_id: &
     project.selected_ids.contains(&composite) || project.selected_ids.contains(comp_id)
 }
 
+/// Sync status of a catalog/workspace component relative to the active project on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComponentSyncState {
+    NotSelected,
+    /// Selected in Cockpit, pending `Apply Sync` (not yet written/matching disk).
+    Staged,
+    /// Written to disk and matching the project's lockfile or local overlay hash.
+    Synced,
+    /// Local file on disk diverged from the recorded lockfile/overlay hash.
+    Conflict,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectEntry {
     pub name: String,
@@ -97,13 +109,15 @@ pub struct ProjectEntry {
     pub selected_ids: BTreeSet<String>,
     pub budget_limit: usize,
     pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
+    pub cached_lockfile: Option<ProjectLockfile>,
+    pub cached_disk_conflicts: BTreeSet<String>,
     pub last_report: Option<InjectionReport>,
     pub last_multi_report: Option<MultiTargetInjectionReport>,
 }
 
 impl ProjectEntry {
     pub fn new(name: impl Into<String>, primary_folder: impl Into<String>, pinned: bool) -> Self {
-        Self {
+        let mut entry = Self {
             name: name.into(),
             pinned,
             primary_folder: primary_folder.into(),
@@ -114,13 +128,17 @@ impl ProjectEntry {
             selected_ids: BTreeSet::new(),
             budget_limit: DEFAULT_CONTEXT_LIMIT,
             overlay_hashes: BTreeMap::new(),
+            cached_lockfile: None,
+            cached_disk_conflicts: BTreeSet::new(),
             last_report: None,
             last_multi_report: None,
-        }
+        };
+        entry.refresh_disk_sync_cache();
+        entry
     }
 
     fn from_persisted(p: PersistedProject) -> Self {
-        Self {
+        let mut entry = Self {
             name: p.name,
             pinned: p.pinned,
             primary_folder: p.primary_folder,
@@ -135,8 +153,49 @@ impl ProjectEntry {
                 p.budget_limit
             },
             overlay_hashes: p.overlay_hashes,
+            cached_lockfile: None,
+            cached_disk_conflicts: BTreeSet::new(),
             last_report: None,
             last_multi_report: None,
+        };
+        entry.refresh_disk_sync_cache();
+        entry
+    }
+
+    /// Reloads `.plugin-agent/lock.json` and detects any locally modified emitted files on disk.
+    pub fn refresh_disk_sync_cache(&mut self) {
+        let primary_path = config::expand_tilde(self.primary_folder.trim());
+        self.cached_lockfile = load_lockfile(&primary_path).ok();
+        self.cached_disk_conflicts.clear();
+
+        match self.injection_mode {
+            InjectionMode::TeamCommitted => {
+                if let Some(lockfile) = &self.cached_lockfile {
+                    for entry in lockfile.entries.values() {
+                        for (rel_path, expected_hash) in &entry.emitted_files {
+                            let full = primary_path.join(rel_path);
+                            if let Ok(bytes) = fs::read(&full)
+                                && sha256_hex(&bytes) != *expected_hash
+                            {
+                                self.cached_disk_conflicts.insert(rel_path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            InjectionMode::LocalOverlay => {
+                let target_key = primary_path.to_string_lossy().into_owned();
+                if let Some(hashes) = self.overlay_hashes.get(&target_key) {
+                    for (rel_path, expected_hash) in hashes {
+                        let full = primary_path.join(rel_path);
+                        if let Ok(bytes) = fs::read(&full)
+                            && sha256_hex(&bytes) != *expected_hash
+                        {
+                            self.cached_disk_conflicts.insert(rel_path.clone());
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -184,6 +243,8 @@ pub enum Message {
     NavigateBack,
     NavigateForward,
     SelectProject(usize),
+    /// Switches the active target project without leaving the current view (e.g., Catalog).
+    SetActiveProject(usize),
     QuickAddToProject(usize),
     OpenProjectSub(usize, MainView),
     ToggleSidebar,
@@ -545,6 +606,145 @@ impl Cockpit {
 
     pub fn active_project_mut(&mut self) -> Option<&mut ProjectEntry> {
         self.projects.get_mut(self.active_project_idx)
+    }
+
+    /// Computes whether a component is `NotSelected`, `Staged`, `Synced`, or `Conflict`
+    /// relative to the given project's lockfile / overlay hashes and latest sync report.
+    pub fn component_sync_state(
+        &self,
+        project: &ProjectEntry,
+        source_id: &str,
+        comp_id: &str,
+        kind: Option<ComponentKind>,
+    ) -> ComponentSyncState {
+        if !is_component_selected(project, source_id, comp_id) {
+            return ComponentSyncState::NotSelected;
+        }
+
+        let expected_rel = kind
+            .and_then(|k| {
+                adapter_for(project.target_platform).target_path_for(Path::new(""), k, comp_id)
+            })
+            .map(|p| p.to_string_lossy().replace('\\', "/"));
+
+        if let Some(multi) = &project.last_multi_report
+            && let Some(rel) = expected_rel.as_deref()
+        {
+            let mut saw_conflict = false;
+            let mut saw_staged = false;
+            let mut saw_synced = false;
+            for target in &multi.targets {
+                if target.report.skipped_conflicts.iter().any(|p| p == rel) {
+                    saw_conflict = true;
+                }
+                for change in &target.report.plan.changes {
+                    if change.relative_path != rel {
+                        continue;
+                    }
+                    match change.action {
+                        SyncActionKind::ConflictLocalModified => saw_conflict = true,
+                        SyncActionKind::Create | SyncActionKind::Update => {
+                            if !target.report.dry_run
+                                && target.report.written_files.iter().any(|w| w == rel)
+                            {
+                                saw_synced = true;
+                            } else {
+                                saw_staged = true;
+                            }
+                        }
+                        SyncActionKind::Unchanged => saw_synced = true,
+                        SyncActionKind::Remove => {}
+                    }
+                }
+            }
+            if saw_conflict {
+                return ComponentSyncState::Conflict;
+            }
+            if saw_staged {
+                return ComponentSyncState::Staged;
+            }
+            if saw_synced {
+                return ComponentSyncState::Synced;
+            }
+        }
+
+        if let Some(rel) = expected_rel.as_deref()
+            && project.cached_disk_conflicts.contains(rel)
+        {
+            return ComponentSyncState::Conflict;
+        }
+
+        let primary_path = config::expand_tilde(project.primary_folder.trim());
+        match project.injection_mode {
+            InjectionMode::TeamCommitted => {
+                if let Some(lockfile) = &project.cached_lockfile {
+                    for entry in lockfile.entries.values() {
+                        if entry.component_id != comp_id || entry.source_id != source_id {
+                            continue;
+                        }
+                        if let Some(rel) = expected_rel.as_deref()
+                            && !entry.emitted_files.contains_key(rel)
+                        {
+                            continue;
+                        }
+                        if entry
+                            .emitted_files
+                            .keys()
+                            .any(|k| project.cached_disk_conflicts.contains(k))
+                        {
+                            return ComponentSyncState::Conflict;
+                        }
+                        let all_present = !entry.emitted_files.is_empty()
+                            && entry
+                                .emitted_files
+                                .keys()
+                                .all(|k| primary_path.join(k).exists());
+                        return if all_present {
+                            ComponentSyncState::Synced
+                        } else {
+                            ComponentSyncState::Staged
+                        };
+                    }
+                }
+                ComponentSyncState::Staged
+            }
+            InjectionMode::LocalOverlay => {
+                let target_key = primary_path.to_string_lossy().into_owned();
+                if let Some(rel) = expected_rel.as_deref()
+                    && project
+                        .overlay_hashes
+                        .get(&target_key)
+                        .is_some_and(|m| m.contains_key(rel))
+                    && primary_path.join(rel).exists()
+                {
+                    ComponentSyncState::Synced
+                } else {
+                    ComponentSyncState::Staged
+                }
+            }
+        }
+    }
+
+    /// Counts how many selected components in `project` are still `Staged` or `Conflict`.
+    pub fn project_staged_and_conflict_counts(&self, project: &ProjectEntry) -> (usize, usize) {
+        let mut staged = 0usize;
+        let mut conflicts = 0usize;
+        for id in &project.selected_ids {
+            let resolved = self.resolve_component(id);
+            let (source_id, comp_id, kind) = if let Some((_, _, _, c)) = resolved {
+                (c.source_id.as_str(), c.id.as_str(), Some(c.kind))
+            } else if let Some((src, cid)) = id.split_once("::") {
+                (src, cid, None)
+            } else {
+                ("", id.as_str(), None)
+            };
+            match self.component_sync_state(project, source_id, comp_id, kind) {
+                ComponentSyncState::Staged => staged += 1,
+                ComponentSyncState::Conflict => conflicts += 1,
+                ComponentSyncState::Synced | ComponentSyncState::NotSelected => {}
+            }
+        }
+        (staged, conflicts)
     }
 
     pub fn resolve_component(
@@ -1160,6 +1360,7 @@ impl Cockpit {
                     }
                     p.last_report = primary_report;
                     p.last_multi_report = Some(multi_report);
+                    p.refresh_disk_sync_cache();
                 }
 
                 if !dry_run {
@@ -1251,13 +1452,28 @@ impl Cockpit {
             Message::SelectProject(idx) => {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
+                    if let Some(p) = self.projects.get_mut(idx) {
+                        p.refresh_disk_sync_cache();
+                    }
                     self.navigate_to(MainView::ProjectOverview);
+                    self.persist();
+                }
+            }
+            Message::SetActiveProject(idx) => {
+                if idx < self.projects.len() {
+                    self.active_project_idx = idx;
+                    if let Some(p) = self.projects.get_mut(idx) {
+                        p.refresh_disk_sync_cache();
+                    }
                     self.persist();
                 }
             }
             Message::QuickAddToProject(idx) => {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
+                    if let Some(p) = self.projects.get_mut(idx) {
+                        p.refresh_disk_sync_cache();
+                    }
                     self.navigate_to(MainView::PluginsCatalog);
                     self.persist();
                 }
@@ -1265,6 +1481,9 @@ impl Cockpit {
             Message::OpenProjectSub(idx, sub) => {
                 if idx < self.projects.len() {
                     self.active_project_idx = idx;
+                    if let Some(p) = self.projects.get_mut(idx) {
+                        p.refresh_disk_sync_cache();
+                    }
                     self.navigate_to(sub);
                     if sub == MainView::DiffAndSync {
                         self.run_injection(true);
@@ -1674,6 +1893,7 @@ impl Cockpit {
             Message::SelectPlatform(t) => {
                 if let Some(p) = self.active_project_mut() {
                     p.target_platform = t;
+                    p.refresh_disk_sync_cache();
                 }
                 self.invalidate_active_reports();
                 self.persist();
@@ -1681,6 +1901,7 @@ impl Cockpit {
             Message::SelectMode(m) => {
                 if let Some(p) = self.active_project_mut() {
                     p.injection_mode = m;
+                    p.refresh_disk_sync_cache();
                 }
                 self.invalidate_active_reports();
                 self.persist();

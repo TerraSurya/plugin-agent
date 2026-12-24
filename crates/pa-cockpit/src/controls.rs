@@ -1,6 +1,6 @@
 //! Reusable Antigravity-aligned v2.1 UI controls (Code Connect -> `plugin-agent.figcraft`).
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text, tooltip};
 use iced::{Alignment, Color, Element, Length};
 
 use crate::icons;
@@ -177,5 +177,26 @@ pub fn dot_label<'a, M: 'a>(color: Color, label: impl Into<String>) -> Element<'
     ]
     .spacing(8)
     .align_y(Alignment::Center)
+    .into()
+}
+
+pub fn with_tooltip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    tip: impl Into<String>,
+    position: tooltip::Position,
+) -> Element<'a, M> {
+    let tip_text = tip.into();
+    if tip_text.is_empty() {
+        return content.into();
+    }
+    tooltip(
+        content,
+        container(text(tip_text).size(11).color(theme::FG_SOFT))
+            .padding([5, 8])
+            .style(theme::popover_style),
+        position,
+    )
+    .gap(6)
+    .delay(std::time::Duration::from_millis(300))
     .into()
 }

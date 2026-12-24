@@ -108,8 +108,8 @@ mod tests {
 
     use crate::config::{SourceConfig, expand_tilde, load_config};
     use crate::state::{
-        BreakdownCategory, Cockpit, CreateProjectTab, MainView, Message, OverlayModal,
-        SettingsSection, is_component_selected, make_selection_key,
+        BreakdownCategory, Cockpit, ComponentSyncState, CreateProjectTab, MainView, Message,
+        OverlayModal, SettingsSection, is_component_selected, make_selection_key,
     };
 
     struct TempConfigGuard {
@@ -1109,5 +1109,108 @@ mod tests {
         let _ = app.update(Message::SettingsSearchChanged("".into()));
         let m = crate::views::matching_settings_sections(&app);
         assert!(m.general && m.git_cache && m.safety.len() == 3 && m.projects == vec![0]);
+    }
+
+    #[test]
+    fn set_active_project_switches_target_without_leaving_catalog() {
+        let cfg = TempConfigGuard::new("switch-target-catalog");
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+        for folder in ["/tmp/pa-cat-proj-a", "/tmp/pa-cat-proj-b"] {
+            let _ = app.update(Message::OpenCreateProject);
+            let _ = app.update(Message::DraftFolderInputChanged(folder.into()));
+            let _ = app.update(Message::AddDraftFolderFromInput);
+            let _ = app.update(Message::ConfirmCreateProject);
+        }
+
+        let _ = app.update(Message::OpenPluginsCatalog);
+        assert_eq!(app.view, MainView::PluginsCatalog);
+        assert_eq!(app.active_project_idx, 1);
+
+        let _ = app.update(Message::SetActiveProject(0));
+        assert_eq!(app.view, MainView::PluginsCatalog);
+        assert_eq!(app.active_project_idx, 0);
+    }
+
+    #[test]
+    fn component_sync_state_transitions_staged_synced_conflict() {
+        let cfg = TempConfigGuard::new("sync-state-badges");
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let ws = std::env::temp_dir().join(format!(
+            "pa-cockpit-sync-state-{}-{nanos}",
+            std::process::id()
+        ));
+        let src_root = ws.join("plugins");
+        let skill_dir = src_root.join("skills/demo-skill");
+        let proj_dir = ws.join("target-proj");
+        fs::create_dir_all(&skill_dir).expect("skill dir");
+        fs::create_dir_all(&proj_dir).expect("proj dir");
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo-skill\ndescription: Demo skill for sync badge test\n---\n\n# Demo\n",
+        )
+        .expect("write skill");
+
+        let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+        app.sources = vec![SourceConfig {
+            id: "local".into(),
+            provider: ProviderKind::Local,
+            location: src_root.to_string_lossy().into_owned(),
+            git_ref: None,
+            pinned_sha: None,
+            enabled: true,
+        }];
+        app.reload_all_sources();
+
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(
+            proj_dir.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+
+        // Before selection -> NotSelected
+        let proj = app.active_project().expect("active");
+        assert_eq!(
+            app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+            ComponentSyncState::NotSelected
+        );
+
+        // After staging in Catalog -> Staged (remains Staged even after Dry-Run)
+        let key = make_selection_key("local", "demo-skill");
+        let _ = app.update(Message::RequestToggleComponent(key));
+        let _ = app.update(Message::ComputeDryRun);
+        let proj = app.active_project().expect("active");
+        assert_eq!(
+            app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+            ComponentSyncState::Staged
+        );
+        assert_eq!(app.project_staged_and_conflict_counts(proj), (1, 0));
+
+        // After ApplySync -> Synced
+        let _ = app.update(Message::ApplySync);
+        let proj = app.active_project().expect("active");
+        assert_eq!(
+            app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+            ComponentSyncState::Synced
+        );
+        assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 0));
+
+        // Modify emitted file on disk -> Conflict
+        let emitted_skill = proj_dir.join(".agents/skills/demo-skill/SKILL.md");
+        assert!(emitted_skill.exists());
+        fs::write(&emitted_skill, "# Locally edited by user\n").expect("edit emitted");
+        let _ = app.update(Message::ComputeDryRun);
+        let proj = app.active_project().expect("active");
+        assert_eq!(
+            app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+            ComponentSyncState::Conflict
+        );
+        assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 1));
+
+        let _ = fs::remove_dir_all(&ws);
     }
 }
