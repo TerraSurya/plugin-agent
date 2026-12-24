@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use iced::widget::{
-    Space, button, column, container, mouse_area, row, rule, scrollable, text, text_input,
+    Space, button, column, container, mouse_area, row, rule, scrollable, text, text_input, tooltip,
 };
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
@@ -16,12 +16,12 @@ use pa_core::{
 use crate::config::expand_tilde;
 use crate::controls::{
     dot_label, pill, progress_bar, segmented_switcher, selectable_mode_card, source_tile,
-    stacked_progress_bar, toggle_switch,
+    stacked_progress_bar, toggle_switch, with_tooltip,
 };
 use crate::icons;
 use crate::state::{
-    BreakdownCategory, CATALOG_SEARCH_ID, CategoryBreakdown, Cockpit, CreateProjectTab, MainView,
-    Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection, is_component_selected,
+    BreakdownCategory, CATALOG_SEARCH_ID, CategoryBreakdown, Cockpit, ComponentSyncState,
+    CreateProjectTab, MainView, Message, OverlayModal, SETTINGS_SEARCH_ID, SettingsSection,
     make_selection_key,
 };
 use crate::theme;
@@ -84,12 +84,14 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
                     14.0,
                     theme::FG_MUTED,
                     Message::OpenCreateProject,
+                    "New Project (Ctrl+N)",
                 ),
                 icon_btn(
                     icons::SETTINGS,
                     14.0,
                     theme::FG_MUTED,
                     Message::OpenSettings(SettingsSection::General),
+                    "Settings (Ctrl+,)",
                 ),
             ]
             .spacing(6)
@@ -146,7 +148,8 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             icons::SIDEBAR_TOGGLE,
             14.0,
             theme::FG_MUTED,
-            Message::ToggleSidebar
+            Message::ToggleSidebar,
+            "Toggle sidebar (Ctrl+B)",
         ),
         icon_btn(
             icons::ARROW_LEFT,
@@ -157,6 +160,7 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 theme::FG_MUTED
             },
             Message::NavigateBack,
+            "Navigate back (Alt+Left)",
         ),
         icon_btn(
             icons::ARROW_RIGHT,
@@ -167,8 +171,15 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 theme::FG_MUTED
             },
             Message::NavigateForward,
+            "Navigate forward (Alt+Right)",
         ),
-        icon_btn(icons::SEARCH, 14.0, theme::FG_MUTED, Message::FocusSearch),
+        icon_btn(
+            icons::SEARCH,
+            14.0,
+            theme::FG_MUTED,
+            Message::FocusSearch,
+            "Focus search (Ctrl+K)",
+        ),
     ]
     .spacing(4)
     .align_y(Alignment::Center);
@@ -239,7 +250,11 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             "Projects  ›"
         },
         Message::ToggleProjectsSection,
-        Some((icons::PLUS, Message::OpenCreateProject)),
+        Some((
+            icons::PLUS,
+            Message::OpenCreateProject,
+            "Create new project (Ctrl+N)",
+        )),
     ));
     if app.projects_expanded {
         let mut proj_list = column![].spacing(2);
@@ -272,7 +287,11 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             "Sources  ›"
         },
         Message::ToggleSourcesSection,
-        Some((icons::REFRESH_SHA, Message::ReloadSource)),
+        Some((
+            icons::REFRESH_SHA,
+            Message::ReloadSource,
+            "Reload all sources",
+        )),
     ));
     if app.sources_expanded {
         let mut src_col = column![].spacing(2);
@@ -306,7 +325,13 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                     row![
                         container(dot_label(dot_color, format!("{} · {sha_text}", src.id)))
                             .width(Length::Fill),
-                        icon_btn(icons::REFRESH_SHA, 12.0, theme::FG_SUBTLE, action_msg),
+                        icon_btn(
+                            icons::REFRESH_SHA,
+                            12.0,
+                            theme::FG_SUBTLE,
+                            action_msg,
+                            "Fetch / reload source",
+                        ),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
@@ -387,12 +412,14 @@ fn project_sidebar_item<'a>(
             13.0,
             theme::FG_MUTED,
             Message::OpenProjectContextMenu(idx),
+            "Project actions",
         ));
         item_row = item_row.push(icon_btn(
             icons::PLUS,
             13.0,
             theme::FG_MUTED,
             Message::QuickAddToProject(idx),
+            "Stage components from Catalog",
         ));
     }
 
@@ -450,7 +477,7 @@ fn sub_link<'a>(label: impl Into<String>, color: Color, msg: Message) -> Element
 fn section_header<'a>(
     label: &'a str,
     on_toggle: Message,
-    action: Option<(&'static [u8], Message)>,
+    action: Option<(&'static [u8], Message, &'static str)>,
 ) -> Element<'a, Message> {
     let mut r = row![
         button(text(label).size(11).color(theme::FG_SUBTLE))
@@ -460,8 +487,14 @@ fn section_header<'a>(
         Space::new().width(Length::Fill),
     ]
     .align_y(Alignment::Center);
-    if let Some((action_icon, on_action)) = action {
-        r = r.push(icon_btn(action_icon, 13.0, theme::FG_SUBTLE, on_action));
+    if let Some((action_icon, on_action, tip)) = action {
+        r = r.push(icon_btn(
+            action_icon,
+            13.0,
+            theme::FG_SUBTLE,
+            on_action,
+            tip,
+        ));
     }
     r.into()
 }
@@ -498,8 +531,9 @@ fn icon_btn<'a>(
     size: f32,
     color: Color,
     msg: Message,
+    tip: impl Into<String>,
 ) -> Element<'a, Message> {
-    icon_btn_opt(bytes, size, color, Some(msg))
+    icon_btn_opt(bytes, size, color, Some(msg), tip)
 }
 
 fn icon_btn_opt<'a>(
@@ -507,6 +541,7 @@ fn icon_btn_opt<'a>(
     size: f32,
     color: Color,
     msg: Option<Message>,
+    tip: impl Into<String>,
 ) -> Element<'a, Message> {
     let mut btn = button(icons::icon(bytes, size, color))
         .padding(4)
@@ -514,7 +549,139 @@ fn icon_btn_opt<'a>(
     if let Some(m) = msg {
         btn = btn.on_press(m);
     }
-    btn.into()
+    with_tooltip(btn, tip, tooltip::Position::Bottom)
+}
+
+fn sync_state_pill<'a>(state: ComponentSyncState) -> Option<Element<'a, Message>> {
+    match state {
+        ComponentSyncState::NotSelected => None,
+        ComponentSyncState::Staged => Some(pill(
+            "Staged",
+            theme::PILL_GLOBAL.0,
+            theme::PILL_GLOBAL.1,
+            None,
+        )),
+        ComponentSyncState::Synced => {
+            Some(pill("Synced", theme::PILL_TEAM.0, theme::PILL_TEAM.1, None))
+        }
+        ComponentSyncState::Conflict => Some(pill(
+            "Conflict",
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        )),
+    }
+}
+
+fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
+    let Some(active) = app.active_project() else {
+        return container(
+            row![
+                icons::icon(icons::FOLDER, 16.0, theme::FG_MUTED),
+                text("No projects registered yet — create one to stage and sync components from this catalog.")
+                    .size(12)
+                    .color(theme::FG_MUTED)
+                    .width(Length::Fill),
+                button(text("+ New Project").size(12))
+                    .padding([6, 12])
+                    .style(theme::primary_button)
+                    .on_press(Message::OpenCreateProject),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([12, 16])
+        .width(Length::Fill)
+        .style(theme::grouped_card_style)
+        .into();
+    };
+
+    let (staged_count, conflict_count) = app.project_staged_and_conflict_counts(active);
+    let (mode_lbl, (mode_bg, mode_fg)) = match active.injection_mode {
+        InjectionMode::TeamCommitted => ("Team", theme::PILL_TEAM),
+        InjectionMode::LocalOverlay => ("Local", theme::PILL_LOCAL),
+    };
+
+    let mut top_row = row![
+        icons::icon(icons::FOLDER_PRIMARY, 14.0, theme::FG),
+        text("Target:").size(12).color(theme::FG_MUTED),
+        text(&active.name).size(13).color(theme::FG),
+        pill(
+            active.target_platform.as_str(),
+            theme::PILL_GLOBAL.0,
+            theme::PILL_GLOBAL.1,
+            None,
+        ),
+        pill(mode_lbl, mode_bg, mode_fg, None),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if conflict_count > 0 {
+        top_row = top_row.push(pill(
+            format!("{conflict_count} conflict"),
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    }
+    if staged_count > 0 {
+        top_row = top_row.push(pill(
+            format!("{staged_count} staged"),
+            theme::PILL_GLOBAL.0,
+            theme::PILL_GLOBAL.1,
+            None,
+        ));
+    } else if !active.selected_ids.is_empty() && conflict_count == 0 {
+        top_row = top_row.push(pill(
+            "All synced",
+            theme::PILL_TEAM.0,
+            theme::PILL_TEAM.1,
+            None,
+        ));
+    }
+
+    top_row = top_row.push(Space::new().width(Length::Fill));
+    top_row = top_row.push(
+        button(text("Diff & Sync").size(11))
+            .padding([5, 10])
+            .style(if staged_count > 0 || conflict_count > 0 {
+                theme::primary_button
+            } else {
+                theme::secondary_button
+            })
+            .on_press(Message::OpenProjectSub(
+                app.active_project_idx,
+                MainView::DiffAndSync,
+            )),
+    );
+
+    let mut col = column![top_row].spacing(8);
+    if app.projects.len() > 1 {
+        let mut switcher = row![text("Switch project:").size(11).color(theme::FG_SUBTLE)]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for (idx, p) in app.projects.iter().enumerate() {
+            let is_active = idx == app.active_project_idx;
+            switcher = switcher.push(
+                button(text(&p.name).size(11).color(if is_active {
+                    theme::FG
+                } else {
+                    theme::FG_MUTED
+                }))
+                .padding([3, 9])
+                .style(theme::segmented_item_button(is_active))
+                .on_press(Message::SetActiveProject(idx)),
+            );
+        }
+        col = col.push(switcher);
+    }
+
+    container(col)
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(theme::grouped_card_style)
+        .into()
 }
 
 fn plugins_header<'a>(catalog_active: bool) -> Element<'a, Message> {
@@ -556,10 +723,14 @@ fn search_row<'a>(
             .size(13)
             .width(Length::Fill)
             .style(theme::search_input),
-        button(icons::icon(icons::FILTER, 15.0, icon_color))
-            .padding(10)
-            .style(theme::mode_card_button(filter_active))
-            .on_press(Message::ToggleCatalogFilter),
+        with_tooltip(
+            button(icons::icon(icons::FILTER, 15.0, icon_color))
+                .padding(10)
+                .style(theme::mode_card_button(filter_active))
+                .on_press(Message::ToggleCatalogFilter),
+            "Toggle component & source filters",
+            tooltip::Position::Bottom,
+        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -673,6 +844,7 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
 
     let mut content = column![
         plugins_header(true),
+        target_project_bar(app),
         catalog_search_block(
             app,
             "Search skills, rules, agents, hooks, or MCP sources..."
@@ -691,29 +863,6 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         .spacing(2),
     ]
     .spacing(20);
-
-    if app.projects.is_empty() {
-        content = content.push(
-            container(
-                row![
-                    icons::icon(icons::FOLDER, 16.0, theme::FG_MUTED),
-                    text("No projects registered yet — create one to inject components from this catalog.")
-                        .size(12)
-                        .color(theme::FG_MUTED)
-                        .width(Length::Fill),
-                    button(text("+ New Project").size(12))
-                        .padding([6, 12])
-                        .style(theme::primary_button)
-                        .on_press(Message::OpenCreateProject),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            )
-            .padding([12, 16])
-            .width(Length::Fill)
-            .style(theme::grouped_card_style),
-        );
-    }
 
     if items.is_empty() {
         content = content.push(
@@ -758,22 +907,28 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
 
 fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Element<'a, Message> {
     let comp_key = make_selection_key(&comp.source_id, &comp.id);
-    let selected = app
-        .active_project()
-        .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
+    let active_project = app.active_project();
+    let sync_state = active_project
+        .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+        .unwrap_or(ComponentSyncState::NotSelected);
+    let selected = sync_state != ComponentSyncState::NotSelected;
     let inspected = app.inspected_id.as_deref() == Some(comp_key.as_str());
-    let unsupported = app
-        .active_project()
-        .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
-    let blocked = unsupported.is_some() && !selected;
-    let (code, t_bg, t_fg) = if blocked {
+    let unsupported =
+        active_project.and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
+    let no_project = active_project.is_none();
+    let blocked = (unsupported.is_some() || no_project) && !selected;
+    let (code, t_bg, t_fg) = if unsupported.is_some() && !selected {
         let (c, _, _) = component_tile_spec(comp.kind);
         (c, theme::TRACK_BG, theme::FG_SUBTLE)
     } else {
         component_tile_spec(comp.kind)
     };
-    let title_color = if blocked { theme::FG_SUBTLE } else { theme::FG };
-    let desc_color = if blocked {
+    let title_color = if unsupported.is_some() && !selected {
+        theme::FG_SUBTLE
+    } else {
+        theme::FG
+    };
+    let desc_color = if unsupported.is_some() && !selected {
         Color {
             a: 0.6,
             ..theme::FG_SUBTLE
@@ -781,7 +936,7 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
     } else {
         theme::FG_MUTED
     };
-    let (src_bg, src_fg) = if blocked {
+    let (src_bg, src_fg) = if unsupported.is_some() && !selected {
         (theme::TRACK_BG, theme::FG_SUBTLE)
     } else {
         theme::PILL_PLUGIN
@@ -793,13 +948,8 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    if selected {
-        title_row = title_row.push(pill(
-            "Injected",
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
-            None,
-        ));
+    if let Some(status_badge) = sync_state_pill(sync_state) {
+        title_row = title_row.push(status_badge);
     }
     if unsupported.is_some() {
         title_row = title_row.push(pill(
@@ -826,6 +976,26 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
     }
 
     let action_icon = if selected { icons::CLOSE } else { icons::PLUS };
+    let action_tip = if no_project {
+        String::from("Create a project first to stage components")
+    } else if unsupported.is_some() && !selected {
+        format!(
+            "Unsupported on {}",
+            active_project
+                .map(|p| p.target_platform.as_str())
+                .unwrap_or("platform")
+        )
+    } else if selected {
+        format!(
+            "Remove from {}",
+            active_project.map(|p| p.name.as_str()).unwrap_or("project")
+        )
+    } else {
+        format!(
+            "Stage for {}",
+            active_project.map(|p| p.name.as_str()).unwrap_or("project")
+        )
+    };
 
     let body = button(
         row![
@@ -851,6 +1021,7 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
                 } else {
                     Some(Message::RequestToggleComponent(comp_key.clone()))
                 },
+                action_tip,
             ),
         ]
         .spacing(12)
@@ -957,6 +1128,7 @@ fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
 
     let mut content = column![
         plugins_header(false),
+        target_project_bar(app),
         catalog_search_block(
             app,
             "Filter installed bundles, skills, agents, MCP servers..."
@@ -1033,7 +1205,13 @@ fn bundle_tile<'a>(
             ]
             .spacing(2)
             .width(Length::Fill),
-            icon_btn(action_icon, 14.0, theme::FG_MUTED, on_action),
+            icon_btn(
+                action_icon,
+                14.0,
+                theme::FG_MUTED,
+                on_action,
+                "Refresh or configure source",
+            ),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
@@ -1081,26 +1259,21 @@ fn accordion_section<'a>(
     let mut list = column![hdr].spacing(4);
     for comp in items {
         let comp_key = make_selection_key(&comp.source_id, &comp.id);
-        let selected = app
-            .active_project()
-            .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
-        let unsupported = app
-            .active_project()
+        let active_project = app.active_project();
+        let sync_state = active_project
+            .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+            .unwrap_or(ComponentSyncState::NotSelected);
+        let selected = sync_state != ComponentSyncState::NotSelected;
+        let unsupported = active_project
             .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
-        let blocked = unsupported.is_some() && !selected;
-        let (b_lbl, (b_bg, b_fg)) = if blocked {
-            ("Blocked", (theme::TRACK_BG, theme::FG_SUBTLE))
-        } else if selected {
-            ("Team", theme::PILL_TEAM)
-        } else {
-            ("Global", theme::PILL_GLOBAL)
-        };
-        let (src_bg, src_fg) = if blocked {
+        let no_project = active_project.is_none();
+        let blocked = (unsupported.is_some() || no_project) && !selected;
+        let (src_bg, src_fg) = if unsupported.is_some() && !selected {
             (theme::TRACK_BG, theme::FG_SUBTLE)
         } else {
             theme::PILL_PLUGIN
         };
-        let desc_color = if blocked {
+        let desc_color = if unsupported.is_some() && !selected {
             Color {
                 a: 0.6,
                 ..theme::FG_SUBTLE
@@ -1111,13 +1284,29 @@ fn accordion_section<'a>(
         let mut row_content = row![
             text(format!("/{}", comp.id))
                 .size(12)
-                .color(if blocked { theme::FG_SUBTLE } else { theme::FG })
+                .color(if unsupported.is_some() && !selected {
+                    theme::FG_SUBTLE
+                } else {
+                    theme::FG
+                })
                 .width(Length::Fixed(180.0)),
             pill(&comp.source_id, src_bg, src_fg, None),
-            pill(b_lbl, b_bg, b_fg, None),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+        if let Some(status_badge) = sync_state_pill(sync_state) {
+            row_content = row_content.push(status_badge);
+        } else if unsupported.is_some() {
+            row_content =
+                row_content.push(pill("Blocked", theme::TRACK_BG, theme::FG_SUBTLE, None));
+        } else {
+            row_content = row_content.push(pill(
+                "Available",
+                theme::PILL_LOCAL.0,
+                theme::PILL_LOCAL.1,
+                None,
+            ));
+        }
         if unsupported.is_some() {
             row_content = row_content.push(pill(
                 "Unsupported",
@@ -1126,6 +1315,21 @@ fn accordion_section<'a>(
                 None,
             ));
         }
+        let action_tip = if no_project {
+            String::from("Create a project first to stage components")
+        } else if unsupported.is_some() && !selected {
+            String::from("Unsupported on active platform")
+        } else if selected {
+            format!(
+                "Remove from {}",
+                active_project.map(|p| p.name.as_str()).unwrap_or("project")
+            )
+        } else {
+            format!(
+                "Stage for {}",
+                active_project.map(|p| p.name.as_str()).unwrap_or("project")
+            )
+        };
         row_content = row_content
             .push(
                 text(truncate(&comp.description, 48))
@@ -1146,6 +1350,7 @@ fn accordion_section<'a>(
                 } else {
                     Some(Message::RequestToggleComponent(comp_key.clone()))
                 },
+                action_tip,
             ));
 
         list = list.push(
@@ -1214,6 +1419,7 @@ fn project_header<'a>(
                     14.0,
                     theme::FG_SUBTLE,
                     Message::OpenSettings(SettingsSection::Project(app.active_project_idx)),
+                    "Project settings",
                 ),
             ]
             .spacing(8)
@@ -1330,7 +1536,8 @@ fn project_workspace_view<'a>(
                         icons::CLOSE,
                         13.0,
                         theme::FG_SUBTLE,
-                        Message::RemoveMemberFolder(i)
+                        Message::RemoveMemberFolder(i),
+                        "Remove member folder",
                     ),
                 ]
                 .spacing(10)
@@ -1518,13 +1725,16 @@ fn project_workspace_view<'a>(
             }
             let comp = app.resolve_component(id).map(|(_, _, _, c)| c);
             let display_id = comp.map(|c| c.id.as_str()).unwrap_or(id.as_str());
+            let source_id_str = comp
+                .map(|c| c.source_id.as_str())
+                .or_else(|| id.split_once("::").map(|(s, _)| s))
+                .unwrap_or("unknown");
+            let sync_state =
+                app.component_sync_state(project, source_id_str, display_id, comp.map(|c| c.kind));
             let desc = comp
                 .map(|c| c.description.as_str())
                 .unwrap_or("Selected workspace component");
-            let source_lbl = format!(
-                "Source: {}",
-                comp.map(|c| c.source_id.as_str()).unwrap_or("unknown")
-            );
+            let source_lbl = format!("Source: {source_id_str}");
             let unsupported =
                 comp.and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
             let (s_lbl, (s_bg, s_fg)) = match project.injection_mode {
@@ -1538,6 +1748,9 @@ fn project_workspace_view<'a>(
             ]
             .spacing(8)
             .align_y(Alignment::Center);
+            if let Some(status_badge) = sync_state_pill(sync_state) {
+                item_row = item_row.push(status_badge);
+            }
             if unsupported.is_some() {
                 item_row = item_row.push(pill(
                     "Unsupported",
@@ -1553,6 +1766,7 @@ fn project_workspace_view<'a>(
                     13.0,
                     theme::FG_SUBTLE,
                     Message::CopyComponentId(id.clone()),
+                    "Copy component ID",
                 ));
             skills_card = skills_card.push(
                 button(
@@ -1689,10 +1903,13 @@ fn project_injected_view<'a>(
                 theme::TRACK_BG,
                 theme::FG_MUTED,
             ));
-            let source_lbl = format!(
-                "Source: {}",
-                comp.map(|c| c.source_id.as_str()).unwrap_or("unknown")
-            );
+            let source_id_str = comp
+                .map(|c| c.source_id.as_str())
+                .or_else(|| id.split_once("::").map(|(s, _)| s))
+                .unwrap_or("unknown");
+            let sync_state =
+                app.component_sync_state(project, source_id_str, display_id, comp.map(|c| c.kind));
+            let source_lbl = format!("Source: {source_id_str}");
             let desc = comp
                 .map(|c| c.description.as_str())
                 .unwrap_or("Not found in the currently indexed sources.");
@@ -1703,6 +1920,9 @@ fn project_injected_view<'a>(
             ]
             .spacing(6)
             .align_y(Alignment::Center);
+            if let Some(status_badge) = sync_state_pill(sync_state) {
+                meta_row = meta_row.push(status_badge);
+            }
             if unsupported.is_some() {
                 meta_row = meta_row.push(pill(
                     "Unsupported",
@@ -2038,12 +2258,13 @@ fn inspector_drawer<'a>(
     preview: Option<pa_core::GraphPreview>,
 ) -> Element<'a, Message> {
     let comp_key = make_selection_key(&comp.source_id, &comp.id);
-    let selected = app
-        .active_project()
-        .is_some_and(|p| is_component_selected(p, &comp.source_id, &comp.id));
-    let unsupported_reason = app
-        .active_project()
-        .and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
+    let active_project = app.active_project();
+    let sync_state = active_project
+        .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+        .unwrap_or(ComponentSyncState::NotSelected);
+    let selected = sync_state != ComponentSyncState::NotSelected;
+    let unsupported_reason =
+        active_project.and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
     let (code, t_bg, t_fg) = component_tile_spec(comp.kind);
     let (risk_lbl, (r_bg, r_fg)) = match comp.risk_tier {
         RiskTier::Tier0Declarative => ("Tier 0 · Text", theme::PILL_LOCAL),
@@ -2071,6 +2292,9 @@ fn inspector_drawer<'a>(
         ),
     ]
     .spacing(6);
+    if let Some(status_badge) = sync_state_pill(sync_state) {
+        badges = badges.push(status_badge);
+    }
     if unsupported_reason.is_some() {
         badges = badges.push(pill(
             "Unsupported",
@@ -2088,7 +2312,8 @@ fn inspector_drawer<'a>(
                 icons::CLOSE,
                 15.0,
                 theme::FG_SUBTLE,
-                Message::CloseInspector
+                Message::CloseInspector,
+                "Close inspector (Esc)",
             ),
         ]
         .spacing(10)
@@ -2115,13 +2340,16 @@ fn inspector_drawer<'a>(
         );
     }
 
-    let blocked = unsupported_reason.is_some() && !selected;
+    let no_project = active_project.is_none();
+    let blocked = (unsupported_reason.is_some() || no_project) && !selected;
     let cta_lbl = if selected {
         "Remove from Project"
-    } else if blocked {
+    } else if no_project {
+        "Create a Project First"
+    } else if unsupported_reason.is_some() {
         "Unsupported on Platform"
     } else {
-        "Inject to Project"
+        "Stage for Project"
     };
 
     let mut cta_btn = button(text(cta_lbl).size(12))
@@ -2394,7 +2622,8 @@ fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
                                 icons::CLOSE,
                                 12.0,
                                 theme::FG_SUBTLE,
-                                Message::RemoveDraftFolder(i)
+                                Message::RemoveDraftFolder(i),
+                                "Remove folder",
                             ),
                         ]
                         .spacing(8)
@@ -2502,7 +2731,13 @@ fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
             row![
                 text("Create Project").size(15).color(theme::FG),
                 Space::new().width(Length::Fill),
-                icon_btn(icons::CLOSE, 15.0, theme::FG_SUBTLE, Message::CloseOverlay),
+                icon_btn(
+                    icons::CLOSE,
+                    15.0,
+                    theme::FG_SUBTLE,
+                    Message::CloseOverlay,
+                    "Close (Esc)",
+                ),
             ]
             .align_y(Alignment::Center),
             tabs,
@@ -2836,6 +3071,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
                                     13.0,
                                     theme::DANGER_FG,
                                     Message::RemoveSource(src.id.clone()),
+                                    "Remove source",
                                 ),
                             ]
                             .spacing(10)
@@ -3177,7 +3413,13 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
     let right_panel = column![
         row![
             Space::new().width(Length::Fill),
-            icon_btn(icons::CLOSE, 16.0, theme::FG_MUTED, Message::CloseOverlay),
+            icon_btn(
+                icons::CLOSE,
+                16.0,
+                theme::FG_MUTED,
+                Message::CloseOverlay,
+                "Close settings (Esc)",
+            ),
         ],
         scrollable(right_body).height(Length::Fill),
     ]
@@ -3236,7 +3478,13 @@ fn delete_confirm_modal<'a>(app: &'a Cockpit, idx: usize) -> Element<'a, Message
             row![
                 pill("DESTRUCTIVE · REGISTRATION ONLY", theme::PILL_DANGER.0, theme::PILL_DANGER.1, Some(theme::TIER2_RED)),
                 Space::new().width(Length::Fill),
-                icon_btn(icons::CLOSE, 14.0, theme::FG_SUBTLE, Message::CloseOverlay),
+                icon_btn(
+                    icons::CLOSE,
+                    14.0,
+                    theme::FG_SUBTLE,
+                    Message::CloseOverlay,
+                    "Close (Esc)",
+                ),
             ]
             .align_y(Alignment::Center),
             text(format!("Remove '{name}' from Cockpit?")).size(15).color(theme::FG),
@@ -3283,7 +3531,13 @@ fn risk_modal<'a>(
             row![
                 pill(badge, bg, fg, Some(accent)),
                 Space::new().width(Length::Fill),
-                icon_btn(icons::CLOSE, 14.0, theme::FG_SUBTLE, Message::CloseOverlay),
+                icon_btn(
+                    icons::CLOSE,
+                    14.0,
+                    theme::FG_SUBTLE,
+                    Message::CloseOverlay,
+                    "Close (Esc)",
+                ),
             ]
             .align_y(Alignment::Center),
             text(title).size(15).color(theme::FG),
