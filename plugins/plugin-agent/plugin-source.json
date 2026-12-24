@@ -1,0 +1,138 @@
+{
+  "name": "plugin-agent",
+  "displayName": "PA - Plugin Agent - Authoring",
+  "version": "0.2.0",
+  "description": "Plan, create, edit, and add target platforms for plugins across Antigravity, Codex, OpenCode, and Claude Code, in both the plugin-agent monorepo and standalone repositories.",
+  "author": "Plugin Agent Team",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": [
+    "antigravity",
+    "codex-local",
+    "opencode",
+    "claude-code"
+  ],
+  "components": [
+    {
+      "id": "plan-plugin",
+      "kind": "skill",
+      "path": "skills/plan-plugin/SKILL.md",
+      "platforms": [
+        "antigravity",
+        "codex-local",
+        "opencode",
+        "claude-code"
+      ]
+    },
+    {
+      "id": "create-plugin",
+      "kind": "skill",
+      "path": "skills/create-plugin/SKILL.md",
+      "platforms": [
+        "antigravity",
+        "codex-local",
+        "opencode",
+        "claude-code"
+      ]
+    },
+    {
+      "id": "edit-plugin",
+      "kind": "skill",
+      "path": "skills/edit-plugin/SKILL.md",
+      "platforms": [
+        "antigravity",
+        "codex-local",
+        "opencode",
+        "claude-code"
+      ]
+    },
+    {
+      "id": "manage-platforms",
+      "kind": "skill",
+      "path": "skills/manage-platforms/SKILL.md",
+      "platforms": [
+        "antigravity",
+        "codex-local",
+        "opencode",
+        "claude-code"
+      ]
+    },
+    {
+      "id": "plugin-agent-mcp",
+      "kind": "mcp-server",
+      "path": "files/scripts/mcp_server.py",
+      "platforms": [
+        "antigravity",
+        "codex-local",
+        "opencode",
+        "claude-code"
+      ],
+      "riskTier": 1
+    }
+  ],
+  "targets": {
+    "antigravity": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": [
+        "Python 3.10+",
+        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      },
+      "manifest": {
+        "logo": "assets/logo.svg",
+        "suggestedPrompts": [
+          "Plan a new plugin covering skills, hooks, and upstream integrations",
+          "Create a plugin emitting the extended plugin-source.json contract",
+          "Add a target platform profile to an existing plugin and validate it"
+        ]
+      }
+    },
+    "codex-local": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": [
+        "Python 3.10+",
+        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    },
+    "opencode": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": [
+        "Python 3.10+",
+        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    },
+    "claude-code": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": [
+        "Python 3.10+",
+        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    }
+  }
+}

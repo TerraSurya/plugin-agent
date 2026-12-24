@@ -290,31 +290,56 @@ def scaffold_native(
 
 
 def init_plugin(
-    root: Path, name: str, targets: list[str], display_name: str | None = None,
-    *, app_name: str | None = None,
+    root: Path,
+    name: str,
+    targets: list[str],
+    display_name: str | None = None,
+    *,
+    app_name: str | None = None,
+    output_dir: Path | None = None,
+    license_id: str | None = None,
+    upstream: dict | None = None,
 ) -> Path:
     name = identifier(name)
     if not targets or len(set(targets)) != len(targets) or set(targets) - TARGETS.keys():
         raise ValueError("Select one or more distinct supported targets")
     title = plugin_display_name(name, display_name, app_name)
-    if name in NATIVE_PLUGINS:
+    if output_dir is None and name in NATIVE_PLUGINS:
         raise ValueError(f"Plugin name is already used by a native package: {name}")
-    parent = root.resolve() / "plugins"
+    parent = output_dir.resolve() if output_dir is not None else (root.resolve() / "plugins")
     if parent.is_symlink():
         raise ValueError("Canonical source directory must not be a symlink")
     parent.mkdir(parents=True, exist_ok=True)
     destination = parent / name
     description = f"Starter skill for {name}."
     profiles = {target: {"capabilities": ["skills"]} for target in targets}
+    manifest: dict = {
+        "name": name,
+        "displayName": title,
+        "version": "0.1.0",
+        "description": description,
+        "supported_platforms": list(targets),
+        "components": [
+            {
+                "id": name,
+                "kind": "skill",
+                "path": f"skills/{name}/SKILL.md",
+                "platforms": list(targets),
+            }
+        ],
+        "targets": profiles,
+    }
+    if license_id is not None:
+        manifest["license"] = license_id.strip()
+    if upstream is not None:
+        manifest["upstream"] = upstream
+    validate_handoff_contract(manifest, name, check_paths=False)
     with output_lock(parent):
         if parent.is_symlink() or destination.exists() or destination.is_symlink():
             raise ValueError(f"Plugin source destination is unavailable: {destination}")
         with tempfile.TemporaryDirectory(prefix=".source-", dir=parent) as temp:
             source = Path(temp)
-            write_json(source / "plugin-source.json", {
-                "name": name, "displayName": title, "version": "0.1.0",
-                "description": description, "targets": profiles,
-            })
+            write_json(source / "plugin-source.json", manifest)
             skill = source / "skills" / name / "SKILL.md"
             skill.parent.mkdir(parents=True)
             skill.write_text(
@@ -324,6 +349,55 @@ def init_plugin(
             )
             source.rename(destination)
     return destination
+
+
+def add_target_to_plugin(
+    root: Path,
+    target_ref: str,
+    target: str,
+    *,
+    capabilities: list[str] | None = None,
+    variant: str | None = None,
+) -> dict:
+    if target not in TARGETS:
+        raise ValueError(f"Unsupported target: {target}")
+    candidate = Path(target_ref)
+    if candidate.exists() or target_ref.startswith(("./", "../", "/")) or target_ref.endswith("plugin-source.json"):
+        descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
+        if not descriptor.is_file() or descriptor.is_symlink():
+            raise ValueError(f"Plugin descriptor not found or is a symlink: {descriptor}")
+        manifest = read_json(descriptor)
+        name = identifier(manifest.get("name"))
+        source_dir = descriptor.parent
+    else:
+        source_dir, manifest = read_source(root, target_ref)
+        descriptor = source_dir / "plugin-source.json"
+        name = manifest["name"]
+
+    profiles = manifest.get("targets")
+    if not isinstance(profiles, dict):
+        raise ValueError(f"Invalid target profiles for {name}")
+    if target in profiles:
+        raise ValueError(f"Target {target!r} is already declared for {name}")
+
+    profile: dict = {"capabilities": capabilities or ["skills"]}
+    if variant is not None:
+        profile["variant"] = identifier(variant)
+    profiles[target] = profile
+
+    if isinstance(manifest.get("supported_platforms"), list):
+        if target not in manifest["supported_platforms"]:
+            manifest["supported_platforms"].append(target)
+
+    validate_handoff_contract(manifest, name, source_dir=source_dir, check_paths=False)
+    write_json(descriptor, manifest)
+    return {
+        "ok": True,
+        "plugin": name,
+        "target": target,
+        "descriptor": str(descriptor),
+        "targets": sorted(profiles.keys()),
+    }
 
 
 def catalog(root: Path) -> dict:
@@ -719,6 +793,18 @@ def main() -> int:
     initialize = commands.add_parser("init", help="Create a canonical plugin source")
     initialize.add_argument("plugin")
     initialize.add_argument("--target", required=True, choices=TARGETS, action="append")
+    initialize.add_argument("--output-dir", type=Path, help="Parent directory for standalone repos outside plugins/")
+    initialize.add_argument("--license", dest="license_id", help="Optional SPDX license identifier or note")
+    initialize.add_argument("--upstream-provider", choices=sorted(UPSTREAM_PROVIDERS))
+    initialize.add_argument("--upstream-url")
+    initialize.add_argument("--upstream-ref")
+    initialize.add_argument("--upstream-mode", choices=sorted(UPSTREAM_MODES))
+    initialize.add_argument("--risk-tier", type=int, choices=(0, 1, 2))
+    add_target = commands.add_parser("add-target", help="Add a target platform profile to an existing plugin-source.json")
+    add_target.add_argument("plugin", help="Plugin ID under plugins/ or path to plugin dir / plugin-source.json")
+    add_target.add_argument("--target", required=True, choices=TARGETS)
+    add_target.add_argument("--capability", action="append", dest="capabilities", help="Capability label (repeatable)")
+    add_target.add_argument("--variant", help="Optional variant overlay name")
     scaffold = commands.add_parser("scaffold-native", help="Use an existing platform-native template")
     scaffold.add_argument("plugin")
     scaffold.add_argument("--target", required=True, choices=NATIVE_SCAFFOLDERS)
@@ -764,8 +850,38 @@ def main() -> int:
                 args.display_name, app_name=args.app_name,
             )
         elif args.action == "init":
-            path = init_plugin(root, args.plugin, args.target, args.display_name, app_name=args.app_name)
+            upstream = None
+            if args.upstream_provider or args.upstream_url:
+                if not args.upstream_provider or not args.upstream_url:
+                    raise ValueError("Provide both --upstream-provider and --upstream-url")
+                upstream = {
+                    "provider": args.upstream_provider,
+                    "url": args.upstream_url,
+                    "riskTier": 0 if args.risk_tier is None else args.risk_tier,
+                }
+                if args.upstream_ref:
+                    upstream["ref"] = args.upstream_ref
+                if args.upstream_mode:
+                    upstream["mode"] = args.upstream_mode
+            path = init_plugin(
+                root,
+                args.plugin,
+                args.target,
+                args.display_name,
+                app_name=args.app_name,
+                output_dir=args.output_dir,
+                license_id=args.license_id,
+                upstream=upstream,
+            )
             result = {"ok": True, "plugin": args.plugin, "targets": args.target, "path": str(path)}
+        elif args.action == "add-target":
+            result = add_target_to_plugin(
+                root,
+                args.plugin,
+                args.target,
+                capabilities=args.capabilities,
+                variant=args.variant,
+            )
         elif args.action == "check":
             result = check_plugin(root, args.plugin, args.target)
         elif args.action == "validate-contract":
