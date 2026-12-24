@@ -9,13 +9,14 @@ use iced::Task;
 use iced::widget::{Id, operation};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
-    collect_component_emitted_files, index_upstream_tree, resolve_head_sha, validate_source_id,
-    xdg_sources_cache_dir,
+    collect_component_emitted_files, index_upstream_tree, resolve_head_sha, scan_project_inventory,
+    validate_source_id, xdg_sources_cache_dir,
 };
 use pa_core::{
-    BudgetSummary, BudgetWarning, ComponentKind, ComponentSelection, DesiredInjection,
-    GraphPreview, InjectionMode, InjectionReport, MemberFolderKind, MultiTargetInjectionReport,
-    PlatformTarget, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind, UpstreamSpec,
+    BudgetSummary, BudgetWarning, ComponentKind, ComponentOwnership, ComponentSelection,
+    DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport, MemberFolderKind,
+    MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry, PlatformTarget,
+    ProjectInventory, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind, UpstreamSpec,
     apply_multi_target_injection, build_project_manifest, classify_member_folders,
     detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile,
     parse_skill_markdown, sha256_hex, summarize_budget,
@@ -74,6 +75,99 @@ pub enum OverlayModal {
     Tier2Bootstrap(String),
 }
 
+/// Target shown in the right contextual inspector drawer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InspectedTarget {
+    Catalog(String),
+    Inventory {
+        folder_root: PathBuf,
+        relative_path: String,
+    },
+}
+
+/// Origin filter for the unified `ProjectInjected` components view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InventoryOriginFilter {
+    #[default]
+    All,
+    Managed,
+    Native,
+}
+
+/// Platform filter for the unified `ProjectInjected` components view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InventoryPlatformFilter {
+    #[default]
+    All,
+    Platform(PlatformTarget),
+    Shared,
+}
+
+/// Returns a concise folder attribution label for a scanned project entry.
+pub fn folder_attribution_label(role: &FolderRole) -> String {
+    match role {
+        FolderRole::Primary => String::from("Primary"),
+        FolderRole::MonorepoSubfolder { rel_glob } => {
+            let trimmed = rel_glob.trim_end_matches("/**");
+            format!("Member: {trimmed}")
+        }
+        FolderRole::ExternalTarget { root } => {
+            let name = root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("external");
+            format!("Member: {name}")
+        }
+    }
+}
+
+/// Returns collision warnings affecting a specific disk inventory entry.
+pub fn entry_collisions<'a>(
+    project: &'a ProjectEntry,
+    entry: &NativeComponentEntry,
+) -> Vec<&'a NativeCollisionWarning> {
+    project
+        .cached_inventory
+        .collisions
+        .iter()
+        .filter(|w| {
+            let same_root = w.target_root == entry.folder_root;
+            let exact_rel = w.relative_path == entry.relative_path;
+            let other_rel = w.other_path.as_deref() == Some(entry.relative_path.as_str());
+            (same_root && (exact_rel || other_rel))
+                || (matches!(entry.folder_role, FolderRole::Primary)
+                    && other_rel
+                    && w.kind == pa_core::NativeCollisionKind::MonorepoFolderOverlap)
+        })
+        .collect()
+}
+
+/// Checks whether a disk inventory entry has either a collision warning or a local-edit conflict.
+pub fn entry_has_conflict(project: &ProjectEntry, entry: &NativeComponentEntry) -> bool {
+    project.cached_disk_conflicts.contains(&entry.relative_path)
+        || !entry_collisions(project, entry).is_empty()
+}
+
+/// Lists unique `(folder_root, label)` options available for filtering the active project inventory.
+pub fn inventory_folder_options(project: &ProjectEntry) -> Vec<(PathBuf, String)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let primary_path = config::expand_tilde(project.primary_folder.trim());
+    seen.insert(primary_path.clone());
+    out.push((primary_path, String::from("Primary")));
+
+    for entry in &project.cached_inventory.components {
+        if seen.insert(entry.folder_root.clone()) {
+            out.push((
+                entry.folder_root.clone(),
+                folder_attribution_label(&entry.folder_role),
+            ));
+        }
+    }
+    out
+}
+
 /// Builds a canonical composite selection key (`"<source_id>::<comp_id>"`).
 pub fn make_selection_key(source_id: &str, comp_id: &str) -> String {
     format!("{source_id}::{comp_id}")
@@ -111,6 +205,7 @@ pub struct ProjectEntry {
     pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
     pub cached_lockfile: Option<ProjectLockfile>,
     pub cached_disk_conflicts: BTreeSet<String>,
+    pub cached_inventory: ProjectInventory,
     pub last_report: Option<InjectionReport>,
     pub last_multi_report: Option<MultiTargetInjectionReport>,
 }
@@ -130,6 +225,7 @@ impl ProjectEntry {
             overlay_hashes: BTreeMap::new(),
             cached_lockfile: None,
             cached_disk_conflicts: BTreeSet::new(),
+            cached_inventory: ProjectInventory::default(),
             last_report: None,
             last_multi_report: None,
         };
@@ -155,6 +251,7 @@ impl ProjectEntry {
             overlay_hashes: p.overlay_hashes,
             cached_lockfile: None,
             cached_disk_conflicts: BTreeSet::new(),
+            cached_inventory: ProjectInventory::default(),
             last_report: None,
             last_multi_report: None,
         };
@@ -297,6 +394,11 @@ pub enum Message {
     ToggleNewSourceIsGit,
     AddSource,
     InspectComponent(String),
+    InspectInventory {
+        folder_root: PathBuf,
+        relative_path: String,
+    },
+    OpenContainingFolder(PathBuf),
     CloseInspector,
     CopyComponentId(String),
     RequestToggleComponent(String),
@@ -307,6 +409,14 @@ pub enum Message {
     ToggleAccordionMcp,
     ToggleAccordionHooks,
     ToggleExpandCatalog,
+
+    // Unified Project Inventory Filters
+    SetInventoryOriginFilter(InventoryOriginFilter),
+    SetInventoryFolderFilter(Option<PathBuf>),
+    SetInventoryPlatformFilter(InventoryPlatformFilter),
+    SetInventoryKindFilter(Option<ComponentKind>),
+    ToggleInventoryConflictsOnly,
+    ResetInventoryFilters,
 
     // Project Workspace
     ProjectNameChanged(String),
@@ -367,8 +477,15 @@ pub struct Cockpit {
     pub new_source_location: String,
     pub new_source_git_ref: String,
     pub new_source_is_git: bool,
-    pub inspected_id: Option<String>,
+    pub inspected_id: Option<InspectedTarget>,
     pub catalog_expanded: bool,
+
+    // Unified Project Inventory Filters
+    pub inventory_origin_filter: InventoryOriginFilter,
+    pub inventory_folder_filter: Option<PathBuf>,
+    pub inventory_platform_filter: InventoryPlatformFilter,
+    pub inventory_kind_filter: Option<ComponentKind>,
+    pub inventory_conflicts_only: bool,
 
     // Accordions on Plugins -> Installed
     pub acc_skills_open: bool,
@@ -539,6 +656,11 @@ impl Cockpit {
             new_source_is_git: true,
             inspected_id: None,
             catalog_expanded: false,
+            inventory_origin_filter: InventoryOriginFilter::All,
+            inventory_folder_filter: None,
+            inventory_platform_filter: InventoryPlatformFilter::All,
+            inventory_kind_filter: None,
+            inventory_conflicts_only: false,
             acc_skills_open: true,
             acc_agents_open: false,
             acc_mcp_open: false,
@@ -563,6 +685,9 @@ impl Cockpit {
             viewport_size: (1280.0, 800.0),
         };
         app.reload_source_index();
+        if !app.projects.is_empty() {
+            app.refresh_active_project_inventory();
+        }
         app
     }
 
@@ -773,6 +898,137 @@ impl Cockpit {
         (staged, conflicts)
     }
 
+    pub fn resolve_inspected_inventory(&self) -> Option<&NativeComponentEntry> {
+        let Some(InspectedTarget::Inventory {
+            folder_root,
+            relative_path,
+        }) = &self.inspected_id
+        else {
+            return None;
+        };
+        let project = self.active_project()?;
+        project
+            .cached_inventory
+            .components
+            .iter()
+            .find(|c| &c.folder_root == folder_root && &c.relative_path == relative_path)
+    }
+
+    pub fn compute_desired_collision_targets(
+        &self,
+        project: &ProjectEntry,
+    ) -> Vec<(PathBuf, String, String)> {
+        if project.selected_ids.is_empty() || self.source_indices.is_empty() {
+            return Vec::new();
+        }
+        let primary_path = config::expand_tilde(project.primary_folder.trim());
+        let member_paths: Vec<PathBuf> = project
+            .member_folders
+            .iter()
+            .map(|m| config::expand_tilde(m.trim()))
+            .collect();
+        let mut target_roots = vec![primary_path.clone()];
+        for (_, kind) in classify_member_folders(&primary_path, &member_paths) {
+            if let MemberFolderKind::ExternalTarget { root, .. } = kind
+                && !target_roots.contains(&root)
+            {
+                target_roots.push(root);
+            }
+        }
+
+        let adapter = adapter_for(project.target_platform);
+        let (_, target_keys) = self.resolve_selected_with_deps(project);
+        let mut desired = Vec::new();
+        for key in &target_keys {
+            let Some((_, _, _, comp)) = self.resolve_component(key) else {
+                continue;
+            };
+            let Some(rel) = adapter.target_path_for(Path::new(""), comp.kind, &comp.id) else {
+                continue;
+            };
+            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+            for root in &target_roots {
+                desired.push((root.clone(), comp.id.clone(), rel_posix.clone()));
+            }
+        }
+        desired
+    }
+
+    /// Runs a strictly read-only native scan for project `idx` and caches the inventory
+    /// and collision warnings on the `ProjectEntry`.
+    pub fn refresh_project_inventory(&mut self, idx: usize) {
+        let Some(project_snapshot) = self.projects.get(idx).cloned() else {
+            return;
+        };
+        let primary_path = config::expand_tilde(project_snapshot.primary_folder.trim());
+        let member_paths: Vec<PathBuf> = project_snapshot
+            .member_folders
+            .iter()
+            .map(|m| config::expand_tilde(m.trim()))
+            .collect();
+        let desired_targets = self.compute_desired_collision_targets(&project_snapshot);
+        let inventory = scan_project_inventory(
+            &primary_path,
+            &member_paths,
+            &project_snapshot.overlay_hashes,
+            &desired_targets,
+        )
+        .unwrap_or_default();
+        if let Some(p) = self.projects.get_mut(idx) {
+            p.cached_inventory = inventory;
+        }
+    }
+
+    pub fn refresh_active_project_inventory(&mut self) {
+        if !self.projects.is_empty() {
+            self.refresh_project_inventory(self.active_project_idx);
+        }
+    }
+
+    pub fn filtered_project_inventory<'a>(
+        &self,
+        project: &'a ProjectEntry,
+    ) -> Vec<&'a NativeComponentEntry> {
+        project
+            .cached_inventory
+            .components
+            .iter()
+            .filter(|entry| {
+                let origin_ok = match self.inventory_origin_filter {
+                    InventoryOriginFilter::All => true,
+                    InventoryOriginFilter::Managed => matches!(
+                        entry.ownership,
+                        ComponentOwnership::ManagedTeam | ComponentOwnership::ManagedLocalOverlay
+                    ),
+                    InventoryOriginFilter::Native => {
+                        entry.ownership == ComponentOwnership::NativeUnmanaged
+                    }
+                };
+                let folder_ok = self
+                    .inventory_folder_filter
+                    .as_ref()
+                    .is_none_or(|f| &entry.folder_root == f);
+                let platform_ok = match self.inventory_platform_filter {
+                    InventoryPlatformFilter::All => true,
+                    InventoryPlatformFilter::Platform(p) => entry.platform == Some(p),
+                    InventoryPlatformFilter::Shared => entry.platform.is_none(),
+                };
+                let kind_ok = self.inventory_kind_filter.is_none_or(|k| entry.kind == k);
+                let conflict_ok =
+                    !self.inventory_conflicts_only || entry_has_conflict(project, entry);
+                origin_ok && folder_ok && platform_ok && kind_ok && conflict_ok
+            })
+            .collect()
+    }
+
+    pub fn reset_inventory_filters(&mut self) {
+        self.inventory_origin_filter = InventoryOriginFilter::All;
+        self.inventory_folder_filter = None;
+        self.inventory_platform_filter = InventoryPlatformFilter::All;
+        self.inventory_kind_filter = None;
+        self.inventory_conflicts_only = false;
+    }
+
     pub fn resolve_component(
         &self,
         key: &str,
@@ -820,6 +1076,7 @@ impl Cockpit {
             }
         }
         self.busy_task = None;
+        self.refresh_active_project_inventory();
         if outcome.loaded_sources == 0 {
             self.set_status(
                 "No indexed sources yet — configure or fetch a source in Settings.",
@@ -1008,7 +1265,13 @@ impl Cockpit {
                 breakdown,
             );
         };
-        if self.source_indices.is_empty() {
+        if self.source_indices.is_empty()
+            && project
+                .cached_inventory
+                .components
+                .iter()
+                .all(|c| c.ownership != ComponentOwnership::NativeUnmanaged)
+        {
             return (
                 None,
                 summarize_budget(&[], Some(project.budget_limit)),
@@ -1016,7 +1279,11 @@ impl Cockpit {
             );
         }
 
-        let (preview, resolved_keys) = self.resolve_selected_with_deps(project);
+        let (preview, resolved_keys) = if self.source_indices.is_empty() {
+            (None, Vec::new())
+        } else {
+            self.resolve_selected_with_deps(project)
+        };
 
         let mut estimates = Vec::new();
         let mut extra_tier1_tokens = 0usize;
@@ -1097,6 +1364,53 @@ impl Cockpit {
                     breakdown.skills_tokens += tok;
                     breakdown.skills_items.push((comp.id.clone(), tok));
                 }
+            }
+        }
+
+        // Include pre-existing NativeUnmanaged disk components so Estimated Context Cost
+        // reflects the real workspace footprint without double-counting managed items.
+        for entry in &project.cached_inventory.components {
+            if entry.ownership != ComponentOwnership::NativeUnmanaged {
+                continue;
+            }
+            let folder_tag = folder_attribution_label(&entry.folder_role);
+            let label = format!("{} (native · {})", entry.id, folder_tag);
+            let t3_extra = if self.include_tier3 && entry.kind == ComponentKind::Skill {
+                entry.token_estimate.tier3_references_tokens
+            } else {
+                0
+            };
+            let tok = entry.token_estimate.total_tokens + t3_extra;
+            match entry.kind {
+                ComponentKind::Rule => {
+                    extra_tier1_tokens += entry.token_estimate.total_tokens;
+                    breakdown.rules_tokens += tok;
+                    breakdown.rules_items.push((label.clone(), tok));
+                }
+                ComponentKind::Skill => {
+                    extra_tier1_tokens += entry.token_estimate.tier1_metadata_tokens;
+                    extra_tier2_tokens += entry.token_estimate.tier2_body_tokens + t3_extra;
+                    breakdown.skills_tokens += tok;
+                    breakdown.skills_items.push((label.clone(), tok));
+                }
+                ComponentKind::Agent => {
+                    extra_tier2_tokens += entry.token_estimate.total_tokens;
+                    breakdown.skills_tokens += tok;
+                    breakdown.skills_items.push((label.clone(), tok));
+                }
+                ComponentKind::McpServer => {
+                    extra_tier2_tokens += entry.token_estimate.total_tokens;
+                    breakdown.mcp_tokens += tok;
+                    breakdown.mcp_items.push((label.clone(), tok));
+                }
+                ComponentKind::Hook | ComponentKind::Command => {
+                    extra_tier2_tokens += entry.token_estimate.total_tokens;
+                    breakdown.hooks_tokens += tok;
+                    breakdown.hooks_items.push((label.clone(), tok));
+                }
+            }
+            if !entry.paths.is_empty() {
+                scope_items.push((label, entry.paths.clone()));
             }
         }
 
@@ -1355,6 +1669,8 @@ impl Cockpit {
                     p.refresh_disk_sync_cache();
                 }
 
+                self.refresh_active_project_inventory();
+
                 if !dry_run {
                     self.persist();
                 }
@@ -1404,7 +1720,8 @@ impl Cockpit {
             p.last_report = None;
             p.last_multi_report = None;
         }
-        self.inspected_id = Some(key.to_string());
+        self.inspected_id = Some(InspectedTarget::Catalog(key.to_string()));
+        self.refresh_active_project_inventory();
         self.persist();
     }
 
@@ -1450,39 +1767,55 @@ impl Cockpit {
             }
             Message::SelectProject(idx) => {
                 if idx < self.projects.len() {
+                    if self.active_project_idx != idx {
+                        self.inventory_folder_filter = None;
+                    }
                     self.active_project_idx = idx;
                     if let Some(p) = self.projects.get_mut(idx) {
                         p.refresh_disk_sync_cache();
                     }
+                    self.refresh_project_inventory(idx);
                     self.navigate_to(MainView::ProjectOverview);
                     self.persist();
                 }
             }
             Message::SetActiveProject(idx) => {
                 if idx < self.projects.len() {
+                    if self.active_project_idx != idx {
+                        self.inventory_folder_filter = None;
+                    }
                     self.active_project_idx = idx;
                     if let Some(p) = self.projects.get_mut(idx) {
                         p.refresh_disk_sync_cache();
                     }
+                    self.refresh_project_inventory(idx);
                     self.persist();
                 }
             }
             Message::QuickAddToProject(idx) => {
                 if idx < self.projects.len() {
+                    if self.active_project_idx != idx {
+                        self.inventory_folder_filter = None;
+                    }
                     self.active_project_idx = idx;
                     if let Some(p) = self.projects.get_mut(idx) {
                         p.refresh_disk_sync_cache();
                     }
+                    self.refresh_project_inventory(idx);
                     self.navigate_to(MainView::PluginsCatalog);
                     self.persist();
                 }
             }
             Message::OpenProjectSub(idx, sub) => {
                 if idx < self.projects.len() {
+                    if self.active_project_idx != idx {
+                        self.inventory_folder_filter = None;
+                    }
                     self.active_project_idx = idx;
                     if let Some(p) = self.projects.get_mut(idx) {
                         p.refresh_disk_sync_cache();
                     }
+                    self.refresh_project_inventory(idx);
                     self.navigate_to(sub);
                     if sub == MainView::DiffAndSync {
                         self.run_injection(true);
@@ -1543,7 +1876,10 @@ impl Cockpit {
                     if self.projects.is_empty() {
                         self.active_project_idx = 0;
                         self.view = MainView::PluginsCatalog;
+                    } else {
+                        self.refresh_active_project_inventory();
                     }
+                    self.inventory_folder_filter = None;
                     self.status_message = format!(
                         "Removed '{}' from Cockpit (disk files untouched)",
                         removed.name
@@ -1671,6 +2007,8 @@ impl Cockpit {
                         .unwrap_or(DEFAULT_CONTEXT_LIMIT);
                     self.projects.push(entry);
                     self.active_project_idx = self.projects.len() - 1;
+                    self.inventory_folder_filter = None;
+                    self.refresh_active_project_inventory();
                     self.view = MainView::ProjectOverview;
                     self.status_message = format!("Created project '{name}'");
                     self.persist();
@@ -1840,7 +2178,36 @@ impl Cockpit {
                         format!("Added Git source '{id}' — click Fetch to download.");
                 }
             }
-            Message::InspectComponent(id) => self.inspected_id = Some(id),
+            Message::InspectComponent(id) => {
+                self.inspected_id = Some(InspectedTarget::Catalog(id));
+            }
+            Message::InspectInventory {
+                folder_root,
+                relative_path,
+            } => {
+                self.inspected_id = Some(InspectedTarget::Inventory {
+                    folder_root,
+                    relative_path,
+                });
+            }
+            Message::OpenContainingFolder(path) => {
+                let target_dir = if path.is_file() {
+                    path.parent().unwrap_or(path.as_path())
+                } else {
+                    path.as_path()
+                };
+                if open_in_file_manager(target_dir) {
+                    self.set_status(
+                        format!("Opening {} in file manager", target_dir.display()),
+                        false,
+                    );
+                } else {
+                    self.set_status(
+                        format!("Failed to open {} in file manager", target_dir.display()),
+                        true,
+                    );
+                }
+            }
             Message::CloseInspector => self.inspected_id = None,
             Message::CopyComponentId(id) => {
                 if copy_to_clipboard(&id) {
@@ -1903,6 +2270,24 @@ impl Cockpit {
             Message::ToggleAccordionMcp => self.acc_mcp_open = !self.acc_mcp_open,
             Message::ToggleAccordionHooks => self.acc_hooks_open = !self.acc_hooks_open,
             Message::ToggleExpandCatalog => self.catalog_expanded = !self.catalog_expanded,
+            Message::SetInventoryOriginFilter(filter) => {
+                self.inventory_origin_filter = filter;
+            }
+            Message::SetInventoryFolderFilter(folder) => {
+                self.inventory_folder_filter = folder;
+            }
+            Message::SetInventoryPlatformFilter(platform) => {
+                self.inventory_platform_filter = platform;
+            }
+            Message::SetInventoryKindFilter(kind) => {
+                self.inventory_kind_filter = kind;
+            }
+            Message::ToggleInventoryConflictsOnly => {
+                self.inventory_conflicts_only = !self.inventory_conflicts_only;
+            }
+            Message::ResetInventoryFilters => {
+                self.reset_inventory_filters();
+            }
             Message::ProjectNameChanged(v) => {
                 if let Some(p) = self.active_project_mut() {
                     p.name = v;
@@ -1932,6 +2317,7 @@ impl Cockpit {
                         p.last_report = None;
                         p.last_multi_report = None;
                     }
+                    self.refresh_active_project_inventory();
                     self.persist();
                     self.set_status(format!("Added member folder: {expanded}"), false);
                 } else {
@@ -1951,6 +2337,7 @@ impl Cockpit {
                         p.last_multi_report = None;
                     }
                     self.member_input.clear();
+                    self.refresh_active_project_inventory();
                     self.persist();
                 }
             }
@@ -1962,6 +2349,8 @@ impl Cockpit {
                     p.last_report = None;
                     p.last_multi_report = None;
                 }
+                self.inventory_folder_filter = None;
+                self.refresh_active_project_inventory();
                 self.persist();
             }
             Message::ScopeGlobChanged(v) => {
@@ -1978,6 +2367,7 @@ impl Cockpit {
                     p.refresh_disk_sync_cache();
                 }
                 self.invalidate_active_reports();
+                self.refresh_active_project_inventory();
                 self.persist();
             }
             Message::SelectMode(m) => {
@@ -1986,6 +2376,7 @@ impl Cockpit {
                     p.refresh_disk_sync_cache();
                 }
                 self.invalidate_active_reports();
+                self.refresh_active_project_inventory();
                 self.persist();
             }
             Message::ToggleBreakdown(cat) => {
@@ -2178,4 +2569,14 @@ fn copy_to_clipboard(value: &str) -> bool {
         let _ = stdin.write_all(value.as_bytes());
     }
     child.wait().is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+fn open_in_file_manager(_path: &Path) -> bool {
+    true
+}
+
+#[cfg(not(test))]
+fn open_in_file_manager(path: &Path) -> bool {
+    Command::new("xdg-open").arg(path).spawn().is_ok()
 }
