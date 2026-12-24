@@ -13,16 +13,19 @@ use pa_adapters::{
     validate_source_id, xdg_sources_cache_dir,
 };
 use pa_core::{
-    BudgetSummary, BudgetWarning, ComponentKind, ComponentOwnership, ComponentSelection,
-    DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport, MemberFolderKind,
-    MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry, PlatformTarget,
-    ProjectInventory, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind, UpstreamSpec,
-    apply_multi_target_injection, build_project_manifest, classify_member_folders,
+    BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
+    ComponentSelection, DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport,
+    MemberFolderKind, MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry,
+    PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind,
+    UpstreamSpec, apply_multi_target_injection, build_project_manifest, classify_member_folders,
     detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile,
     parse_skill_markdown, sha256_hex, summarize_budget,
 };
 
-use crate::config::{self, CONFIG_SCHEMA_VERSION, CockpitConfig, PersistedProject, SourceConfig};
+use crate::config::{
+    self, CONFIG_SCHEMA_VERSION, CockpitConfig, PersistedProject, SourceConfig,
+    StandaloneSkillRecord,
+};
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 20_000;
 pub const CATALOG_SEARCH_ID: &str = "pa-catalog-search";
@@ -378,6 +381,14 @@ pub enum Message {
     ToggleCatalogFilter,
     SetKindFilter(Option<ComponentKind>),
     SetSourceFilter(Option<String>),
+    SetCatalogPlatformFilter(Option<PlatformTarget>),
+    ToggleExpandPlugin(String),
+    SaveStandaloneSkill {
+        key: String,
+        detach: bool,
+    },
+    DetachStandaloneSkill(String),
+    RemoveStandaloneSkill(String),
     SourcePathChanged(String),
     ReloadSource,
     SourcesReloaded(SourceReloadOutcome),
@@ -471,6 +482,9 @@ pub struct Cockpit {
     pub catalog_filter_open: bool,
     pub kind_filter: Option<ComponentKind>,
     pub source_filter: Option<String>,
+    pub platform_filter: Option<PlatformTarget>,
+    pub expanded_plugins: BTreeSet<String>,
+    pub standalone_skills: Vec<StandaloneSkillRecord>,
     pub source_indices: BTreeMap<String, UpstreamIndex>,
     pub source_roots: BTreeMap<String, PathBuf>,
     pub new_source_id: String,
@@ -582,6 +596,7 @@ impl Cockpit {
             include_tier3,
             conflict_ask,
             default_budget_limit,
+            standalone_skills,
         ) = if let Some(cfg) = loaded {
             let sources = if cfg.sources.is_empty() {
                 default_sources()
@@ -613,6 +628,7 @@ impl Cockpit {
                 cfg.include_tier3,
                 cfg.conflict_ask,
                 default_budget_limit,
+                cfg.standalone_skills,
             )
         } else {
             (
@@ -625,6 +641,7 @@ impl Cockpit {
                 false,
                 true,
                 DEFAULT_CONTEXT_LIMIT,
+                Vec::new(),
             )
         };
 
@@ -648,6 +665,9 @@ impl Cockpit {
             catalog_filter_open: false,
             kind_filter: None,
             source_filter: None,
+            platform_filter: None,
+            expanded_plugins: BTreeSet::new(),
+            standalone_skills,
             source_indices: BTreeMap::new(),
             source_roots: BTreeMap::new(),
             new_source_id: String::new(),
@@ -718,6 +738,7 @@ impl Cockpit {
             include_tier3: self.include_tier3,
             conflict_ask: self.conflict_ask,
             default_budget_limit,
+            standalone_skills: self.standalone_skills.clone(),
         }
     }
 
@@ -1165,13 +1186,130 @@ impl Cockpit {
                     }
                     Some(kind) => c.kind == kind,
                 };
+                let platform_match = self
+                    .platform_filter
+                    .is_none_or(|target| component_matches_platform(c, target));
                 kind_match
+                    && platform_match
                     && (q.is_empty()
                         || c.id.to_ascii_lowercase().contains(&q)
                         || c.source_id.to_ascii_lowercase().contains(&q)
+                        || c.plugin_id
+                            .as_deref()
+                            .is_some_and(|p| p.to_ascii_lowercase().contains(&q))
                         || c.description.to_ascii_lowercase().contains(&q))
             })
             .collect()
+    }
+
+    /// Groups multi-component plugins (those declaring `plugin_id` with >1 item) for cherry-picking.
+    pub fn multi_component_plugins(&self) -> Vec<(String, Vec<&DiscoveredComponent>)> {
+        let mut groups: BTreeMap<String, Vec<&DiscoveredComponent>> = BTreeMap::new();
+        for comp in self.filtered_components() {
+            if let Some(pid) = comp.plugin_id.as_deref() {
+                let group_key = make_selection_key(&comp.source_id, pid);
+                groups.entry(group_key).or_default().push(comp);
+            }
+        }
+        groups
+            .into_iter()
+            .filter(|(_, items)| items.len() > 1)
+            .collect()
+    }
+
+    fn standalone_skills_dir(&self) -> Option<PathBuf> {
+        self.config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|dir| dir.join("standalone-skills"))
+    }
+
+    /// Saves a catalog component as a standalone skill entry.
+    /// Defaults to `ComponentOrigin::PinnedUpstream`; when `detach` is true, copies the
+    /// component file(s) locally and records `ComponentOrigin::DetachedLocal`.
+    pub fn save_standalone_skill(&mut self, key: &str, detach: bool) {
+        let Some((src_id, comp_id, plugin_id, commit_sha, src_path)) =
+            self.resolve_component(key).map(|(_, root, idx, comp)| {
+                (
+                    comp.source_id.clone(),
+                    comp.id.clone(),
+                    comp.plugin_id.clone(),
+                    idx.commit_sha.clone(),
+                    root.join(&comp.relative_path),
+                )
+            })
+        else {
+            self.set_status(
+                format!("Component '{key}' not found in indexed sources."),
+                true,
+            );
+            return;
+        };
+
+        let pinned_origin = ComponentOrigin::PinnedUpstream {
+            source_id: src_id.clone(),
+            plugin_id,
+            commit_sha,
+        };
+
+        let (origin, local_path) = if detach {
+            let Some(base_dir) = self.standalone_skills_dir() else {
+                self.set_status("No config directory available for detached copy.", true);
+                return;
+            };
+            match copy_component_detached(&src_path, &base_dir.join(&comp_id)) {
+                Ok(dest) => (
+                    pinned_origin.detach(&comp_id),
+                    Some(dest.to_string_lossy().into_owned()),
+                ),
+                Err(err) => {
+                    self.set_status(format!("Failed detaching '{comp_id}': {err}"), true);
+                    return;
+                }
+            }
+        } else {
+            (pinned_origin, None)
+        };
+
+        let label = if origin.is_detached() {
+            format!("Saved '{comp_id}' as detached local standalone skill")
+        } else {
+            format!("Saved '{comp_id}' as pinned upstream standalone skill")
+        };
+
+        if let Some(existing) = self
+            .standalone_skills
+            .iter_mut()
+            .find(|r| r.id == comp_id && r.source_id == src_id)
+        {
+            existing.origin = origin;
+            existing.local_path = local_path;
+        } else {
+            self.standalone_skills.push(StandaloneSkillRecord {
+                id: comp_id,
+                source_id: src_id,
+                origin,
+                local_path,
+            });
+        }
+        self.persist();
+        self.set_status(label, false);
+    }
+
+    /// Converts an existing pinned standalone skill record into a detached local copy.
+    pub fn detach_standalone_skill(&mut self, id: &str) {
+        let Some(idx) = self.standalone_skills.iter().position(|r| r.id == id) else {
+            return;
+        };
+        if self.standalone_skills[idx].origin.is_detached() {
+            return;
+        }
+        let key = make_selection_key(
+            &self.standalone_skills[idx].source_id,
+            &self.standalone_skills[idx].id,
+        );
+        self.save_standalone_skill(&key, true);
     }
 
     pub fn resolve_selected_with_deps(
@@ -1569,6 +1707,11 @@ impl Cockpit {
                 kind: comp.kind,
                 mode: target_mode,
                 paths: Vec::new(),
+                origin: Some(ComponentOrigin::PinnedUpstream {
+                    source_id: idx.source_id.clone(),
+                    plugin_id: comp.plugin_id.clone(),
+                    commit_sha: idx.commit_sha.clone(),
+                }),
             });
         }
 
@@ -2024,6 +2167,28 @@ impl Cockpit {
             }
             Message::SetSourceFilter(source_id) => {
                 self.source_filter = source_id;
+            }
+            Message::SetCatalogPlatformFilter(platform) => {
+                self.platform_filter = platform;
+            }
+            Message::ToggleExpandPlugin(group_key) => {
+                if !self.expanded_plugins.remove(&group_key) {
+                    self.expanded_plugins.insert(group_key);
+                }
+            }
+            Message::SaveStandaloneSkill { key, detach } => {
+                self.save_standalone_skill(&key, detach);
+            }
+            Message::DetachStandaloneSkill(id) => {
+                self.detach_standalone_skill(&id);
+            }
+            Message::RemoveStandaloneSkill(id) => {
+                let before = self.standalone_skills.len();
+                self.standalone_skills.retain(|r| r.id != id);
+                if self.standalone_skills.len() != before {
+                    self.persist();
+                    self.set_status(format!("Removed standalone skill '{id}'"), false);
+                }
             }
             Message::SourcePathChanged(v) => {
                 self.source_path = v;
@@ -2579,4 +2744,41 @@ fn open_in_file_manager(_path: &Path) -> bool {
 #[cfg(not(test))]
 fn open_in_file_manager(path: &Path) -> bool {
     Command::new("xdg-open").arg(path).spawn().is_ok()
+}
+
+/// Checks whether a catalog component declares compatibility with `target`.
+/// Components without `supported_platforms` metadata (legacy sources) remain visible on all targets.
+pub fn component_matches_platform(comp: &DiscoveredComponent, target: PlatformTarget) -> bool {
+    comp.supported_platforms.is_empty() || comp.supported_platforms.contains(&target)
+}
+
+fn copy_component_detached(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err(String::from("refusing to detach symlinked source path"));
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    if meta.is_file() {
+        let name = src
+            .file_name()
+            .ok_or_else(|| String::from("source file has no filename"))?;
+        let dest_file = dest_dir.join(name);
+        fs::copy(src, &dest_file).map_err(|e| e.to_string())?;
+        return Ok(dest_file);
+    }
+    if meta.is_dir() {
+        let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
+        for entry in entries.flatten() {
+            let child = entry.path();
+            let child_meta = fs::symlink_metadata(&child).map_err(|e| e.to_string())?;
+            if child_meta.file_type().is_symlink() {
+                continue;
+            }
+            if child_meta.is_file() {
+                fs::copy(&child, dest_dir.join(entry.file_name())).map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(dest_dir.to_path_buf());
+    }
+    Err(String::from("unsupported source file type"))
 }

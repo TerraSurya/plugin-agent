@@ -560,6 +560,7 @@ mod tests {
                 content_hash: "hash".into(),
                 risk_tier: RiskTier::Tier0Declarative,
                 emitted_files: emitted,
+                origin: None,
             },
         );
         save_lockfile(&primary, &lock).expect("save lockfile");

@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pa_core::{InjectionMode, PlatformTarget, ProviderKind};
+use pa_core::{ComponentOrigin, InjectionMode, PlatformTarget, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
@@ -74,6 +74,15 @@ pub struct PersistedProject {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandaloneSkillRecord {
+    pub id: String,
+    pub source_id: String,
+    pub origin: ComponentOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CockpitConfig {
     pub schema_version: u32,
     #[serde(default)]
@@ -94,6 +103,8 @@ pub struct CockpitConfig {
     pub conflict_ask: bool,
     #[serde(default)]
     pub default_budget_limit: usize,
+    #[serde(default)]
+    pub standalone_skills: Vec<StandaloneSkillRecord>,
 }
 
 /// Loads and parses a `CockpitConfig` from disk, returning `None` if missing or invalid.

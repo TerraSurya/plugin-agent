@@ -28,8 +28,9 @@ pub use inventory::{
     extract_frontmatter_paths,
 };
 pub use model::{
-    ComponentKind, ComponentSelection, InjectionMode, InjectionStrategy, LockEntry, PlatformTarget,
-    ProjectLockfile, ProjectManifest, ProjectWorkspace, ProviderKind, RiskTier, UpstreamSpec,
+    ComponentKind, ComponentOrigin, ComponentSelection, InjectionMode, InjectionStrategy,
+    LockEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace, ProviderKind,
+    RiskTier, UpstreamSpec,
 };
 pub use skill::{SkillDocument, parse_skill_markdown};
 pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
