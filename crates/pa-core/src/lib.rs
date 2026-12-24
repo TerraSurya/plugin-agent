@@ -7,6 +7,7 @@
 pub mod error;
 pub mod graph;
 pub mod injector;
+pub mod inventory;
 pub mod model;
 pub mod skill;
 pub mod sync;
@@ -20,6 +21,11 @@ pub use injector::{
     apply_project_injection, build_project_manifest, classify_member_folders,
     inject_paths_frontmatter, load_lockfile, load_manifest, plan_project_injection, save_lockfile,
     save_manifest, sync_git_info_exclude,
+};
+pub use inventory::{
+    ComponentOwnership, FolderRole, NativeCollisionKind, NativeCollisionWarning,
+    NativeComponentEntry, ProjectInventory, classify_ownership, detect_native_collisions,
+    extract_frontmatter_paths,
 };
 pub use model::{
     ComponentKind, ComponentSelection, InjectionMode, InjectionStrategy, LockEntry, PlatformTarget,
