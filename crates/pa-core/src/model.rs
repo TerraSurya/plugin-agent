@@ -181,6 +181,13 @@ pub enum ComponentOrigin {
     },
 }
 
+/// Returns a UTF-8 char-boundary-safe prefix of `s` containing at most `max_chars` characters.
+pub fn truncate_prefix(s: &str, max_chars: usize) -> &str {
+    s.char_indices()
+        .nth(max_chars)
+        .map_or(s, |(idx, _)| &s[..idx])
+}
+
 impl ComponentOrigin {
     pub fn is_pinned(&self) -> bool {
         matches!(self, Self::PinnedUpstream { .. })
@@ -205,7 +212,7 @@ impl ComponentOrigin {
                     format!("{source_id}:{component_id}")
                 };
                 if let Some(sha) = commit_sha.as_deref() {
-                    let short = &sha[..sha.len().min(7)];
+                    let short = truncate_prefix(sha, 7);
                     label.push('@');
                     label.push_str(short);
                 }
@@ -370,6 +377,25 @@ mod tests {
         );
         // Detaching again is idempotent
         assert_eq!(detached.detach("review-skill"), detached);
+    }
+
+    #[test]
+    fn truncate_prefix_and_detach_handle_multibyte_utf8_safely() {
+        assert_eq!(truncate_prefix("abcdefghi", 7), "abcdefg");
+        assert_eq!(truncate_prefix("café-版本-123456", 7), "café-版本");
+        assert_eq!(truncate_prefix("short", 7), "short");
+
+        let pinned = ComponentOrigin::PinnedUpstream {
+            source_id: "src".into(),
+            plugin_id: None,
+            commit_sha: Some("café-版本-123456".into()),
+        };
+        assert_eq!(
+            pinned.detach("my-skill"),
+            ComponentOrigin::DetachedLocal {
+                forked_from: Some("src:my-skill@café-版本".into()),
+            }
+        );
     }
 
     #[test]

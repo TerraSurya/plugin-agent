@@ -953,6 +953,85 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(resps[2]["result"]["structuredContent"]["runner"], "brew")
         self.assertNotIn("SUPER_SECRET_SHOULD_NOT_APPEAR", mcp_proc.stdout)
 
+    def test_sniff_root_plugin_json_and_mcp_option_injection_guards(self) -> None:
+        # Root plugin.json sniffs as antigravity-plugin, and a directory named .mcp.json is not MCP
+        agy_dir = self.root / "agy-root"
+        (agy_dir / ".mcp.json").mkdir(parents=True)
+        (agy_dir / "plugin.json").write_text(
+            json.dumps({"name": "zotero-cite", "version": "1.0.0"}),
+            encoding="utf-8",
+        )
+        sniffed = json.loads(
+            subprocess.check_output(
+                [sys.executable, str(BUILDER), "sniff", "--", str(agy_dir)],
+                text=True,
+            )
+        )
+        self.assertEqual(sniffed["format"], "antigravity-plugin")
+        self.assertEqual(sniffed["name"], "zotero-cite")
+        self.assertFalse(sniffed["has_mcp"])
+
+        # doctor --check-updates rejects option-injection URLs/package specs without executing them
+        inj_dir = self.root / "inj-plugin"
+        inj_dir.mkdir(parents=True)
+        (inj_dir / "plugin-source.json").write_text(
+            json.dumps({
+                "name": "inj-demo",
+                "version": "0.1.0",
+                "description": "Option injection test",
+                "upstreams": [
+                    {"id": "bad-git", "provider": "git", "url": "--upload-pack=sh -c id", "ref": "main", "riskTier": 0},
+                    {"id": "bad-npm", "provider": "npm", "url": "--registry=https://evil.invalid", "riskTier": 2},
+                ],
+                "targets": {"antigravity": {}},
+            }),
+            encoding="utf-8",
+        )
+        doc_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "doctor", "--check-updates", "--", str(inj_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        doc_out = json.loads(doc_proc.stdout)
+        self.assertEqual([u["status"] for u in doc_out["updates"]], ["unavailable", "unavailable"])
+        self.assertIn("disallowed git upstream URL", doc_out["updates"][0]["detail"])
+        self.assertIn("invalid npm package spec", doc_out["updates"][1]["detail"])
+
+        # MCP server passes "--" so leading-dash targets do not flip CLI flags (e.g., --all)
+        mcp_script = REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"
+        requests = "\n".join([
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "validate_contract", "arguments": {"target": "--all"}},
+            }),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "sniff_plugin", "arguments": {"path": "--help"}},
+            }),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "doctor", "arguments": {"target": "--help"}},
+            }),
+        ]) + "\n"
+        mcp_proc = subprocess.run(
+            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            input=requests,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(mcp_proc.returncode, 0, mcp_proc.stderr)
+        resps = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
+        for resp in resps:
+            self.assertTrue(resp["result"]["isError"], resp)
+
 
 if __name__ == "__main__":
     unittest.main()

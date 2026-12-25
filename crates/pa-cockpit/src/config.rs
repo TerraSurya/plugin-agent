@@ -92,8 +92,13 @@ fn default_platform() -> PlatformTarget {
     PlatformTarget::Antigravity
 }
 
+fn default_schema_version() -> u32 {
+    CONFIG_SCHEMA_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CockpitConfig {
+    #[serde(default = "default_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
     pub sources: Vec<SourceConfig>,
@@ -113,11 +118,11 @@ pub struct CockpitConfig {
     pub default_strategy: InjectionStrategy,
     #[serde(default = "default_platform")]
     pub default_platform: PlatformTarget,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub prompt_tier1: bool,
     #[serde(default)]
     pub include_tier3: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub conflict_ask: bool,
     #[serde(default)]
     pub default_budget_limit: usize,
@@ -129,10 +134,23 @@ pub struct CockpitConfig {
     pub standalone_skills: Vec<StandaloneSkillRecord>,
 }
 
+/// Loads and parses a `CockpitConfig` from disk.
+/// Returns `Ok(None)` when the file does not exist, and `Err` on I/O or TOML parse errors
+/// so callers can avoid silently overwriting a corrupted configuration file.
+pub fn load_config_checked(path: &Path) -> Result<Option<CockpitConfig>, String> {
+    let content = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    let parsed = toml::from_str(&content).map_err(|err| format!("{}: {err}", path.display()))?;
+    Ok(Some(parsed))
+}
+
 /// Loads and parses a `CockpitConfig` from disk, returning `None` if missing or invalid.
+#[cfg(test)]
 pub fn load_config(path: &Path) -> Option<CockpitConfig> {
-    let content = fs::read_to_string(path).ok()?;
-    toml::from_str(&content).ok()
+    load_config_checked(path).ok().flatten()
 }
 
 /// Atomically writes `cfg` as pretty TOML (`<file>.<pid>.tmp` then rename into `path`).

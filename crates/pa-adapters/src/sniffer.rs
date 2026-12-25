@@ -59,6 +59,7 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         safe_regular_file(root, &canon_root, ".claude-plugin/marketplace.json");
     let antigravity_plugin_json =
         safe_regular_file(root, &canon_root, ".antigravity-plugin/plugin.json");
+    let antigravity_root_plugin_json = safe_regular_file(root, &canon_root, "plugin.json");
     let codex_marketplace_json =
         safe_regular_file(root, &canon_root, ".agents/plugins/marketplace.json");
     let opencode_root_json = safe_regular_file(root, &canon_root, "opencode.json");
@@ -143,7 +144,10 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
             catalog_plugins = extract_catalog_plugin_names(v);
         }
         (PluginFormat::ClaudeMarketplace, name)
-    } else if let Some(path) = antigravity_plugin_json.as_deref() {
+    } else if let Some(path) = antigravity_plugin_json
+        .as_deref()
+        .or(antigravity_root_plugin_json.as_deref())
+    {
         let parsed = read_json_object(path);
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
         (PluginFormat::AntigravityPlugin, name)
@@ -488,6 +492,19 @@ mod tests {
         assert_eq!(res.name.as_deref(), Some("codex-catalog"));
         assert_eq!(res.catalog_plugins, vec!["gamma", "delta"]);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sniffs_root_plugin_json_as_antigravity_plugin() {
+        let root = temp_dir("agy_root_manifest");
+        write_file(
+            &root.join("plugin.json"),
+            r#"{"name":"zotero-cite","version":"1.0.0"}"#,
+        );
+        let res = sniff_plugin_dir(&root).expect("antigravity root plugin.json");
+        assert_eq!(res.format, PluginFormat::AntigravityPlugin);
+        assert_eq!(res.name.as_deref(), Some("zotero-cite"));
         let _ = fs::remove_dir_all(&root);
     }
 }

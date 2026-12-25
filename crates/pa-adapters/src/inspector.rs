@@ -471,6 +471,19 @@ where
                         "unpinned",
                         Some("No pinned ref/version declared in plugin-source.json.".into()),
                     ),
+                    Some(pinned)
+                        if u.provider == ProviderKind::Git
+                            && !is_git_hex_sha(pinned)
+                            && !refs_match(pinned, &latest) =>
+                    {
+                        (
+                            "unpinned",
+                            Some(format!(
+                                "Ref `{pinned}` is symbolic (resolves to `{}`); pin an exact commit SHA to detect drift.",
+                                pa_core::truncate_prefix(&latest, 12)
+                            )),
+                        )
+                    }
                     Some(pinned) if refs_match(pinned, &latest) => ("up-to-date", None),
                     Some(pinned) => (
                         "outdated",
@@ -644,12 +657,37 @@ fn find_in_path(binary: &str) -> Option<PathBuf> {
     None
 }
 
+fn is_git_hex_sha(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_git_ref_arg(s: &str) -> Result<(), String> {
+    if s.is_empty()
+        || s.starts_with('-')
+        || s.bytes()
+            .any(|b| b == 0 || b == b'\r' || b == b'\n' || b.is_ascii_whitespace())
+    {
+        return Err(format!("invalid git ref `{s}`"));
+    }
+    Ok(())
+}
+
 fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, String> {
     match u.provider {
         ProviderKind::Git => {
-            let ref_arg = u.git_ref.as_deref().unwrap_or("HEAD");
+            validate_open_git_url(&u.url).map_err(|e| e.to_string())?;
+            let query_ref = match u.git_ref.as_deref() {
+                None => "HEAD",
+                Some(r) if is_git_hex_sha(r) => "HEAD",
+                Some(r) => {
+                    validate_git_ref_arg(r)?;
+                    r
+                }
+            };
             let out = Command::new("git")
-                .args(["ls-remote", &u.url, ref_arg])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(std::process::Stdio::null())
+                .args(["ls-remote", "--", &u.url, query_ref])
                 .output()
                 .map_err(|e| format!("failed to run git ls-remote: {e}"))?;
             if !out.status.success() {
@@ -661,11 +699,13 @@ fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, String> {
                 .next()
                 .and_then(|l| l.split_whitespace().next())
                 .map(String::from)
-                .ok_or_else(|| format!("no remote ref found for `{ref_arg}`"))
+                .ok_or_else(|| format!("no remote ref found for `{query_ref}`"))
         }
         ProviderKind::Npm => {
+            validate_package_spec(&u.url).map_err(|e| e.to_string())?;
             let out = Command::new("npm")
-                .args(["view", &u.url, "version"])
+                .stdin(std::process::Stdio::null())
+                .args(["view", "--", &u.url, "version"])
                 .output()
                 .map_err(|e| format!("npm unavailable: {e}"))?;
             if !out.status.success() {
@@ -700,18 +740,32 @@ fn validate_package_spec(spec: &str) -> AdapterResult<()> {
 }
 
 fn validate_open_git_url(url: &str) -> AdapterResult<()> {
-    if url.starts_with("https://")
-        || url.starts_with("http://")
-        || url.starts_with("git@")
-        || url.starts_with("ssh://")
+    if url.starts_with('-')
+        || url
+            .bytes()
+            .any(|b| b == 0 || b == b'\r' || b == b'\n' || b.is_ascii_whitespace())
     {
-        Ok(())
-    } else {
-        Err(AdapterError::Unavailable {
+        return Err(AdapterError::Unavailable {
             id: url.to_string(),
-            reason: "git upstream must use https://, http://, ssh://, or git@ URL".into(),
-        })
+            reason: "git upstream URL contains disallowed characters".into(),
+        });
     }
+    if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .or_else(|| url.strip_prefix("ssh://"))
+    {
+        let authority = rest.split('/').next().unwrap_or("");
+        if !authority.is_empty() {
+            return Ok(());
+        }
+    } else if url.starts_with("git@") && url.len() > 4 {
+        return Ok(());
+    }
+    Err(AdapterError::Unavailable {
+        id: url.to_string(),
+        reason: "git upstream must use https://, http://, ssh://, or git@ URL".into(),
+    })
 }
 
 fn validate_https_no_creds(url: &str) -> AdapterResult<()> {
@@ -945,6 +999,86 @@ mod tests {
                 .iter()
                 .all(|u| u.status == "offline-skipped")
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_upstream_rejects_option_injection_and_handles_symbolic_git_refs() {
+        let bad_git = PluginUpstreamMeta {
+            id: Some("bad-git".into()),
+            provider: ProviderKind::Git,
+            url: "--upload-pack=sh -c id".into(),
+            git_ref: Some("main".into()),
+            mode: None,
+            runner: None,
+            risk_tier: RiskTier::Tier0Declarative,
+        };
+        assert!(probe_upstream_latest(&bad_git).is_err());
+
+        let bad_ref = PluginUpstreamMeta {
+            id: Some("bad-ref".into()),
+            provider: ProviderKind::Git,
+            url: "https://example.invalid/repo.git".into(),
+            git_ref: Some("--upload-pack=id".into()),
+            mode: None,
+            runner: None,
+            risk_tier: RiskTier::Tier0Declarative,
+        };
+        assert!(probe_upstream_latest(&bad_ref).is_err());
+
+        let bad_npm = PluginUpstreamMeta {
+            id: Some("bad-npm".into()),
+            provider: ProviderKind::Npm,
+            url: "--registry=https://evil.invalid".into(),
+            git_ref: None,
+            mode: None,
+            runner: Some("npx".into()),
+            risk_tier: RiskTier::Tier2Runtime,
+        };
+        assert!(probe_upstream_latest(&bad_npm).is_err());
+
+        // Symbolic Git branch ref reports "unpinned" (not false "outdated") and keeps ok=true
+        let dir = temp_dir("doctor_symref");
+        fs::write(
+            dir.join("plugin-source.json"),
+            r#"{
+  "name": "symref-demo",
+  "version": "0.1.0",
+  "description": "Symbolic ref test",
+  "upstreams": [
+    {"id": "branch-src", "provider": "git", "url": "https://example.invalid/repo.git", "ref": "main", "riskTier": 0},
+    {"id": "sha-src", "provider": "git", "url": "https://example.invalid/repo.git", "ref": "abc1234", "riskTier": 0}
+  ],
+  "targets": { "antigravity": {} }
+}"#,
+        )
+        .unwrap();
+
+        let report = run_plugin_doctor_with(
+            &dir,
+            true,
+            |_| Some(PathBuf::from("/usr/bin/git")),
+            |_| true,
+            |_| Ok("abc1234deadbeef0000000000000000000000000".into()),
+        )
+        .unwrap();
+
+        assert!(report.ok);
+        let branch = report
+            .updates
+            .iter()
+            .find(|u| u.id == "branch-src")
+            .unwrap();
+        assert_eq!(branch.status, "unpinned");
+        assert!(
+            branch
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("symbolic"))
+        );
+        let sha = report.updates.iter().find(|u| u.id == "sha-src").unwrap();
+        assert_eq!(sha.status, "up-to-date");
 
         let _ = fs::remove_dir_all(&dir);
     }

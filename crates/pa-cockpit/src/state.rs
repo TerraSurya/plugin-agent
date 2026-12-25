@@ -703,6 +703,7 @@ pub struct Cockpit {
     pub allow_sidebar_file_edits: bool,
 
     // Toast / status line & viewport
+    pub config_load_error: Option<String>,
     pub status_message: String,
     pub status_is_error: bool,
     pub status_dismissed: bool,
@@ -758,7 +759,13 @@ impl Cockpit {
     }
 
     pub fn boot_with_paths(config_path: Option<PathBuf>, cache_root: Option<PathBuf>) -> Self {
-        let loaded = config_path.as_deref().and_then(config::load_config);
+        let (loaded, config_load_error) = match config_path.as_deref() {
+            Some(path) => match config::load_config_checked(path) {
+                Ok(cfg) => (cfg, None),
+                Err(err) => (None, Some(err)),
+            },
+            None => (None, None),
+        };
 
         let (
             sources,
@@ -914,6 +921,7 @@ impl Cockpit {
             project_budget_input: initial_project_budget.to_string(),
             validate_skill_on_save,
             allow_sidebar_file_edits,
+            config_load_error: config_load_error.clone(),
             status_message: format!("Ready · ECC upstream: {DEFAULT_ECC_REPO_URL}"),
             status_is_error: false,
             status_dismissed: false,
@@ -923,6 +931,14 @@ impl Cockpit {
         app.reload_source_index();
         if !app.projects.is_empty() {
             app.refresh_active_project_inventory();
+        }
+        if let Some(err) = config_load_error {
+            app.set_status(
+                format!(
+                    "Failed to load cockpit.toml (auto-save paused to prevent overwrite): {err}"
+                ),
+                true,
+            );
         }
         app
     }
@@ -965,11 +981,14 @@ impl Cockpit {
     }
 
     pub fn persist(&mut self) {
+        if self.config_load_error.is_some() {
+            return;
+        }
         let Some(path) = self.config_path.clone() else {
             return;
         };
         if let Err(err) = config::save_config(&path, &self.to_config()) {
-            self.status_message = format!("Failed to save config: {err}");
+            self.set_status(format!("Failed to save config: {err}"), true);
         }
     }
 
@@ -1427,7 +1446,7 @@ impl Cockpit {
         match result {
             Ok((idx, sha, checkout_dir)) => {
                 let count = idx.components.len();
-                let short_sha = &sha[..sha.len().min(7)];
+                let short_sha = pa_core::truncate_prefix(&sha, 7);
                 if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
                     src.pinned_sha = Some(sha.clone());
                     src.enabled = true;

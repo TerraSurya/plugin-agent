@@ -968,6 +968,7 @@ def sniff_plugin(target_path: Path) -> dict:
     claude_json = _safe_child_path(target_path, canon_root, ".claude-plugin/plugin.json")
     claude_mp = _safe_child_path(target_path, canon_root, ".claude-plugin/marketplace.json")
     agy_json = _safe_child_path(target_path, canon_root, ".antigravity-plugin/plugin.json")
+    agy_root_json = _safe_child_path(target_path, canon_root, "plugin.json")
     codex_mp = _safe_child_path(target_path, canon_root, ".agents/plugins/marketplace.json")
     oc_root = _safe_child_path(target_path, canon_root, "opencode.json")
     oc_nested = _safe_child_path(target_path, canon_root, ".opencode/opencode.json")
@@ -990,12 +991,15 @@ def sniff_plugin(target_path: Path) -> dict:
         except OSError:
             pass
 
+    def _is_safe_file(path: Path | None) -> bool:
+        return path is not None and not path.is_symlink() and path.is_file()
+
     has_mcp = (
-        (_safe_child_path(target_path, canon_root, "mcp_config.json") is not None)
-        or (_safe_child_path(target_path, canon_root, ".mcp.json") is not None)
-        or (_safe_child_path(target_path, canon_root, ".claude/.mcp.json") is not None)
-        or (_safe_child_path(target_path, canon_root, ".agents/mcp_config.json") is not None)
-        or (cursor_mcp is not None)
+        _is_safe_file(_safe_child_path(target_path, canon_root, "mcp_config.json"))
+        or _is_safe_file(_safe_child_path(target_path, canon_root, ".mcp.json"))
+        or _is_safe_file(_safe_child_path(target_path, canon_root, ".claude/.mcp.json"))
+        or _is_safe_file(_safe_child_path(target_path, canon_root, ".agents/mcp_config.json"))
+        or _is_safe_file(cursor_mcp)
         or _has_non_empty_json_key(oc_root, "mcp")
         or _has_non_empty_json_key(oc_nested, "mcp")
         or codex_has_mcp
@@ -1041,9 +1045,9 @@ def sniff_plugin(target_path: Path) -> dict:
         raw_name = obj.get("name") or obj.get("title")
         name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
         catalog_plugins = _extract_catalog_plugins(obj)
-    elif agy_json and agy_json.is_file():
+    elif (agy_json and agy_json.is_file()) or (agy_root_json and agy_root_json.is_file()):
         fmt = "antigravity-plugin"
-        obj = _read_json_obj_safe(agy_json) or {}
+        obj = _read_json_obj_safe(agy_json) or _read_json_obj_safe(agy_root_json) or {}
         name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
     elif codex_mp and codex_mp.is_file():
         fmt = "codex-marketplace"
@@ -1278,6 +1282,38 @@ def _extract_env_var_names(text: str, out: set[str]) -> None:
             out.add(match)
 
 
+_GIT_HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_SAFE_NPM_SPEC_RE = re.compile(r"^[A-Za-z0-9._/@=:+~^-]+$")
+
+
+def _is_git_hex_sha(value: str) -> bool:
+    return bool(_GIT_HEX_SHA_RE.fullmatch(value))
+
+
+def _validate_doctor_git_url(url: str) -> str | None:
+    if not url or url.startswith("-") or any(c.isspace() or c == "\x00" for c in url):
+        return f"disallowed git upstream URL: {url!r}"
+    for prefix in ("https://", "http://", "ssh://"):
+        if url.startswith(prefix):
+            authority = url[len(prefix):].split("/", 1)[0]
+            return None if authority else f"git upstream URL missing host: {url!r}"
+    if url.startswith("git@") and len(url) > 4:
+        return None
+    return "git upstream must use https://, http://, ssh://, or git@ URL"
+
+
+def _validate_doctor_git_ref(ref: str) -> str | None:
+    if not ref or ref.startswith("-") or any(c.isspace() or c == "\x00" for c in ref):
+        return f"invalid git ref: {ref!r}"
+    return None
+
+
+def _validate_doctor_npm_spec(spec: str) -> str | None:
+    if not spec or spec.startswith("-") or not _SAFE_NPM_SPEC_RE.fullmatch(spec):
+        return f"invalid npm package spec: {spec!r}"
+    return None
+
+
 def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
     candidate = Path(target)
     if candidate.exists() or target.startswith(("./", "../", "/")) or target.endswith("plugin-source.json"):
@@ -1375,18 +1411,52 @@ def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
         err: str | None = None
         try:
             if prov == "git":
-                ref_arg = str(pinned) if pinned else "HEAD"
-                proc = subprocess.run(["git", "ls-remote", url, ref_arg], capture_output=True, text=True, timeout=20, check=False)
-                if proc.returncode == 0 and proc.stdout.strip():
-                    latest = proc.stdout.strip().splitlines()[0].split()[0]
+                url_err = _validate_doctor_git_url(url)
+                if url_err is not None:
+                    err = url_err
                 else:
-                    err = proc.stderr.strip() or f"no remote ref found for {ref_arg}"
+                    pinned_str = str(pinned) if pinned else ""
+                    if not pinned_str or _is_git_hex_sha(pinned_str):
+                        ref_arg = "HEAD"
+                    else:
+                        ref_err = _validate_doctor_git_ref(pinned_str)
+                        if ref_err is not None:
+                            err = ref_err
+                            ref_arg = ""
+                        else:
+                            ref_arg = pinned_str
+                    if err is None:
+                        git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+                        proc = subprocess.run(
+                            ["git", "ls-remote", "--", url, ref_arg],
+                            capture_output=True,
+                            text=True,
+                            timeout=20,
+                            stdin=subprocess.DEVNULL,
+                            env=git_env,
+                            check=False,
+                        )
+                        if proc.returncode == 0 and proc.stdout.strip():
+                            latest = proc.stdout.strip().splitlines()[0].split()[0]
+                        else:
+                            err = proc.stderr.strip() or f"no remote ref found for {ref_arg}"
             elif prov == "npm":
-                proc = subprocess.run(["npm", "view", url, "version"], capture_output=True, text=True, timeout=20, check=False)
-                if proc.returncode == 0 and proc.stdout.strip():
-                    latest = proc.stdout.strip()
+                npm_err = _validate_doctor_npm_spec(url)
+                if npm_err is not None:
+                    err = npm_err
                 else:
-                    err = proc.stderr.strip() or "npm view returned empty output"
+                    proc = subprocess.run(
+                        ["npm", "view", "--", url, "version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                        stdin=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    if proc.returncode == 0 and proc.stdout.strip():
+                        latest = proc.stdout.strip()
+                    else:
+                        err = proc.stderr.strip() or "npm view returned empty output"
             else:
                 err = "automatic remote update probing not supported for this provider offline"
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -1396,7 +1466,17 @@ def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
             status, detail = "unavailable", err
         elif not pinned:
             status, detail = "unpinned", "No pinned ref/version declared in plugin-source.json."
-        elif pinned == latest or (len(pinned) >= 7 and latest.startswith(pinned)) or (len(latest) >= 7 and pinned.startswith(latest)):
+        elif prov == "git" and not _is_git_hex_sha(str(pinned)) and not (
+            str(pinned) == latest
+            or (len(str(pinned)) >= 7 and latest.startswith(str(pinned)))
+            or (len(latest) >= 7 and str(pinned).startswith(latest))
+        ):
+            status = "unpinned"
+            detail = (
+                f"Ref `{pinned}` is symbolic (resolves to `{latest[:12]}`); "
+                "pin an exact commit SHA to detect drift."
+            )
+        elif str(pinned) == latest or (len(str(pinned)) >= 7 and latest.startswith(str(pinned))) or (len(latest) >= 7 and str(pinned).startswith(latest)):
             status, detail = "up-to-date", None
         else:
             status, detail = "outdated", f"Pinned `{pinned}` differs from upstream `{latest}`."
