@@ -4,7 +4,7 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 
 ## Sources of Truth
 - **Root rules:** `AGENTS.md` is canonical (`GEMINI.md` and `CLAUDE.md` symlink to it); subfolder rules live under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/plugins/meta-builder/rules/`.
-- **Planning hub:** GitHub Issues, Discussions, Milestones, and Project #1 (`Plugin Agent Development`); see [CONTRIBUTING.md](./CONTRIBUTING.md) for human contributor docs.
+- **Planning hub:** GitHub Issues, Discussions, Milestones (each anchored by a `[Milestone] vX.Y.Z Charter & Release Gate` Issue), and Project #1 (`Plugin Agent Development`); see [CONTRIBUTING.md](./CONTRIBUTING.md) for human contributor docs.
 
 ## Local Directory Map
 - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
@@ -18,8 +18,8 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 ## When to Load the Workflow Skill
 Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-agent-workflow/SKILL.md) before:
 - Checking repository, Milestone, Discussion, CI, or Project #1 status (read-only).
-- Choosing the next issue to work on (strict `Milestone` → `blockedBy` → `Order` → `Priority` rule).
-- Creating or triaging Issues or Discussions (mandatory native Types, `Priority`/`Effort` Issue Fields, `Order`, `blockedBy`, existing labels only).
+- Choosing the next issue to work on (Milestone Charter routing + 5-Point Milestone Completion Audit + `Pending Human Verification` banner).
+- Creating or triaging Issues, Milestone Charters, or Discussions (mandatory native Types, `Priority`/`Effort` Issue Fields, `Order`, `blockedBy`, existing labels only).
 - Converting an Issue ↔ Discussion.
 - Branching, implementing, verifying, pushing, or opening a Pull Request.
 - Deferring, pausing, or writing a cross-device/cross-agent handoff.
@@ -28,4 +28,4 @@ Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-age
 - **English only:** Write all documentation, Issues, PRs, Discussions, commit messages, and AI-agent responses in clear, concise English.
 - **Public repo:** Never commit secrets, tokens, personal emails, private screenshots, or machine-local home paths.
 - **Branch protection:** Never edit, commit, or push directly to `main`; always work on a dedicated branch (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `design/`).
-- **Owner approval required:** Never force-push, merge PRs, create git tags or releases, run `gh label create`, or execute destructive system commands without explicit owner approval.
+- **Owner approval required:** Never force-push, merge PRs (canonical strategy: `--merge`), create git tags or releases, close `needs-verification` Issues or clear `[Human Verification]` boxes, close Milestones or Discussions, run `gh label create`, or execute destructive system commands without explicit owner approval.

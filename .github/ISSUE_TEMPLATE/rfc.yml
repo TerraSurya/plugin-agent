@@ -1,26 +1,27 @@
-name: Proposal arsitektur (RFC)
-description: Keputusan desain lintas modul, protokol sinkronisasi, integrasi upstream, atau token optimization.
+name: Architecture Proposal (RFC)
+description: Cross-module design decisions, sync protocols, upstream integration, or token optimization.
 type: Feature
 labels: ["architecture", "needs-decision"]
 body:
   - type: markdown
     attributes:
       value: |
-        Gunakan template ini untuk keputusan yang memengaruhi batas modul, kontrak data, atau perilaku lintas platform.
+        Use this template (or a GitHub Discussion in `Ideas`) for decisions affecting module boundaries, data contracts, or cross-platform behavior.
+        Link promoted RFCs inside the target **Milestone Charter Issue**.
   - type: textarea
     id: context
     attributes:
-      label: Konteks & masalah
+      label: Context & problem
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Opsi & rekomendasi
-      description: Bandingkan alternatif, dampak token/keamanan, dan kompromi.
+      label: Options & recommendation
+      description: Compare alternatives, token/security impact, and trade-offs.
     validations:
       required: true
   - type: textarea
     id: open_questions
     attributes:
-      label: Pertanyaan terbuka & syarat keputusan
+      label: Open questions & decision criteria

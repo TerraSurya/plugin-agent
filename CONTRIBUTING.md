@@ -43,9 +43,9 @@ git checkout -b feat/my-change
      --template PULL_REQUEST_TEMPLATE.md
    ```
    Link related issues via `Closes #<number>` so they appear automatically under `Linked pull requests` in Project #1 without duplicating board cards.
-6. **Merge** only after review and required checks pass:
+6. **Merge** only after review and required checks pass (canonical merge-commit strategy; branch deletion optional):
    ```bash
-   gh pr merge --squash --delete-branch
+   gh pr merge --merge
    ```
 
 ## 3. Verification Before Opening a PR
@@ -71,6 +71,30 @@ Run the relevant checks before pushing:
 ### Language Policy
 
 Write all repository documentation, commit messages, Issues, Pull Requests, Discussions, and AI-agent interactions in **clear, concise English** for consistency, token efficiency, and international readability.
+
+### Milestone-Centric Organization & Charter Issues
+
+Every active Milestone acts as the central organizing hub across Discussions, Issues, non-issue deliverables, PRs, and manual verification. When opening a Milestone `vX.Y.Z - <Short Title>`, create one native `Task` **Charter Issue** titled `[Milestone] vX.Y.Z Charter & Release Gate` (`.github/ISSUE_TEMPLATE/milestone-charter.yml`, Project #1 `Order: 5`):
+
+- Link all relevant **Discussions** (from any category) and promote agreed items either to scoped **Issues** or directly to **non-issue deliverables** in the Charter checklist.
+- Track progress across Issue `Status`, `Order`, `blockedBy`, linked PRs, and Charter checkboxes.
+- Never treat `open_issues == 0` alone as completion. Before tagging or closing a Milestone, run the **5-Point Milestone Completion Audit**: (1) Scope vs. Charter checklist, (2) Linked open Discussions, (3) Non-issue deliverables (`docs/`, `Cargo.toml` workspace version sync, release preview on `main`), (4) Pending Human Verification items, and (5) Explicit owner sign-off.
+
+### SemVer (`x.y.z`) & Version Sync Policy
+
+- **`x` (MAJOR):** Breaking changes to public contracts (incompatible `.plugin-agent/manifest.toml` or `lock.json` schema without migration, breaking `pa` CLI/MCP contracts, breaking `plugin-source.json` schema, or graduating to `1.0.0`).
+- **`y` (MINOR):** Backwards-compatible features or capabilities. Maps 1-to-1 to a **Feature Milestone** (`v0.4.0`, `v0.5.0`, `v1.1.0`).
+- **`z` (PATCH):** Bug fixes, security patches, regressions, and minor polish — **batched into a Patch Milestone (`v0.4.1`), never per PR**.
+- **Commits & PR titles:** Omit version numbers on regular feature/fix commits and PR titles; target versions live in the native GitHub `--milestone` field and Project #1 `Target Release`.
+- **Single sync per release:** Sync `[workspace.package] version` in `Cargo.toml` once per Milestone release via a dedicated `chore/release-vX.Y.Z` PR before pushing the annotated tag `vX.Y.Z` (`tools/check-release-ref.sh` enforces the match on tag pushes). Individual plugins keep independent versions in `plugin-source.json`.
+
+### Human Verification Gate
+
+When work is implemented and CI passes but still requires manual testing (Desktop apps, OAuth, live simulators, or hardware):
+
+- Keep the Issue **OPEN** with the `needs-verification` label and move its Project #1 `Status` to **`Needs Verification`** (between `In Progress` and `Done`).
+- Owners may explicitly choose to proceed to later Milestones while manual checks remain pending, keeping the older Milestone open (`Code Complete · Pending Human Verification`) or explicitly listing carried-over items under **Pending Human Verification** in release notes.
+- AI agents must **never** close a `needs-verification` Issue, remove that label, check off a `[Human Verification]` box in a Charter Issue, or close a Milestone containing pending manual checks without explicit owner confirmation.
 
 ### Native Issue Types (Required)
 

@@ -1,0 +1,57 @@
+name: Milestone Charter
+description: Create the central organizing Charter & Release Gate Issue for a Milestone (vX.Y.Z).
+title: "[Milestone] vX.Y.Z Charter & Release Gate"
+type: Task
+labels: ["documentation", "needs-verification"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every active Milestone is anchored by one **Charter Issue** (`Order: 5`, `Module: Tooling`, `Priority: High`, `Effort: S`).
+        Link all related Discussions, scoped Issues, non-issue deliverables, and owner-only `[Human Verification]` gates here.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Target SemVer & Scope Summary
+      description: State target Milestone version (vX.Y.Z), lifecycle state, and core outcomes.
+      value: |
+        - **Milestone:** `vX.Y.Z - <Short Title>`
+        - **State:** `Active` | `Code Complete · Pending Audit` | `Code Complete · Pending Human Verification` | `Released`
+        - **Summary:**
+    validations:
+      required: true
+  - type: textarea
+    id: discussions
+    attributes:
+      label: Linked Discussions
+      description: List all related Discussions across any category (`Ideas`, `General`, `Q&A`, `Polls`, `Show and tell`).
+      value: |
+        - [ ] Discussion #<D> — <title> (`open` / `RESOLVED` / deferred)
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Tracked Issues & Non-Issue Deliverables
+      description: Include all scoped Issues plus docs, architecture decisions, and non-issue work.
+      value: |
+        - [ ] #<N> — <issue title>
+        - [ ] Non-issue deliverable: <docs / audit / config check>
+  - type: textarea
+    id: release_sync
+    attributes:
+      label: Release & Version Sync Checklist
+      description: Complete via a `chore/release-vX.Y.Z` Release-Prep PR once the 5-Point Milestone Audit passes.
+      value: |
+        - [ ] `Cargo.toml` `[workspace.package] version` synced to `X.Y.Z`
+        - [ ] Active docs and release notes updated (including any carried-over *Pending Human Verification* items)
+        - [ ] `Plugin release` preview (`workflow_dispatch` on `main`) green on release commit
+        - [ ] Owner-approved annotated tag `vX.Y.Z` pushed and draft release verified
+  - type: textarea
+    id: human_verification
+    attributes:
+      label: Human Verification Gate (Owner-Only Sign-Off)
+      description: AI agents must NEVER check off these boxes, remove `needs-verification`, or close this Milestone without explicit owner confirmation.
+      value: |
+        - [ ] [Human Verification] <manual check item>
+        - [ ] [Human Verification] Confirm 5-Point Milestone Audit and approve closing Milestone
+    validations:
+      required: true
