@@ -93,7 +93,38 @@ Safety guards:
 - `--out` is required and refuses to write into the source directory or any subdirectory inside it.
 - Refuses to read or overwrite symlinked `SKILL.md` or reference files; skips symlinks when preserving existing `references/`.
 
+## Local Rust MCP Gateway (`pa mcp-gateway`)
+
+`pa mcp-gateway` runs a zero-dependency, read-only stdio JSON-RPC 2.0 MCP server so AI agents can search and load skills and Tier-3 reference files dynamically without copying `SKILL.md` files into project folders.
+
+### Protocol Methods
+
+- `initialize` — negotiates protocol version `2025-03-26` and reports `serverInfo` (`plugin-agent-gateway`).
+- `ping` — returns `{}`.
+- `tools/list` — exposes three read-only tools (`readOnlyHint: true`, `destructiveHint: false`).
+- `tools/call` — dispatches tool calls and returns structured JSON-RPC errors (`-32602` / `-32603`) for invalid parameters, unknown skills, or blocked paths.
+- Notifications (requests without `id`, such as `notifications/initialized`) receive no response.
+
+### Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `search_skills` | Runs `retrieve_within_budget` over indexed roots and returns ranked skill IDs with complete prerequisite closures within `budget_tokens` (default `2000`). |
+| `load_skill` | Returns a skill's Tier-2 `SKILL.md` body (optionally compressed via `reduced: true` or `aggressive: true`) plus safe Tier-3 resource paths. |
+| `read_skill_resource` | Reads a UTF-8 Tier-3 file strictly inside the skill directory (1 MiB cap). |
+
+### Security Boundary
+
+- **Read-only**: `exec_skill_script` and arbitrary command execution are intentionally excluded.
+- **Traversal & symlink guard**: `read_skill_resource` rejects absolute paths, NUL bytes, `..` components, any symlink component along the path, non-regular files, and canonical paths escaping the skill directory.
+- **Clean stdio framing**: `stdout` carries strictly single-line JSON-RPC 2.0 frames; all diagnostics (such as duplicate skill ID warnings across roots) go to `stderr`.
+
+### CLI Usage
+
+```bash
+pa mcp-gateway --root <dir-1> [--root <dir-2> ...]
+```
+
 ### Planned `v0.4.0` Additions
 
-- **Local Rust MCP Gateway** (`#111`): Read-only stdio JSON-RPC server (`pa mcp-gateway`) for zero-file dynamic loading.
 - **Cockpit Integration** (`#112`): `InjectionStrategy::McpGateway` config emission and copy-vs-gateway token-savings preview.

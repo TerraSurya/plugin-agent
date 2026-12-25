@@ -1,3 +1,5 @@
+mod mcp_gateway;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -193,6 +195,12 @@ enum Commands {
         /// Skill description for `--hub` mode.
         #[arg(long)]
         description: Option<String>,
+    },
+    /// Run a read-only stdio JSON-RPC MCP gateway serving skills dynamically (zero-file mode).
+    McpGateway {
+        /// One or more root directories indexed for skills (repeatable).
+        #[arg(long = "root", required = true)]
+        roots: Vec<PathBuf>,
     },
 }
 
@@ -942,6 +950,10 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::McpGateway { roots } => {
+            let state = mcp_gateway::GatewayState::from_roots(&roots)?;
+            mcp_gateway::run_stdio(&state)
+        }
     }
 }
 
@@ -1302,5 +1314,16 @@ A long historical explanation that should be dropped in aggressive mode.
         assert!(hub_md.contains("`beta`"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_parses_mcp_gateway_multiple_roots() {
+        let parsed = Cli::parse_from(["pa", "mcp-gateway", "--root", "dir1", "--root", "dir2"]);
+        match parsed.command {
+            Commands::McpGateway { roots } => {
+                assert_eq!(roots, vec![PathBuf::from("dir1"), PathBuf::from("dir2")]);
+            }
+            other => panic!("expected McpGateway command, got {other:?}"),
+        }
     }
 }
