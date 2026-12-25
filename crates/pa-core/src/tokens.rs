@@ -5,6 +5,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
+use crate::fs_guard::walk_files_no_symlinks;
+use crate::markdown::FenceTracker;
 use crate::skill::{SkillDocument, parse_skill_markdown};
 
 /// Recommended maximum line count for a single `SKILL.md` body before suggesting
@@ -78,17 +80,12 @@ pub fn estimate_text_tokens(text: &str) -> usize {
         return 0;
     }
 
-    let mut in_code_fence = false;
+    let mut fence = FenceTracker::new();
     let mut prose_chars = 0usize;
     let mut code_chars = 0usize;
 
     for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            in_code_fence = !in_code_fence;
-            code_chars += line.chars().count();
-            continue;
-        }
-        if in_code_fence {
+        if fence.step(line) {
             code_chars += line.chars().count() + 1;
         } else {
             prose_chars += line.chars().count() + 1;
@@ -161,15 +158,8 @@ fn collect_reference_tokens(
     total_tokens: &mut usize,
     file_count: &mut usize,
 ) -> CoreResult<()> {
-    let entries = fs::read_dir(dir).map_err(|source| CoreError::Io {
-        path: dir.to_path_buf(),
-        source,
-    })?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_reference_tokens(&path, total_tokens, file_count)?;
-        } else if let Ok(text) = fs::read_to_string(&path) {
+    for path in walk_files_no_symlinks(dir)? {
+        if let Ok(text) = fs::read_to_string(&path) {
             *total_tokens += estimate_text_tokens(&text);
             *file_count += 1;
         }
@@ -345,6 +335,52 @@ mod tests {
                 second_id: "rule-b".into(),
                 shared_scope: "crates/**".into(),
             }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reference_scan_skips_symlinks_and_cycles() {
+        use std::os::unix::fs::symlink;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("pa_tokens_symlink_{nanos}"));
+        let skill_dir = base.join("skill");
+        let refs_dir = skill_dir.join("references");
+        let outside = base.join("outside");
+        fs::create_dir_all(&refs_dir).expect("mkdir refs");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: safe-skill\ndescription: Symlink safety\n---\nBody\n",
+        )
+        .expect("write skill");
+        fs::write(refs_dir.join("ok.md"), "Valid reference content.\n").expect("write ok");
+        fs::write(outside.join("secret.md"), "secret ".repeat(100)).expect("write secret");
+        symlink(outside.join("secret.md"), refs_dir.join("leak.md")).expect("link file");
+        symlink(&refs_dir, refs_dir.join("cycle")).expect("link cycle");
+
+        let report = estimate_skill_dir_tokens(&skill_dir.join("SKILL.md")).expect("report");
+        assert_eq!(report.reference_file_count, 1);
+        assert!(report.estimate.tier3_references_tokens < 50);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn estimates_tokens_with_commonmark_fences() {
+        let tilde_text = "~~~rust\nlet x = 1;\n~~~\nProse line.\n";
+        let four_tick = "````md\n```inner\ncode\n```\n````\nProse line.\n";
+        let inline_ticks = "Use ```foo``` inline without opening a fence.\n";
+        assert!(estimate_text_tokens(tilde_text) > 0);
+        assert!(estimate_text_tokens(four_tick) > 0);
+        assert_eq!(
+            estimate_text_tokens(inline_ticks),
+            inline_ticks.chars().count().div_ceil(4)
         );
     }
 }

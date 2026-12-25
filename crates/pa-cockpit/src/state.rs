@@ -22,9 +22,10 @@ use pa_core::{
     PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier,
     SlugCollisionStrategy, SyncActionKind, UpstreamSpec, apply_multi_target_injection_with_patches,
     build_project_manifest, canonical_value_hash, classify_member_folders,
-    detect_cross_source_slug_collisions, detect_overlapping_scopes, estimate_skill_dir_tokens,
-    estimate_text_tokens, infer_config_format, load_lockfile, merge_config_file,
-    parse_skill_markdown, resolve_effective_slug, sha256_hex, summarize_budget,
+    decode_overlay_config_key, detect_cross_source_slug_collisions, detect_overlapping_scopes,
+    encode_overlay_config_key, estimate_skill_dir_tokens, estimate_text_tokens,
+    infer_config_format, load_lockfile, merge_config_file, parse_skill_markdown,
+    resolve_effective_slug, sha256_hex, summarize_budget,
 };
 
 use crate::config::{
@@ -2389,29 +2390,37 @@ impl Cockpit {
                                     continue;
                                 }
                                 for kp in &patch.patches {
-                                    let compound =
+                                    let display_key =
                                         format!("{}#{}", patch.target_rel_path, kp.key_path);
-                                    if skipped_set.contains(compound.as_str()) {
-                                        if let Some(prev_hash) =
-                                            prev_for_target.and_then(|m| m.get(&compound))
-                                        {
-                                            next_hashes.insert(compound, prev_hash.clone());
+                                    let encoded_key = encode_overlay_config_key(
+                                        &patch.target_rel_path,
+                                        &kp.key_path,
+                                    );
+                                    if skipped_set.contains(display_key.as_str()) {
+                                        if let Some(prev_hash) = prev_for_target.and_then(|m| {
+                                            m.get(&encoded_key).or_else(|| m.get(&display_key))
+                                        }) {
+                                            next_hashes.insert(encoded_key, prev_hash.clone());
                                         }
                                         continue;
                                     }
                                     if let Ok(hash) =
                                         canonical_value_hash(patch.format, &kp.serialized_value)
                                     {
-                                        next_hashes.insert(compound, hash);
+                                        next_hashes.insert(encoded_key, hash);
                                     }
                                 }
                             }
                             if let Some(prev_map) = prev_for_target {
-                                for (rel, prev_hash) in prev_map {
-                                    if skipped_set.contains(rel.as_str())
-                                        && !next_hashes.contains_key(rel)
-                                    {
-                                        next_hashes.insert(rel.clone(), prev_hash.clone());
+                                for (key, prev_hash) in prev_map {
+                                    let is_skipped = match decode_overlay_config_key(key) {
+                                        Some((rel, kp)) => {
+                                            skipped_set.contains(format!("{rel}#{kp}").as_str())
+                                        }
+                                        None => skipped_set.contains(key.as_str()),
+                                    };
+                                    if is_skipped && !next_hashes.contains_key(key) {
+                                        next_hashes.insert(key.clone(), prev_hash.clone());
                                     }
                                 }
                             }

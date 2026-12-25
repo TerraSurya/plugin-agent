@@ -5,7 +5,11 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
-use crate::merge::{DesiredConfigPatch, infer_config_format, merge_config_file};
+use crate::frontmatter::{
+    format_yaml_double_quoted, format_yaml_scalar, split_frontmatter_optional, strip_top_level_key,
+};
+use crate::fs_guard::{atomic_write_bytes, normalize_lexical, validate_relative_path};
+use crate::merge::{DesiredConfigPatch, infer_config_format, merge_config_file, parse_toml_path};
 use crate::model::{
     ComponentOrigin, ComponentSelection, InjectionMode, LockEntry, OwnedKeyEntry, ProjectLockfile,
     ProjectManifest, RiskTier, UpstreamSpec,
@@ -16,6 +20,32 @@ pub const MANIFEST_REL_PATH: &str = ".plugin-agent/manifest.toml";
 pub const LOCKFILE_REL_PATH: &str = ".plugin-agent/lock.json";
 const EXCLUDE_BEGIN: &str = "# BEGIN plugin-agent local overlay (managed)";
 const EXCLUDE_END: &str = "# END plugin-agent local overlay";
+const OVERLAY_KEY_SEP: char = '\0';
+
+/// Encodes a `(target_rel_path, key_path)` config-key overlay entry using a NUL
+/// delimiter that cannot appear in filesystem paths (eliminates `#` collisions).
+pub fn encode_overlay_config_key(rel_path: &str, key_path: &str) -> String {
+    format!("{rel_path}{OVERLAY_KEY_SEP}{key_path}")
+}
+
+/// Decodes a config-key overlay entry into `(target_rel_path, key_path)`.
+/// Supports the canonical `\0` delimiter and falls back to legacy `#` only for
+/// syntactically valid `.json#/pointer` or `.toml#dotted.key` entries so file
+/// paths containing `#` (e.g. `.agents/skills/c#/SKILL.md`) are never misclassified.
+pub fn decode_overlay_config_key(entry: &str) -> Option<(&str, &str)> {
+    if let Some(pair) = entry.split_once(OVERLAY_KEY_SEP) {
+        return Some(pair);
+    }
+    if let Some((rel, key_path)) = entry.split_once('#') {
+        let lower = rel.to_ascii_lowercase();
+        let is_json = lower.ends_with(".json") && key_path.starts_with('/');
+        let is_toml = lower.ends_with(".toml") && parse_toml_path(key_path).is_ok();
+        if is_json || is_toml {
+            return Some((rel, key_path));
+        }
+    }
+    None
+}
 
 /// A single resolved file ready to be injected into a project's primary folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,27 +123,6 @@ pub struct TargetSyncResult {
 pub struct MultiTargetInjectionReport {
     pub dry_run: bool,
     pub targets: Vec<TargetSyncResult>,
-}
-
-/// Normalizes `.` and `..` segments lexically without touching the filesystem.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
-            Component::RootDir => out.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else if !matches!(out.components().next_back(), Some(Component::RootDir)) {
-                    out.push(component.as_os_str());
-                }
-            }
-            Component::Normal(part) => out.push(part),
-        }
-    }
-    out
 }
 
 fn resolve_for_comparison(primary: &Path, member: &Path) -> (PathBuf, PathBuf) {
@@ -363,53 +372,14 @@ pub fn inject_paths_frontmatter(markdown: &str, scope_paths: &[String]) -> Strin
     if scope_paths.is_empty() {
         return markdown.to_string();
     }
-    let trimmed = markdown.trim_start_matches('\u{feff}');
-    let mut lines = trimmed.lines();
-    if lines.next().map(str::trim) != Some("---") {
+    let Some(split) = split_frontmatter_optional(markdown) else {
         return markdown.to_string();
-    }
+    };
 
-    let mut fm_lines = Vec::new();
-    let mut body_lines = Vec::new();
-    let mut found_end = false;
-    for line in lines {
-        if !found_end && line.trim() == "---" {
-            found_end = true;
-            continue;
-        }
-        if found_end {
-            body_lines.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
-    if !found_end {
-        return markdown.to_string();
-    }
-
-    // Strip any existing `paths:` scalar/inline/block section before inserting the new one.
-    let mut kept = Vec::new();
-    let mut skipping_list = false;
-    for line in fm_lines {
-        let t = line.trim();
-        if skipping_list {
-            if t.starts_with("- ") || t.is_empty() {
-                continue;
-            }
-            skipping_list = false;
-        }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim() == "paths"
-        {
-            skipping_list = v.trim().is_empty();
-            continue;
-        }
-        kept.push(line.to_string());
-    }
-
+    let mut kept = strip_top_level_key(&split.frontmatter_lines, "paths");
     kept.push("paths:".to_string());
     for glob in scope_paths {
-        kept.push(format!("  - \"{glob}\""));
+        kept.push(format!("  - {}", format_yaml_double_quoted(glob)));
     }
 
     let mut out = String::new();
@@ -419,8 +389,8 @@ pub fn inject_paths_frontmatter(markdown: &str, scope_paths: &[String]) -> Strin
         out.push('\n');
     }
     out.push_str("---\n");
-    if !body_lines.is_empty() {
-        out.push_str(&body_lines.join("\n"));
+    if !split.body_lines.is_empty() {
+        out.push_str(&split.body_lines.join("\n"));
         out.push('\n');
     }
     out
@@ -432,11 +402,13 @@ pub fn inject_cursor_mdc_globs(markdown: &str, scope_paths: &[String]) -> String
     if scope_paths.is_empty() {
         return markdown.to_string();
     }
-    let trimmed = markdown.trim_start_matches('\u{feff}');
-    let mut lines = trimmed.lines();
-    let globs_line = format!("globs: {}", scope_paths.join(", "));
+    let globs_line = format!("globs: {}", format_yaml_scalar(&scope_paths.join(", ")));
 
-    if lines.next().map(str::trim) != Some("---") {
+    let Some(split) = split_frontmatter_optional(markdown) else {
+        let trimmed = markdown.trim_start_matches('\u{feff}');
+        if trimmed.lines().next().map(str::trim) == Some("---") {
+            return markdown.to_string();
+        }
         let mut out = String::new();
         out.push_str("---\n");
         out.push_str(&globs_line);
@@ -446,45 +418,9 @@ pub fn inject_cursor_mdc_globs(markdown: &str, scope_paths: &[String]) -> String
             out.push('\n');
         }
         return out;
-    }
+    };
 
-    let mut fm_lines = Vec::new();
-    let mut body_lines = Vec::new();
-    let mut found_end = false;
-    for line in lines {
-        if !found_end && line.trim() == "---" {
-            found_end = true;
-            continue;
-        }
-        if found_end {
-            body_lines.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
-    if !found_end {
-        return markdown.to_string();
-    }
-
-    let mut kept = Vec::new();
-    let mut skipping_list = false;
-    for line in fm_lines {
-        let t = line.trim();
-        if skipping_list {
-            if t.starts_with("- ") || t.is_empty() {
-                continue;
-            }
-            skipping_list = false;
-        }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim() == "globs"
-        {
-            skipping_list = v.trim().is_empty();
-            continue;
-        }
-        kept.push(line.to_string());
-    }
-
+    let mut kept = strip_top_level_key(&split.frontmatter_lines, "globs");
     kept.push(globs_line);
 
     let mut out = String::new();
@@ -494,11 +430,92 @@ pub fn inject_cursor_mdc_globs(markdown: &str, scope_paths: &[String]) -> String
         out.push('\n');
     }
     out.push_str("---\n");
-    if !body_lines.is_empty() {
-        out.push_str(&body_lines.join("\n"));
+    if !split.body_lines.is_empty() {
+        out.push_str(&split.body_lines.join("\n"));
         out.push('\n');
     }
     out
+}
+
+enum RollbackOp {
+    RestoreBytes { path: PathBuf, bytes: Vec<u8> },
+    DeleteCreated { path: PathBuf },
+}
+
+fn snapshot_before_write(path: &Path) -> Option<RollbackOp> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            fs::read(path).ok().map(|bytes| RollbackOp::RestoreBytes {
+                path: path.to_path_buf(),
+                bytes,
+            })
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(RollbackOp::DeleteCreated {
+            path: path.to_path_buf(),
+        }),
+        _ => None,
+    }
+}
+
+fn replay_rollback(ops: Vec<RollbackOp>) {
+    for op in ops.into_iter().rev() {
+        match op {
+            RollbackOp::RestoreBytes { path, bytes } => {
+                let _ = atomic_write_bytes(&path, &bytes);
+            }
+            RollbackOp::DeleteCreated { path } => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+fn get_or_insert_prev_lock_entry<'a>(
+    next_entries: &'a mut BTreeMap<String, LockEntry>,
+    prev_entry: &LockEntry,
+    fallback_hash: String,
+) -> &'a mut LockEntry {
+    next_entries
+        .entry(prev_entry.component_id.clone())
+        .or_insert_with(|| LockEntry {
+            component_id: prev_entry.component_id.clone(),
+            source_id: prev_entry.source_id.clone(),
+            source_url: prev_entry.source_url.clone(),
+            commit_sha: prev_entry.commit_sha.clone(),
+            content_hash: fallback_hash,
+            risk_tier: prev_entry.risk_tier,
+            emitted_files: BTreeMap::new(),
+            owned_config_keys: BTreeMap::new(),
+            origin: prev_entry.origin.clone(),
+        })
+}
+
+fn get_or_insert_desired_lock_entry<'a>(
+    next_entries: &'a mut BTreeMap<String, LockEntry>,
+    component_id: &str,
+    source_id: &str,
+    source_url: &str,
+    commit_sha: Option<String>,
+    content_hash: String,
+    risk_tier: RiskTier,
+) -> &'a mut LockEntry {
+    next_entries
+        .entry(component_id.to_string())
+        .or_insert_with(|| LockEntry {
+            component_id: component_id.to_string(),
+            source_id: source_id.to_string(),
+            source_url: source_url.to_string(),
+            commit_sha: commit_sha.clone(),
+            content_hash,
+            risk_tier,
+            emitted_files: BTreeMap::new(),
+            owned_config_keys: BTreeMap::new(),
+            origin: Some(ComponentOrigin::PinnedUpstream {
+                source_id: source_id.to_string(),
+                plugin_id: None,
+                commit_sha,
+            }),
+        })
 }
 
 /// Computes a conflict-aware [`SyncPlan`] against files currently on disk in `primary_folder`.
@@ -511,16 +528,22 @@ pub fn plan_project_injection(
     let mut candidate_paths = BTreeSet::new();
 
     for item in desired {
+        validate_relative_path(primary_folder, &item.target_rel_path)?;
         let bytes = item.rendered_bytes();
         desired_hashes.insert(item.target_rel_path.clone(), sha256_hex(&bytes));
         candidate_paths.insert(item.target_rel_path.clone());
     }
-    candidate_paths.extend(locked_hashes.keys().cloned());
+    for rel in locked_hashes.keys() {
+        validate_relative_path(primary_folder, rel)?;
+        candidate_paths.insert(rel.clone());
+    }
 
     let mut disk_hashes = BTreeMap::new();
     for rel in candidate_paths {
-        let full = primary_folder.join(&rel);
-        if full.is_file() {
+        let full = validate_relative_path(primary_folder, &rel)?;
+        if let Ok(meta) = fs::symlink_metadata(&full)
+            && meta.file_type().is_file()
+        {
             let bytes = fs::read(&full).map_err(|source| CoreError::Io { path: full, source })?;
             disk_hashes.insert(rel, sha256_hex(&bytes));
         }
@@ -561,51 +584,99 @@ pub fn apply_project_injection_with_patches(
     desired_patches: &[DesiredConfigPatch],
     dry_run: bool,
 ) -> CoreResult<InjectionReport> {
+    // Reject duplicate whole-file target paths with conflicting payload/ownership.
+    let mut desired_by_path: BTreeMap<&str, &DesiredInjection> = BTreeMap::new();
+    for item in desired {
+        validate_relative_path(primary_folder, &item.target_rel_path)?;
+        if let Some(prev) = desired_by_path.get(item.target_rel_path.as_str()) {
+            let same = prev.component_id == item.component_id
+                && prev.mode == item.mode
+                && prev.rendered_bytes() == item.rendered_bytes();
+            if !same {
+                return Err(CoreError::ConfigMerge {
+                    path: primary_folder.join(&item.target_rel_path),
+                    message: format!(
+                        "conflicting duplicate desired injections for `{}` ({} vs {})",
+                        item.target_rel_path, prev.component_id, item.component_id
+                    ),
+                });
+            }
+        } else {
+            desired_by_path.insert(item.target_rel_path.as_str(), item);
+        }
+    }
+
+    // Validate patch paths and reject overlap with whole-file desired injections.
+    for patch in desired_patches {
+        validate_relative_path(primary_folder, &patch.target_rel_path)?;
+        if desired_by_path.contains_key(patch.target_rel_path.as_str()) {
+            return Err(CoreError::ConfigMerge {
+                path: primary_folder.join(&patch.target_rel_path),
+                message: format!(
+                    "target `{}` cannot be targeted by both whole-file injection and config patch",
+                    patch.target_rel_path
+                ),
+            });
+        }
+    }
+
     let mut combined_locked = BTreeMap::new();
     for entry in previous_lock.entries.values() {
         for (rel, hash) in &entry.emitted_files {
+            validate_relative_path(primary_folder, rel)?;
             combined_locked.insert(rel.clone(), hash.clone());
         }
     }
-    for (rel, hash) in previous_overlay_hashes {
-        if !rel.contains('#') {
-            combined_locked.insert(rel.clone(), hash.clone());
+    for (key, hash) in previous_overlay_hashes {
+        if decode_overlay_config_key(key).is_none() {
+            validate_relative_path(primary_folder, key)?;
+            combined_locked.insert(key.clone(), hash.clone());
         }
     }
 
     let mut plan = plan_project_injection(primary_folder, &combined_locked, desired)?;
 
-    let desired_by_path: BTreeMap<&str, &DesiredInjection> = desired
-        .iter()
-        .map(|d| (d.target_rel_path.as_str(), d))
-        .collect();
-
     let mut written_files = Vec::new();
     let mut removed_files = Vec::new();
     let mut skipped_conflicts = Vec::new();
+    let mut rollback_ops: Vec<RollbackOp> = Vec::new();
 
     for change in &plan.changes {
-        let full = primary_folder.join(&change.relative_path);
+        let full = match validate_relative_path(primary_folder, &change.relative_path) {
+            Ok(p) => p,
+            Err(err) => {
+                if !dry_run {
+                    replay_rollback(rollback_ops);
+                }
+                return Err(err);
+            }
+        };
         match change.action {
             SyncActionKind::Create | SyncActionKind::Update => {
                 if let Some(item) = desired_by_path.get(change.relative_path.as_str()) {
                     if !dry_run {
-                        if let Some(parent) = full.parent() {
-                            fs::create_dir_all(parent).map_err(|source| CoreError::Io {
-                                path: parent.to_path_buf(),
-                                source,
-                            })?;
+                        let snap = snapshot_before_write(&full);
+                        if let Err(err) = atomic_write_bytes(&full, &item.rendered_bytes()) {
+                            replay_rollback(rollback_ops);
+                            return Err(err);
                         }
-                        fs::write(&full, item.rendered_bytes())
-                            .map_err(|source| CoreError::Io { path: full, source })?;
+                        if let Some(op) = snap {
+                            rollback_ops.push(op);
+                        }
                     }
                     written_files.push(change.relative_path.clone());
                 }
             }
             SyncActionKind::Remove => {
                 if !dry_run && full.is_file() {
-                    fs::remove_file(&full)
-                        .map_err(|source| CoreError::Io { path: full, source })?;
+                    let snap = snapshot_before_write(&full);
+                    if let Err(source) = fs::remove_file(&full) {
+                        replay_rollback(rollback_ops);
+                        return Err(CoreError::Io { path: full, source });
+                    }
+                    if let Some(op) = snap {
+                        rollback_ops.push(op);
+                    }
                 }
                 removed_files.push(change.relative_path.clone());
             }
@@ -641,7 +712,7 @@ pub fn apply_project_injection_with_patches(
 
     let mut prev_overlay_keys_by_file: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for (compound, hash) in previous_overlay_hashes {
-        if let Some((rel, key_path)) = compound.split_once('#') {
+        if let Some((rel, key_path)) = decode_overlay_config_key(compound) {
             prev_overlay_keys_by_file
                 .entry(rel.to_string())
                 .or_default()
@@ -658,7 +729,16 @@ pub fn apply_project_injection_with_patches(
     let mut merge_results = BTreeMap::new();
 
     for rel in all_config_files {
-        if primary_folder.join(&rel).exists() {
+        let full_cfg = match validate_relative_path(primary_folder, &rel) {
+            Ok(p) => p,
+            Err(err) => {
+                if !dry_run {
+                    replay_rollback(rollback_ops);
+                }
+                return Err(err);
+            }
+        };
+        if full_cfg.exists() {
             preexisting_config_files.insert(rel.clone());
         }
 
@@ -687,14 +767,32 @@ pub fn apply_project_injection_with_patches(
             })
             .collect();
 
-        let res = merge_config_file(
+        let snap = if !dry_run {
+            snapshot_before_write(&full_cfg)
+        } else {
+            None
+        };
+        let res = match merge_config_file(
             primary_folder,
             &rel,
             format,
             &prev_owned,
             file_patches,
             dry_run,
-        )?;
+        ) {
+            Ok(r) => r,
+            Err(err) => {
+                if !dry_run {
+                    replay_rollback(rollback_ops);
+                }
+                return Err(err);
+            }
+        };
+        if res.wrote_file
+            && let Some(op) = snap
+        {
+            rollback_ops.push(op);
+        }
 
         for ch in &res.changes {
             plan.changes.push(PlannedFileChange {
@@ -705,7 +803,15 @@ pub fn apply_project_injection_with_patches(
                 current_disk_hash: ch.current_disk_hash.clone(),
             });
         }
-        if res.wrote_file {
+        let config_mutated = res.wrote_file
+            || (dry_run
+                && res.changes.iter().any(|c| {
+                    matches!(
+                        c.action,
+                        SyncActionKind::Create | SyncActionKind::Update | SyncActionKind::Remove
+                    )
+                }));
+        if config_mutated {
             written_files.push(rel.clone());
         }
         for conflict_key in &res.skipped_conflicts {
@@ -715,64 +821,67 @@ pub fn apply_project_injection_with_patches(
         merge_results.insert(rel, res);
     }
 
+    // Track untracked pre-existing files whose bytes happened to match desired bytes
+    // so we do not claim ownership of them in lock.json or `.git/info/exclude`.
+    let untracked_preexisting: BTreeSet<&str> = plan
+        .changes
+        .iter()
+        .filter(|c| {
+            c.action == SyncActionKind::Unchanged
+                && c.previous_hash.is_none()
+                && c.current_disk_hash.is_some()
+        })
+        .map(|c| c.relative_path.as_str())
+        .collect();
+
     // Build updated team lockfile (TeamCommitted entries only), never recording
     // un-written desired hashes for files/keys skipped due to ConflictLocalModified.
     let skipped_set: BTreeSet<&str> = skipped_conflicts.iter().map(String::as_str).collect();
-    let mut prev_team_by_path: BTreeMap<&str, (&LockEntry, &str)> = BTreeMap::new();
+    let mut prev_team_by_path: BTreeMap<&str, Vec<(&LockEntry, &str)>> = BTreeMap::new();
     for entry in previous_lock.entries.values() {
         for (rel, hash) in &entry.emitted_files {
-            prev_team_by_path.insert(rel.as_str(), (entry, hash.as_str()));
+            prev_team_by_path
+                .entry(rel.as_str())
+                .or_default()
+                .push((entry, hash.as_str()));
         }
     }
 
     let mut next_entries: BTreeMap<String, LockEntry> = BTreeMap::new();
     let mut handled_paths: BTreeSet<String> = BTreeSet::new();
-    for item in desired {
+    for item in desired_by_path.values() {
         if item.mode != InjectionMode::TeamCommitted {
             continue;
         }
+        if untracked_preexisting.contains(item.target_rel_path.as_str()) {
+            continue;
+        }
         if skipped_set.contains(item.target_rel_path.as_str()) {
-            if let Some((prev_entry, prev_hash)) =
-                prev_team_by_path.get(item.target_rel_path.as_str())
-            {
-                let entry = next_entries
-                    .entry(prev_entry.component_id.clone())
-                    .or_insert_with(|| LockEntry {
-                        component_id: prev_entry.component_id.clone(),
-                        source_id: prev_entry.source_id.clone(),
-                        source_url: prev_entry.source_url.clone(),
-                        commit_sha: prev_entry.commit_sha.clone(),
-                        content_hash: (*prev_hash).to_string(),
-                        risk_tier: prev_entry.risk_tier,
-                        emitted_files: BTreeMap::new(),
-                        owned_config_keys: BTreeMap::new(),
-                        origin: prev_entry.origin.clone(),
-                    });
-                entry
-                    .emitted_files
-                    .insert(item.target_rel_path.clone(), (*prev_hash).to_string());
+            if let Some(prev_entries) = prev_team_by_path.get(item.target_rel_path.as_str()) {
+                for (prev_entry, prev_hash) in prev_entries {
+                    let entry = get_or_insert_prev_lock_entry(
+                        &mut next_entries,
+                        prev_entry,
+                        (*prev_hash).to_string(),
+                    );
+                    entry
+                        .emitted_files
+                        .insert(item.target_rel_path.clone(), (*prev_hash).to_string());
+                }
                 handled_paths.insert(item.target_rel_path.clone());
             }
             continue;
         }
         let hash = sha256_hex(&item.rendered_bytes());
-        let entry = next_entries
-            .entry(item.component_id.clone())
-            .or_insert_with(|| LockEntry {
-                component_id: item.component_id.clone(),
-                source_id: item.source_id.clone(),
-                source_url: item.source_url.clone(),
-                commit_sha: item.commit_sha.clone(),
-                content_hash: hash.clone(),
-                risk_tier: item.risk_tier,
-                emitted_files: BTreeMap::new(),
-                owned_config_keys: BTreeMap::new(),
-                origin: Some(ComponentOrigin::PinnedUpstream {
-                    source_id: item.source_id.clone(),
-                    plugin_id: None,
-                    commit_sha: item.commit_sha.clone(),
-                }),
-            });
+        let entry = get_or_insert_desired_lock_entry(
+            &mut next_entries,
+            &item.component_id,
+            &item.source_id,
+            &item.source_url,
+            item.commit_sha.clone(),
+            hash.clone(),
+            item.risk_tier,
+        );
         entry
             .emitted_files
             .insert(item.target_rel_path.clone(), hash);
@@ -780,24 +889,18 @@ pub fn apply_project_injection_with_patches(
     }
 
     // Preserve previous lockfile hashes for removed TeamCommitted files skipped as conflicts.
-    for (rel, (prev_entry, prev_hash)) in prev_team_by_path {
+    for (rel, prev_entries) in prev_team_by_path {
         if skipped_set.contains(rel) && !handled_paths.contains(rel) {
-            let entry = next_entries
-                .entry(prev_entry.component_id.clone())
-                .or_insert_with(|| LockEntry {
-                    component_id: prev_entry.component_id.clone(),
-                    source_id: prev_entry.source_id.clone(),
-                    source_url: prev_entry.source_url.clone(),
-                    commit_sha: prev_entry.commit_sha.clone(),
-                    content_hash: prev_hash.to_string(),
-                    risk_tier: prev_entry.risk_tier,
-                    emitted_files: BTreeMap::new(),
-                    owned_config_keys: BTreeMap::new(),
-                    origin: prev_entry.origin.clone(),
-                });
-            entry
-                .emitted_files
-                .insert(rel.to_string(), prev_hash.to_string());
+            for (prev_entry, prev_hash) in prev_entries {
+                let entry = get_or_insert_prev_lock_entry(
+                    &mut next_entries,
+                    prev_entry,
+                    prev_hash.to_string(),
+                );
+                entry
+                    .emitted_files
+                    .insert(rel.to_string(), prev_hash.to_string());
+            }
         }
     }
 
@@ -826,19 +929,11 @@ pub fn apply_project_injection_with_patches(
                 if let Some(prev_map) = prev_team_keys_by_file.get(&patch.target_rel_path)
                     && let Some((prev_entry, prev_hash)) = prev_map.get(&kp.key_path)
                 {
-                    let entry = next_entries
-                        .entry(prev_entry.component_id.clone())
-                        .or_insert_with(|| LockEntry {
-                            component_id: prev_entry.component_id.clone(),
-                            source_id: prev_entry.source_id.clone(),
-                            source_url: prev_entry.source_url.clone(),
-                            commit_sha: prev_entry.commit_sha.clone(),
-                            content_hash: prev_entry.content_hash.clone(),
-                            risk_tier: prev_entry.risk_tier,
-                            emitted_files: BTreeMap::new(),
-                            owned_config_keys: BTreeMap::new(),
-                            origin: prev_entry.origin.clone(),
-                        });
+                    let entry = get_or_insert_prev_lock_entry(
+                        &mut next_entries,
+                        prev_entry,
+                        prev_entry.content_hash.clone(),
+                    );
                     entry
                         .owned_config_keys
                         .entry(patch.target_rel_path.clone())
@@ -854,23 +949,15 @@ pub fn apply_project_injection_with_patches(
             if let Some(desired_hash) = &ch.desired_hash {
                 let commit_opt =
                     (!patch.commit_sha.trim().is_empty()).then(|| patch.commit_sha.clone());
-                let entry = next_entries
-                    .entry(patch.component_id.clone())
-                    .or_insert_with(|| LockEntry {
-                        component_id: patch.component_id.clone(),
-                        source_id: patch.source_id.clone(),
-                        source_url: patch.source_url.clone(),
-                        commit_sha: commit_opt.clone(),
-                        content_hash: desired_hash.clone(),
-                        risk_tier: patch.risk_tier,
-                        emitted_files: BTreeMap::new(),
-                        owned_config_keys: BTreeMap::new(),
-                        origin: Some(ComponentOrigin::PinnedUpstream {
-                            source_id: patch.source_id.clone(),
-                            plugin_id: None,
-                            commit_sha: commit_opt,
-                        }),
-                    });
+                let entry = get_or_insert_desired_lock_entry(
+                    &mut next_entries,
+                    &patch.component_id,
+                    &patch.source_id,
+                    &patch.source_url,
+                    commit_opt,
+                    desired_hash.clone(),
+                    patch.risk_tier,
+                );
                 entry
                     .owned_config_keys
                     .entry(patch.target_rel_path.clone())
@@ -900,19 +987,11 @@ pub fn apply_project_injection_with_patches(
             if let Some(ch) = key_changes.get(key_path.as_str())
                 && ch.action == SyncActionKind::ConflictLocalModified
             {
-                let entry = next_entries
-                    .entry(prev_entry.component_id.clone())
-                    .or_insert_with(|| LockEntry {
-                        component_id: prev_entry.component_id.clone(),
-                        source_id: prev_entry.source_id.clone(),
-                        source_url: prev_entry.source_url.clone(),
-                        commit_sha: prev_entry.commit_sha.clone(),
-                        content_hash: prev_entry.content_hash.clone(),
-                        risk_tier: prev_entry.risk_tier,
-                        emitted_files: BTreeMap::new(),
-                        owned_config_keys: BTreeMap::new(),
-                        origin: prev_entry.origin.clone(),
-                    });
+                let entry = get_or_insert_prev_lock_entry(
+                    &mut next_entries,
+                    prev_entry,
+                    prev_entry.content_hash.clone(),
+                );
                 entry
                     .owned_config_keys
                     .entry(rel.clone())
@@ -936,7 +1015,7 @@ pub fn apply_project_injection_with_patches(
     // Collect LocalOverlay paths to keep in `.git/info/exclude`, including overlay-created
     // or overlay-managed config files without clobbering pre-existing tracked files.
     let mut team_files = BTreeSet::new();
-    for item in desired {
+    for item in desired_by_path.values() {
         if item.mode == InjectionMode::TeamCommitted {
             team_files.insert(item.target_rel_path.clone());
         }
@@ -946,9 +1025,12 @@ pub fn apply_project_injection_with_patches(
         team_files.extend(entry.owned_config_keys.keys().cloned());
     }
 
-    let mut overlay_path_set: BTreeSet<String> = desired
-        .iter()
-        .filter(|d| d.mode == InjectionMode::LocalOverlay)
+    let mut overlay_path_set: BTreeSet<String> = desired_by_path
+        .values()
+        .filter(|d| {
+            d.mode == InjectionMode::LocalOverlay
+                && !untracked_preexisting.contains(d.target_rel_path.as_str())
+        })
         .map(|d| d.target_rel_path.clone())
         .collect();
 
@@ -970,8 +1052,12 @@ pub fn apply_project_injection_with_patches(
 
     let overlay_paths: Vec<String> = overlay_path_set.into_iter().collect();
 
-    if !dry_run && resolve_git_info_exclude_path(primary_folder).is_some() {
-        sync_git_info_exclude(primary_folder, &overlay_paths)?;
+    if !dry_run
+        && resolve_git_info_exclude_path(primary_folder).is_some()
+        && let Err(err) = sync_git_info_exclude(primary_folder, &overlay_paths)
+    {
+        replay_rollback(rollback_ops);
+        return Err(err);
     }
 
     let updated_lockfile = ProjectLockfile {
@@ -999,18 +1085,23 @@ fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
         return managed;
     };
     let mut in_managed = false;
+    let mut pending = Vec::new();
     for line in existing.lines() {
         let t = line.trim();
         if t == EXCLUDE_BEGIN {
             in_managed = true;
+            pending.clear();
             continue;
         }
         if t == EXCLUDE_END {
+            if in_managed {
+                managed.extend(pending.drain(..));
+            }
             in_managed = false;
             continue;
         }
         if in_managed && !t.is_empty() {
-            managed.insert(t.to_string());
+            pending.push(t.to_string());
         }
     }
     managed
@@ -1077,6 +1168,12 @@ pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> Core
     for line in existing.lines() {
         let t = line.trim();
         if t == EXCLUDE_BEGIN {
+            if in_managed {
+                return Err(CoreError::ConfigMerge {
+                    path: exclude_path,
+                    message: "nested or unclosed plugin-agent overlay BEGIN marker".to_string(),
+                });
+            }
             in_managed = true;
             continue;
         }
@@ -1087,6 +1184,12 @@ pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> Core
         if !in_managed {
             kept.push(line.to_string());
         }
+    }
+    if in_managed {
+        return Err(CoreError::ConfigMerge {
+            path: exclude_path,
+            message: "unclosed plugin-agent overlay BEGIN marker (missing END marker)".to_string(),
+        });
     }
 
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
@@ -1110,16 +1213,7 @@ pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> Core
         out.push('\n');
     }
 
-    if let Some(parent) = exclude_path.parent() {
-        fs::create_dir_all(parent).map_err(|source| CoreError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    fs::write(&exclude_path, out).map_err(|source| CoreError::Io {
-        path: exclude_path.clone(),
-        source,
-    })?;
+    atomic_write_bytes(&exclude_path, out.as_bytes())?;
     Ok(exclude_path)
 }
 
@@ -1131,18 +1225,9 @@ pub fn load_manifest(primary_folder: &Path) -> CoreResult<ProjectManifest> {
 
 pub fn save_manifest(primary_folder: &Path, manifest: &ProjectManifest) -> CoreResult<PathBuf> {
     let path = primary_folder.join(MANIFEST_REL_PATH);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| CoreError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
     let body = toml::to_string_pretty(manifest)
         .map_err(|e| CoreError::InvalidFrontmatter(format!("failed serializing manifest: {e}")))?;
-    fs::write(&path, body).map_err(|source| CoreError::Io {
-        path: path.clone(),
-        source,
-    })?;
+    atomic_write_bytes(&path, body.as_bytes())?;
     Ok(path)
 }
 
@@ -1160,17 +1245,8 @@ pub fn load_lockfile(primary_folder: &Path) -> CoreResult<ProjectLockfile> {
 
 pub fn save_lockfile(primary_folder: &Path, lockfile: &ProjectLockfile) -> CoreResult<PathBuf> {
     let path = primary_folder.join(LOCKFILE_REL_PATH);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| CoreError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
     let body = serde_json::to_string_pretty(lockfile)?;
-    fs::write(&path, body).map_err(|source| CoreError::Io {
-        path: path.clone(),
-        source,
-    })?;
+    atomic_write_bytes(&path, body.as_bytes())?;
     Ok(path)
 }
 
@@ -1735,5 +1811,204 @@ mod tests {
         assert!(!exclude_cleaned.contains("local-skill"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn overlay_config_key_encoding_handles_hash_paths_legacy_and_toml_roundtrip() {
+        // File path containing `#` must NOT be parsed as a config key overlay entry.
+        assert_eq!(
+            decode_overlay_config_key(".agents/skills/c#/SKILL.md"),
+            None
+        );
+
+        let encoded = encode_overlay_config_key(".mcp.json", "/mcpServers/srv");
+        assert_eq!(
+            decode_overlay_config_key(&encoded),
+            Some((".mcp.json", "/mcpServers/srv"))
+        );
+
+        // Legacy `#` entries still decode for `.json#/ptr` and `.toml#dotted.key`.
+        assert_eq!(
+            decode_overlay_config_key(".mcp.json#/mcpServers/srv"),
+            Some((".mcp.json", "/mcpServers/srv"))
+        );
+        assert_eq!(
+            decode_overlay_config_key(".codex/config.toml#mcp_servers.srv"),
+            Some((".codex/config.toml", "mcp_servers.srv"))
+        );
+
+        // Verify TOML round-trip (matches `cockpit.toml` persistence format).
+        let mut map = BTreeMap::new();
+        map.insert(encoded.clone(), "deadbeef".to_string());
+        map.insert(
+            ".agents/skills/c#/SKILL.md".to_string(),
+            "cafebabe".to_string(),
+        );
+        let serialized = toml::to_string_pretty(&map).expect("toml serialize");
+        let parsed: BTreeMap<String, String> =
+            toml::from_str(&serialized).expect("toml deserialize");
+        assert_eq!(parsed, map);
+    }
+
+    #[test]
+    fn rejects_traversal_duplicate_targets_and_unclosed_exclude_marker() {
+        let root = temp_dir("pa_injector_guards");
+
+        let bad_traversal = vec![DesiredInjection {
+            component_id: "esc".into(),
+            source_id: "src".into(),
+            source_url: String::new(),
+            commit_sha: None,
+            risk_tier: RiskTier::Tier0Declarative,
+            mode: InjectionMode::TeamCommitted,
+            target_rel_path: "../escape.md".into(),
+            content: b"bad".to_vec(),
+            scope_paths: vec![],
+        }];
+        assert!(
+            apply_project_injection(
+                &root,
+                &ProjectLockfile::default(),
+                &BTreeMap::new(),
+                &bad_traversal,
+                true,
+            )
+            .is_err()
+        );
+        assert!(
+            apply_project_injection(
+                &root,
+                &ProjectLockfile::default(),
+                &BTreeMap::new(),
+                &bad_traversal,
+                false,
+            )
+            .is_err()
+        );
+
+        let dup_targets = vec![
+            DesiredInjection {
+                component_id: "a".into(),
+                source_id: "src".into(),
+                source_url: String::new(),
+                commit_sha: None,
+                risk_tier: RiskTier::Tier0Declarative,
+                mode: InjectionMode::TeamCommitted,
+                target_rel_path: ".agents/skills/dup/SKILL.md".into(),
+                content: b"one".to_vec(),
+                scope_paths: vec![],
+            },
+            DesiredInjection {
+                component_id: "b".into(),
+                source_id: "src".into(),
+                source_url: String::new(),
+                commit_sha: None,
+                risk_tier: RiskTier::Tier0Declarative,
+                mode: InjectionMode::TeamCommitted,
+                target_rel_path: ".agents/skills/dup/SKILL.md".into(),
+                content: b"two".to_vec(),
+                scope_paths: vec![],
+            },
+        ];
+        assert!(
+            apply_project_injection(
+                &root,
+                &ProjectLockfile::default(),
+                &BTreeMap::new(),
+                &dup_targets,
+                false,
+            )
+            .is_err()
+        );
+
+        // Unclosed BEGIN marker must error instead of truncating user entries.
+        let exclude = root.join(".git/info/exclude");
+        let corrupted = format!("*.log\n{EXCLUDE_BEGIN}\n.agents/skills/old/SKILL.md\nkeep-me\n");
+        fs::write(&exclude, &corrupted).expect("write corrupted exclude");
+        assert!(sync_git_info_exclude(&root, &[]).is_err());
+        assert_eq!(fs::read_to_string(&exclude).unwrap(), corrupted);
+
+        // Rollback restores/removes written files when exclude sync fails.
+        let ok_desired = vec![DesiredInjection {
+            component_id: "ok".into(),
+            source_id: "src".into(),
+            source_url: String::new(),
+            commit_sha: None,
+            risk_tier: RiskTier::Tier0Declarative,
+            mode: InjectionMode::LocalOverlay,
+            target_rel_path: ".agents/skills/ok/SKILL.md".into(),
+            content: b"hello".to_vec(),
+            scope_paths: vec![],
+        }];
+        assert!(
+            apply_project_injection(
+                &root,
+                &ProjectLockfile::default(),
+                &BTreeMap::new(),
+                &ok_desired,
+                false,
+            )
+            .is_err()
+        );
+        assert!(!root.join(".agents/skills/ok/SKILL.md").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn does_not_claim_untracked_file_matching_desired_bytes() {
+        let root = temp_dir("pa_untracked_same_bytes");
+        let rel = ".agents/skills/c#/SKILL.md";
+        let full = root.join(rel);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        let bytes = b"---\nname: csharp\ndescription: C# rules\n---\nBody\n";
+        fs::write(&full, bytes).unwrap();
+
+        let team_desired = vec![DesiredInjection {
+            component_id: "csharp".into(),
+            source_id: "src".into(),
+            source_url: String::new(),
+            commit_sha: None,
+            risk_tier: RiskTier::Tier0Declarative,
+            mode: InjectionMode::TeamCommitted,
+            target_rel_path: rel.into(),
+            content: bytes.to_vec(),
+            scope_paths: vec![],
+        }];
+        let r_team = apply_project_injection(
+            &root,
+            &ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &team_desired,
+            false,
+        )
+        .expect("apply");
+        assert!(r_team.updated_lockfile.entries.is_empty());
+
+        let mut overlay_desired = team_desired;
+        overlay_desired[0].mode = InjectionMode::LocalOverlay;
+        let r_overlay = apply_project_injection(
+            &root,
+            &ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &overlay_desired,
+            false,
+        )
+        .expect("apply overlay");
+        assert!(r_overlay.excluded_overlay_paths.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inject_paths_and_globs_escape_yaml_and_preserve_nested_keys() {
+        let md = "---\nname: demo\nmetadata:\n  paths: nested\n---\nBody\n";
+        let out = inject_paths_frontmatter(md, &["src/\"quoted\"/**".into()]);
+        assert!(out.contains("  paths: nested"));
+        assert!(out.contains("  - \"src/\\\"quoted\\\"/**\""));
+
+        let mdc = "---\ndescription: rule\n---\nBody\n";
+        let out_mdc = inject_cursor_mdc_globs(mdc, &["a: b".into()]);
+        assert!(out_mdc.contains("globs: \"a: b\""));
     }
 }

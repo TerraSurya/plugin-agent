@@ -3,6 +3,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreResult;
+use crate::frontmatter::split_frontmatter;
+use crate::markdown::{
+    FenceTracker, extract_first_sentence, parse_atx_heading, strip_html_comments,
+};
 use crate::skill::parse_skill_markdown;
 use crate::tokens::estimate_text_tokens;
 
@@ -56,29 +60,10 @@ pub fn reduce_skill_markdown(raw: &str, opts: &ReduceOptions) -> CoreResult<Redu
     // Validate frontmatter using the canonical parser so errors stay consistent.
     parse_skill_markdown(raw)?;
 
-    let (has_bom, without_bom) = match raw.strip_prefix('\u{feff}') {
-        Some(rest) => (true, rest),
-        None => (false, raw),
-    };
-
-    let mut lines = without_bom.lines();
-    let _opening = lines.next(); // guaranteed `---` by parse_skill_markdown
-
-    let mut fm_lines = Vec::new();
-    let mut body_lines = Vec::new();
-    let mut in_body = false;
-
-    for line in lines {
-        if !in_body && line.trim() == "---" {
-            in_body = true;
-            continue;
-        }
-        if in_body {
-            body_lines.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
+    let split = split_frontmatter(raw)?;
+    let has_bom = split.has_bom;
+    let fm_lines = split.frontmatter_lines;
+    let body_lines = split.body_lines;
 
     let mut out_fm = Vec::with_capacity(fm_lines.len());
     let mut description_trimmed = false;
@@ -103,25 +88,13 @@ pub fn reduce_skill_markdown(raw: &str, opts: &ReduceOptions) -> CoreResult<Redu
 
     let mut out_body: Vec<String> = Vec::new();
     let mut removed_sections: Vec<String> = Vec::new();
-    let mut active_fence: Option<(char, usize)> = None;
+    let mut fence = FenceTracker::new();
     let mut in_comment = false;
     let mut drop_level: Option<usize> = None;
     let mut prev_blank = false;
 
     for line in body_lines {
-        if let Some((fence_char, fence_len)) = active_fence {
-            if is_closing_fence(line, fence_char, fence_len) {
-                active_fence = None;
-            }
-            if drop_level.is_none() {
-                out_body.push(line.to_string());
-                prev_blank = false;
-            }
-            continue;
-        }
-
-        if let Some((fence_char, fence_len)) = parse_opening_fence(line) {
-            active_fence = Some((fence_char, fence_len));
+        if fence.step(line) {
             if drop_level.is_none() {
                 out_body.push(line.to_string());
                 prev_blank = false;
@@ -266,82 +239,8 @@ fn trim_description_value(inner: &str, max_chars: usize) -> String {
     }
 }
 
-fn extract_first_sentence(text: &str) -> &str {
-    let mut chars = text.char_indices().peekable();
-    while let Some((idx, ch)) = chars.next() {
-        if matches!(ch, '.' | '!' | '?')
-            && let Some(&(_, next_ch)) = chars.peek()
-            && next_ch.is_whitespace()
-        {
-            return &text[..=idx];
-        }
-    }
-    text
-}
-
-fn parse_opening_fence(line: &str) -> Option<(char, usize)> {
-    let trimmed = line.trim_start();
-    let first = trimmed.chars().next()?;
-    if first != '`' && first != '~' {
-        return None;
-    }
-    let count = trimmed.chars().take_while(|&c| c == first).count();
-    if count >= 3 {
-        Some((first, count))
-    } else {
-        None
-    }
-}
-
-fn is_closing_fence(line: &str, fence_char: char, min_len: usize) -> bool {
-    let trimmed = line.trim_start();
-    let count = trimmed.chars().take_while(|&c| c == fence_char).count();
-    if count < min_len {
-        return false;
-    }
-    trimmed[count * fence_char.len_utf8()..].trim().is_empty()
-}
-
-fn parse_atx_heading(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_start();
-    let level = trimmed.bytes().take_while(|&b| b == b'#').count();
-    if level == 0 || level > 6 {
-        return None;
-    }
-    let rest = &trimmed[level..];
-    if !rest.starts_with(' ') && !rest.starts_with('\t') {
-        return None;
-    }
-    Some((level, rest.trim()))
-}
-
 fn normalize_heading_key(heading: &str) -> String {
     heading.trim().trim_end_matches(':').trim().to_lowercase()
-}
-
-fn strip_html_comments(line: &str, mut in_comment: bool) -> (String, bool) {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-
-    while !rest.is_empty() {
-        if in_comment {
-            if let Some(end_idx) = rest.find("-->") {
-                rest = &rest[end_idx + 3..];
-                in_comment = false;
-            } else {
-                rest = "";
-            }
-        } else if let Some(start_idx) = rest.find("<!--") {
-            out.push_str(&rest[..start_idx]);
-            rest = &rest[start_idx + 4..];
-            in_comment = true;
-        } else {
-            out.push_str(rest);
-            rest = "";
-        }
-    }
-
-    (out, in_comment)
 }
 
 #[cfg(test)]
@@ -520,5 +419,27 @@ Run checks.
         let err = reduce_skill_markdown("no frontmatter here", &ReduceOptions::default())
             .expect_err("should fail");
         assert!(matches!(err, CoreError::InvalidFrontmatter(_)));
+    }
+
+    #[test]
+    fn preserves_inline_html_comment_markers_and_abbreviated_descriptions() {
+        let md = "\
+---
+name: doc-comments
+description: \"Handles comments, e.g. HTML markers. Extra sentence.\"
+---
+
+Use `<!--` to open a comment block.
+
+Keep this paragraph intact.
+";
+        let res = reduce_skill_markdown(md, &ReduceOptions::default()).expect("valid");
+        assert!(res.content.contains("`<!--`"));
+        assert!(res.content.contains("Keep this paragraph intact."));
+        assert!(
+            res.content
+                .contains("description: \"Handles comments, e.g. HTML markers.\"")
+        );
+        assert!(!res.content.contains("Extra sentence."));
     }
 }

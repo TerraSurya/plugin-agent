@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreResult;
+use crate::frontmatter::{format_yaml_double_quoted, format_yaml_scalar, split_frontmatter};
+use crate::markdown::{FenceTracker, extract_first_sentence, parse_atx_heading, parse_h2_heading};
 use crate::reducer::{ReduceOptions, reduce_skill_markdown};
 use crate::skill::parse_skill_markdown;
 use crate::tokens::SKILL_BODY_LINE_WARN_THRESHOLD;
@@ -68,29 +70,10 @@ pub fn split_oversized_skill(raw: &str, opts: &RouterOptions) -> CoreResult<Spli
     // Always validate frontmatter with the canonical parser.
     parse_skill_markdown(&working)?;
 
-    let (has_bom, without_bom) = match working.strip_prefix('\u{feff}') {
-        Some(rest) => (true, rest),
-        None => (false, working.as_str()),
-    };
-
-    let mut lines = without_bom.lines();
-    let _opening = lines.next(); // guaranteed `---` by parse_skill_markdown
-
-    let mut fm_lines = Vec::new();
-    let mut body_lines = Vec::new();
-    let mut in_body = false;
-
-    for line in lines {
-        if !in_body && line.trim() == "---" {
-            in_body = true;
-            continue;
-        }
-        if in_body {
-            body_lines.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
+    let split = split_frontmatter(&working)?;
+    let has_bom = split.has_bom;
+    let fm_lines = split.frontmatter_lines;
+    let body_lines = split.body_lines;
 
     let trimmed_body = trim_blank_edges(&body_lines);
     let original_body_lines = trimmed_body.len();
@@ -107,19 +90,10 @@ pub fn split_oversized_skill(raw: &str, opts: &RouterOptions) -> CoreResult<Spli
 
     let mut preamble: Vec<String> = Vec::new();
     let mut sections: Vec<Section> = Vec::new();
-    let mut active_fence: Option<(char, usize)> = None;
+    let mut fence = FenceTracker::new();
 
     for line in trimmed_body {
-        if let Some((fence_char, fence_len)) = active_fence {
-            if is_closing_fence(line, fence_char, fence_len) {
-                active_fence = None;
-            }
-            push_section_line(&mut preamble, &mut sections, (*line).to_string());
-            continue;
-        }
-
-        if let Some((fence_char, fence_len)) = parse_opening_fence(line) {
-            active_fence = Some((fence_char, fence_len));
+        if fence.step(line) {
             push_section_line(&mut preamble, &mut sections, (*line).to_string());
             continue;
         }
@@ -199,15 +173,14 @@ pub fn compile_hub_router(name: &str, description: &str, entries: &[HubEntry]) -
     let mut sorted = entries.to_vec();
     sorted.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.rel_path.cmp(&b.rel_path)));
 
-    let escaped_desc = description
-        .replace(['\r', '\n'], " ")
-        .trim()
-        .replace('"', "\\\"");
+    let formatted_name = format_yaml_scalar(name);
+    let normalized_desc = description.replace(['\r', '\n'], " ");
+    let formatted_desc = format_yaml_double_quoted(normalized_desc.trim());
 
     let mut out = String::new();
     out.push_str("---\n");
-    out.push_str(&format!("name: {name}\n"));
-    out.push_str(&format!("description: \"{escaped_desc}\"\n"));
+    out.push_str(&format!("name: {formatted_name}\n"));
+    out.push_str(&format!("description: {formatted_desc}\n"));
     out.push_str("---\n\n");
     out.push_str(&format!("# {name}\n\n"));
     out.push_str("Router skill: pick the matching skill below and load it by name.\n\n");
@@ -250,47 +223,6 @@ fn push_section_line(preamble: &mut Vec<String>, sections: &mut [Section], line:
     }
 }
 
-fn parse_h2_heading(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    let rest = trimmed
-        .strip_prefix("## ")
-        .or_else(|| trimmed.strip_prefix("##\t"))?;
-    Some(rest.trim())
-}
-
-fn is_any_atx_heading(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    let level = trimmed.bytes().take_while(|&b| b == b'#').count();
-    if level == 0 || level > 6 {
-        return false;
-    }
-    let rest = &trimmed[level..];
-    rest.starts_with(' ') || rest.starts_with('\t')
-}
-
-fn parse_opening_fence(line: &str) -> Option<(char, usize)> {
-    let trimmed = line.trim_start();
-    let first = trimmed.chars().next()?;
-    if first != '`' && first != '~' {
-        return None;
-    }
-    let count = trimmed.chars().take_while(|&c| c == first).count();
-    if count >= 3 {
-        Some((first, count))
-    } else {
-        None
-    }
-}
-
-fn is_closing_fence(line: &str, fence_char: char, min_len: usize) -> bool {
-    let trimmed = line.trim_start();
-    let count = trimmed.chars().take_while(|&c| c == fence_char).count();
-    if count < min_len {
-        return false;
-    }
-    trimmed[count * fence_char.len_utf8()..].trim().is_empty()
-}
-
 fn slugify_heading(heading: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
@@ -327,20 +259,13 @@ fn allocate_unique_filename(slug: &str, used_names: &mut BTreeSet<String>) -> St
 }
 
 fn extract_section_summary(lines: &[String]) -> String {
-    let mut active_fence: Option<(char, usize)> = None;
+    let mut fence = FenceTracker::new();
     for line in lines.iter().skip(1) {
-        if let Some((fence_char, fence_len)) = active_fence {
-            if is_closing_fence(line, fence_char, fence_len) {
-                active_fence = None;
-            }
-            continue;
-        }
-        if let Some((fence_char, fence_len)) = parse_opening_fence(line) {
-            active_fence = Some((fence_char, fence_len));
+        if fence.step(line) {
             continue;
         }
         let trimmed = line.trim();
-        if trimmed.is_empty() || is_any_atx_heading(trimmed) {
+        if trimmed.is_empty() || parse_atx_heading(line).is_some() {
             continue;
         }
         let stripped = strip_list_prefix(trimmed).trim();
@@ -376,19 +301,6 @@ fn strip_list_prefix(text: &str) -> &str {
 
 fn collapse_whitespace_lines(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn extract_first_sentence(text: &str) -> &str {
-    let mut chars = text.char_indices().peekable();
-    while let Some((idx, ch)) = chars.next() {
-        if matches!(ch, '.' | '!' | '?')
-            && let Some(&(_, next_ch)) = chars.peek()
-            && next_ch.is_whitespace()
-        {
-            return &text[..=idx];
-        }
-    }
-    text
 }
 
 fn cap_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
@@ -590,5 +502,23 @@ Install required toolchain first.\n\n",
         assert!(hub.contains("Manage a \\| b flows."));
         assert!(!hub.contains("Extra sentence ignored."));
         assert!(hub.contains("`skills/alpha/SKILL.md`"));
+    }
+
+    #[test]
+    fn hub_router_escapes_yaml_unsafe_name_and_description() {
+        let entries = vec![HubEntry {
+            id: "alpha".into(),
+            description: "Supports files, e.g. YAML and TOML. Second sentence.".into(),
+            rel_path: "skills/alpha/SKILL.md".into(),
+        }];
+        let hub = compile_hub_router(
+            "router: special",
+            "Quotes \"here\" and \\slash\nline2",
+            &entries,
+        );
+        let doc = parse_skill_markdown(&hub).expect("hub with escaped YAML must parse");
+        assert_eq!(doc.name, "router: special");
+        assert_eq!(doc.description, "Quotes \"here\" and \\slash line2");
+        assert!(hub.contains("Supports files, e.g. YAML and TOML."));
     }
 }

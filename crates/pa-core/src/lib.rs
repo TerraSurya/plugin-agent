@@ -5,9 +5,12 @@
 //! diff/sync planning.
 
 pub mod error;
+pub mod frontmatter;
+pub mod fs_guard;
 pub mod graph;
 pub mod injector;
 pub mod inventory;
+pub mod markdown;
 pub mod merge;
 pub mod model;
 pub mod reducer;
@@ -18,14 +21,18 @@ pub mod sync;
 pub mod tokens;
 
 pub use error::{CoreError, CoreResult};
+pub use fs_guard::{
+    atomic_write_bytes, normalize_lexical, validate_relative_path, walk_files_no_symlinks,
+};
 pub use graph::{GraphPreview, SkillGraph};
 pub use injector::{
     DesiredInjection, InjectionReport, LOCKFILE_REL_PATH, MANIFEST_REL_PATH, MemberFolderKind,
     MultiTargetInjectionReport, TargetSyncResult, apply_multi_target_injection,
     apply_multi_target_injection_with_patches, apply_project_injection,
     apply_project_injection_with_patches, build_project_manifest, classify_member_folders,
-    inject_cursor_mdc_globs, inject_paths_frontmatter, load_lockfile, load_manifest,
-    plan_project_injection, save_lockfile, save_manifest, sync_git_info_exclude,
+    decode_overlay_config_key, encode_overlay_config_key, inject_cursor_mdc_globs,
+    inject_paths_frontmatter, load_lockfile, load_manifest, plan_project_injection, save_lockfile,
+    save_manifest, sync_git_info_exclude,
 };
 pub use inventory::{
     ComponentOwnership, CrossSourceSlugCollision, FolderRole, NativeCollisionKind,

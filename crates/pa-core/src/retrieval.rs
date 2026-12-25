@@ -74,6 +74,14 @@ fn tokenize(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn dedup_candidates(candidates: &[SkillCandidate]) -> BTreeMap<&str, &SkillCandidate> {
+    let mut by_id = BTreeMap::new();
+    for candidate in candidates {
+        by_id.insert(candidate.id.as_str(), candidate);
+    }
+    by_id
+}
+
 /// Computes deterministic lexical relevance scores for candidates against `query`.
 ///
 /// Lowercases and splits on non-alphanumeric boundaries, ignoring tokens shorter
@@ -86,7 +94,8 @@ pub fn lexical_scores(query: &str, candidates: &[SkillCandidate]) -> BTreeMap<St
         return scores;
     }
 
-    for candidate in candidates {
+    let by_id = dedup_candidates(candidates);
+    for candidate in by_id.into_values() {
         let name_tokens = tokenize(&candidate.name);
         let desc_tokens = tokenize(&candidate.description);
 
@@ -112,7 +121,7 @@ pub fn lexical_scores(query: &str, candidates: &[SkillCandidate]) -> BTreeMap<St
 ///
 /// Mass flows from dependent to dependency with weight `1.0`, and from dependency
 /// back to dependent with weight `reverse_weight`. Teleports return to the normalized
-/// seed distribution.
+/// seed distribution. Non-finite parameters (`NaN`/`Infinity`) are sanitized safely.
 pub fn personalized_pagerank(
     candidates: &[SkillCandidate],
     seeds: &BTreeMap<String, f64>,
@@ -120,20 +129,33 @@ pub fn personalized_pagerank(
     iterations: usize,
     reverse_weight: f64,
 ) -> BTreeMap<String, f64> {
-    let known: BTreeSet<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+    let by_id = dedup_candidates(candidates);
+    let known: BTreeSet<&str> = by_id.keys().copied().collect();
     if known.is_empty() {
         return BTreeMap::new();
     }
 
     let mut raw_seeds = BTreeMap::new();
-    let mut seed_sum = 0.0_f64;
+    let mut max_seed = 0.0_f64;
     for (id, weight) in seeds {
-        if known.contains(id.as_str()) && *weight > 0.0 {
+        if known.contains(id.as_str()) && weight.is_finite() && *weight > 0.0 {
             raw_seeds.insert(id.clone(), *weight);
-            seed_sum += *weight;
+            if *weight > max_seed {
+                max_seed = *weight;
+            }
         }
     }
-    if seed_sum <= 0.0 {
+    if raw_seeds.is_empty() || max_seed <= 0.0 {
+        return BTreeMap::new();
+    }
+
+    // Scale by max_seed first to prevent f64 overflow when summing very large finite weights.
+    let mut seed_sum = 0.0_f64;
+    for val in raw_seeds.values_mut() {
+        *val /= max_seed;
+        seed_sum += *val;
+    }
+    if !seed_sum.is_finite() || seed_sum <= 0.0 {
         return BTreeMap::new();
     }
 
@@ -144,12 +166,18 @@ pub fn personalized_pagerank(
     }
 
     // Weighted directed edges: node -> (neighbor -> weight).
+    // Insert all forward edges before reverse edges so mutual 2-cycles are
+    // independent of candidate slice order.
     let mut outgoing: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
     for id in &known {
         outgoing.insert((*id).to_string(), BTreeMap::new());
     }
-    let rev_w = reverse_weight.max(0.0);
-    for candidate in candidates {
+    let rev_w = if reverse_weight.is_finite() {
+        reverse_weight.max(0.0)
+    } else {
+        0.0
+    };
+    for candidate in by_id.values() {
         for dep in &candidate.depends_on {
             if dep == &candidate.id || !known.contains(dep.as_str()) {
                 continue;
@@ -157,15 +185,26 @@ pub fn personalized_pagerank(
             if let Some(adj) = outgoing.get_mut(&candidate.id) {
                 adj.entry(dep.clone()).or_insert(1.0);
             }
-            if rev_w > 0.0
-                && let Some(adj) = outgoing.get_mut(dep)
-            {
-                adj.entry(candidate.id.clone()).or_insert(rev_w);
+        }
+    }
+    if rev_w > 0.0 {
+        for candidate in by_id.values() {
+            for dep in &candidate.depends_on {
+                if dep == &candidate.id || !known.contains(dep.as_str()) {
+                    continue;
+                }
+                if let Some(adj) = outgoing.get_mut(dep) {
+                    adj.entry(candidate.id.clone()).or_insert(rev_w);
+                }
             }
         }
     }
 
-    let d = damping.clamp(0.0, 1.0);
+    let d = if damping.is_finite() {
+        damping.clamp(0.0, 1.0)
+    } else {
+        0.85
+    };
     let mut rank = teleport.clone();
 
     for _ in 0..iterations {
@@ -210,8 +249,7 @@ pub fn retrieve_within_budget(
     candidates: &[SkillCandidate],
     request: &RetrievalRequest,
 ) -> CoreResult<RetrievalResult> {
-    let by_id: BTreeMap<&str, &SkillCandidate> =
-        candidates.iter().map(|c| (c.id.as_str(), c)).collect();
+    let by_id = dedup_candidates(candidates);
 
     let mut graph = SkillGraph::new();
     let mut missing_dependencies = Vec::new();
@@ -455,5 +493,47 @@ mod tests {
         assert!(ranks["base"] > ranks["child"]);
         assert!(ranks["child"] > 0.0);
         assert_eq!(ranks["island"], 0.0);
+    }
+
+    #[test]
+    fn sanitizes_non_finite_parameters_duplicates_and_order_independent_cycles() {
+        let c_a = cand("a", "Alpha Skill", "Graph test", &["b", "a"], 10);
+        let c_b = cand("b", "Beta Skill", "Graph test", &["a"], 10);
+
+        let mut seeds = BTreeMap::new();
+        seeds.insert("a".to_string(), 1e308);
+        seeds.insert("b".to_string(), f64::NAN);
+
+        let r_ab = personalized_pagerank(
+            &[c_a.clone(), c_b.clone()],
+            &seeds,
+            f64::NAN,
+            10,
+            f64::INFINITY,
+        );
+        let r_ba = personalized_pagerank(
+            &[c_b.clone(), c_a.clone()],
+            &seeds,
+            f64::NAN,
+            10,
+            f64::INFINITY,
+        );
+        assert!(r_ab["a"].is_finite() && r_ab["a"] > 0.0);
+        assert!(r_ab["b"].is_finite());
+        assert!((r_ab["a"] - r_ba["a"]).abs() < 1e-12);
+        assert!((r_ab["b"] - r_ba["b"]).abs() < 1e-12);
+
+        // Duplicate candidate IDs are deduplicated consistently (last wins).
+        let old_a = cand("a", "Obsolete", "unrelated", &[], 5);
+        let dup_lex = lexical_scores("alpha", &[old_a.clone(), c_a.clone()]);
+        assert_eq!(dup_lex.get("a").copied(), Some(3.0));
+        let dup_lex_rev = lexical_scores("alpha", &[c_a, old_a]);
+        assert!(!dup_lex_rev.contains_key("a"));
+
+        // Self-loop returns DependencyCycle consistently with 2-cycles.
+        let self_loop = vec![cand("self", "Self Loop", "loop test", &["self"], 10)];
+        let err =
+            retrieve_within_budget(&self_loop, &RetrievalRequest::new("loop", 100)).unwrap_err();
+        assert!(matches!(err, CoreError::DependencyCycle(_)));
     }
 }

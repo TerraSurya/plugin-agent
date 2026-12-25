@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
+use crate::frontmatter::{parse_frontmatter, split_frontmatter};
 
 /// Parsed metadata and body of an Agent Skills `SKILL.md` document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,104 +25,25 @@ pub struct SkillDocument {
 /// (`paths:` / `depends_on:` with `- item` or inline `[a, b]` syntax) without
 /// pulling in heavy YAML parser dependencies in `pa-core`.
 pub fn parse_skill_markdown(input: &str) -> CoreResult<SkillDocument> {
-    let trimmed = input.trim_start_matches('\u{feff}');
-    let mut lines = trimmed.lines();
+    let split = split_frontmatter(input)?;
+    let mut parsed = parse_frontmatter(&split.frontmatter_lines)?;
 
-    match lines.next() {
-        Some(line) if line.trim() == "---" => {}
-        _ => {
-            return Err(CoreError::InvalidFrontmatter(
-                "document must start with `---` delimiter".into(),
-            ));
-        }
-    }
-
-    let mut fm_lines = Vec::new();
-    let mut found_end = false;
-    let mut body_lines = Vec::new();
-
-    for line in lines {
-        if !found_end && line.trim() == "---" {
-            found_end = true;
-            continue;
-        }
-        if found_end {
-            body_lines.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
-
-    if !found_end {
-        return Err(CoreError::InvalidFrontmatter(
-            "unterminated frontmatter block (missing closing `---`)".into(),
-        ));
-    }
-
-    let mut scalars: BTreeMap<String, String> = BTreeMap::new();
-    let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut active_list_key: Option<String> = None;
-
-    for raw_line in fm_lines {
-        let trimmed_line = raw_line.trim();
-        if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
-            continue;
-        }
-
-        if let Some(item) = trimmed_line.strip_prefix("- ") {
-            if let Some(key) = &active_list_key {
-                lists
-                    .entry(key.clone())
-                    .or_default()
-                    .push(unquote(item.trim()));
-                continue;
-            }
-            return Err(CoreError::InvalidFrontmatter(format!(
-                "list item `{trimmed_line}` has no parent key"
-            )));
-        }
-
-        let Some((key_raw, val_raw)) = raw_line.split_once(':') else {
-            return Err(CoreError::InvalidFrontmatter(format!(
-                "expected `key: value` line, got `{raw_line}`"
-            )));
-        };
-
-        let key = key_raw.trim().to_string();
-        let val = val_raw.trim();
-
-        if val.is_empty() {
-            active_list_key = Some(key.clone());
-            lists.entry(key).or_default();
-        } else if val.starts_with('[') && val.ends_with(']') {
-            active_list_key = None;
-            let inner = &val[1..val.len() - 1];
-            let items = inner
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(unquote)
-                .collect();
-            lists.insert(key, items);
-        } else {
-            active_list_key = None;
-            scalars.insert(key, unquote(val));
-        }
-    }
-
-    let name = scalars
+    let name = parsed
+        .scalars
         .remove("name")
         .filter(|v| !v.is_empty())
         .ok_or(CoreError::MissingFrontmatterField("name"))?;
-    let description = scalars
+    let description = parsed
+        .scalars
         .remove("description")
         .filter(|v| !v.is_empty())
         .ok_or(CoreError::MissingFrontmatterField("description"))?;
 
-    let paths = lists.remove("paths").unwrap_or_default();
-    let depends_on = lists
+    let paths = parsed.lists.remove("paths").unwrap_or_default();
+    let depends_on = parsed
+        .lists
         .remove("depends_on")
-        .or_else(|| lists.remove("depends-on"))
+        .or_else(|| parsed.lists.remove("depends-on"))
         .unwrap_or_default();
 
     Ok(SkillDocument {
@@ -129,21 +51,9 @@ pub fn parse_skill_markdown(input: &str) -> CoreResult<SkillDocument> {
         description,
         paths,
         depends_on,
-        extra_frontmatter: scalars,
-        body: body_lines.join("\n").trim().to_string(),
+        extra_frontmatter: parsed.scalars,
+        body: split.body_lines.join("\n").trim().to_string(),
     })
-}
-
-fn unquote(value: &str) -> String {
-    let bytes = value.as_bytes();
-    if bytes.len() >= 2
-        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
-    {
-        value[1..value.len() - 1].to_string()
-    } else {
-        value.to_string()
-    }
 }
 
 #[cfg(test)]
@@ -182,5 +92,27 @@ Prefer typed errors with `thiserror`.
         let md = "---\ndescription: only desc\n---\nbody\n";
         let err = parse_skill_markdown(md).unwrap_err();
         assert!(matches!(err, CoreError::MissingFrontmatterField("name")));
+    }
+
+    #[test]
+    fn preserves_brace_globs_nested_metadata_and_inline_comments() {
+        let md = r#"---
+name: real-name
+description: "Top description" # trailing comment
+metadata:
+  name: nested-should-not-override
+  author: someone
+paths: ["src/{ts,tsx}/**", "crates/**"]
+notes: |
+  Multiline block content
+  stays ignored safely.
+---
+
+Body content.
+"#;
+        let doc = parse_skill_markdown(md).expect("valid SKILL.md");
+        assert_eq!(doc.name, "real-name");
+        assert_eq!(doc.description, "Top description");
+        assert_eq!(doc.paths, vec!["src/{ts,tsx}/**", "crates/**"]);
     }
 }
