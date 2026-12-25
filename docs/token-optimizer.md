@@ -33,9 +33,38 @@ Example JSON fields returned by `pa retrieve --json`:
 - `dropped`: Ranked skill IDs skipped because their full prerequisite closure exceeded the remaining budget.
 - `missing_dependencies`: Unknown `[skill_id, missing_dep_id]` pairs encountered in the scanned tree.
 
+## SkillReducer
+
+`pa-core::reducer` (`reduce_skill_markdown`) deterministically compresses raw `SKILL.md` documents without calling external services or re-rendering YAML frontmatter from scratch.
+
+### Compression Rules
+
+1. **Frontmatter preservation**: Copies every frontmatter line verbatim except a single-line top-level `description:` scalar, which is trimmed to its first sentence (ending at `. `, `! `, or `? `) and capped at `description_max_chars` (default `200`) on a UTF-8 char boundary while keeping the original quote style.
+2. **Code-fence guarantee**: Tracks fenced code blocks (` ``` ` and `~~~`). Lines inside fences are preserved byte-identically in both standard and aggressive modes (trailing spaces, comments, and heading-like lines inside fences are untouched).
+3. **Outside-fence cleanup**:
+   - Strips single-line and multi-line HTML comments (`<!-- ... -->`).
+   - Trims trailing whitespace and collapses consecutive blank lines to a single blank line.
+   - **Aggressive mode (opt-in)**: Removes sections whose ATX heading matches `drop_headings` (default: `background`, `overview`, `history`, `motivation`, `introduction`), ignoring headings inside code fences or HTML comments.
+4. **Validation and metrics**: Validates input and output compatibility with `parse_skill_markdown` and reports `before_tokens`, `after_tokens`, `saved_tokens`, `removed_sections`, and `description_trimmed`.
+
+### CLI Usage
+
+```bash
+# Dry-run (default; writes nothing)
+pa reduce <skill-dir-or-SKILL.md>
+pa reduce <skill-dir-or-SKILL.md> --aggressive --json
+
+# Write compressed SKILL.md to a separate output directory
+pa reduce <skill-dir-or-SKILL.md> --out <out-dir> [--aggressive] [--json]
+```
+
+Safety guards:
+- Dry-run is the default and never modifies the source file.
+- `--out` refuses to write into the source directory or any subdirectory inside it.
+- Refuses to read or overwrite symlinked `SKILL.md` files.
+
 ### Planned `v0.4.0` Additions
 
-- **SkillReducer** (`#109`): Deterministic `SKILL.md` compression without touching code fences or frontmatter keys.
 - **Router Skill Compiler** (`#110`): Auto-splitting oversized `SKILL.md` files into `references/<slug>.md` plus hub Router Skills.
 - **Local Rust MCP Gateway** (`#111`): Read-only stdio JSON-RPC server (`pa mcp-gateway`) for zero-file dynamic loading.
 - **Cockpit Integration** (`#112`): `InjectionStrategy::McpGateway` config emission and copy-vs-gateway token-savings preview.

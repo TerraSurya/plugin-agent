@@ -10,6 +10,7 @@ pub mod injector;
 pub mod inventory;
 pub mod merge;
 pub mod model;
+pub mod reducer;
 pub mod retrieval;
 pub mod skill;
 pub mod sync;
@@ -41,6 +42,7 @@ pub use model::{
     LockEntry, OwnedKeyEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace,
     ProviderKind, RiskTier, UpstreamSpec,
 };
+pub use reducer::{ReduceOptions, ReducedSkill, reduce_skill_markdown};
 pub use retrieval::{
     RetrievalRequest, RetrievalResult, SkillCandidate, lexical_scores, personalized_pagerank,
     retrieve_within_budget,

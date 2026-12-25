@@ -10,9 +10,10 @@ use pa_adapters::{
 };
 use pa_core::{
     BudgetWarning, ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, ProviderKind,
-    RetrievalRequest, SkillCandidate, apply_project_injection_with_patches,
+    ReduceOptions, RetrievalRequest, SkillCandidate, apply_project_injection_with_patches,
     detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
-    parse_skill_markdown, retrieve_within_budget, save_lockfile, summarize_budget,
+    parse_skill_markdown, reduce_skill_markdown, retrieve_within_budget, save_lockfile,
+    summarize_budget,
 };
 
 #[derive(Debug, Parser)]
@@ -154,6 +155,17 @@ enum Commands {
         /// Maximum active token budget for selected skill closures.
         #[arg(long)]
         budget: usize,
+    },
+    /// Deterministically compress a `SKILL.md` (dry-run by default; never overwrites source).
+    Reduce {
+        /// Skill directory containing `SKILL.md` or direct path to a `SKILL.md` file.
+        path: PathBuf,
+        /// Optional output directory where reduced `SKILL.md` will be written.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Drop recognized non-actionable prose sections (Background, Overview, History, etc.).
+        #[arg(long)]
+        aggressive: bool,
     },
 }
 
@@ -670,6 +682,131 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::Reduce {
+            path,
+            out,
+            aggressive,
+        } => {
+            let src_meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("failed inspecting {}: {e}", path.display()))?;
+            let src_file = if src_meta.is_dir() {
+                path.join("SKILL.md")
+            } else {
+                path.clone()
+            };
+            let file_meta = fs::symlink_metadata(&src_file)
+                .map_err(|e| format!("missing SKILL.md at {}: {e}", src_file.display()))?;
+            if file_meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to read symlinked SKILL.md at {}",
+                    src_file.display()
+                ));
+            }
+            if !file_meta.is_file() {
+                return Err(format!("{} is not a regular file", src_file.display()));
+            }
+
+            let raw = fs::read_to_string(&src_file)
+                .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
+            let opts = ReduceOptions {
+                aggressive,
+                ..ReduceOptions::default()
+            };
+            let reduced = reduce_skill_markdown(&raw, &opts).map_err(|e| e.to_string())?;
+
+            let written_path: Option<PathBuf> = if let Some(out_dir) = out {
+                let src_dir = src_file
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new("."));
+                let src_dir_canon = fs::canonicalize(src_dir).map_err(|e| {
+                    format!("failed resolving source dir {}: {e}", src_dir.display())
+                })?;
+
+                let check_out_target = |candidate: &std::path::Path| -> Result<(), String> {
+                    if candidate == src_dir_canon || candidate.starts_with(&src_dir_canon) {
+                        return Err(format!(
+                            "refusing to write reduced SKILL.md inside source directory {}",
+                            src_dir.display()
+                        ));
+                    }
+                    Ok(())
+                };
+
+                if out_dir.exists() {
+                    let out_canon = fs::canonicalize(&out_dir).map_err(|e| {
+                        format!("failed resolving output dir {}: {e}", out_dir.display())
+                    })?;
+                    check_out_target(&out_canon)?;
+                } else if let Some(ancestor) = out_dir.ancestors().skip(1).find(|p| p.exists()) {
+                    let anc_canon = fs::canonicalize(ancestor).map_err(|e| {
+                        format!(
+                            "failed resolving output ancestor {}: {e}",
+                            ancestor.display()
+                        )
+                    })?;
+                    check_out_target(&anc_canon)?;
+                }
+
+                fs::create_dir_all(&out_dir).map_err(|e| {
+                    format!("failed creating output dir {}: {e}", out_dir.display())
+                })?;
+                let out_canon = fs::canonicalize(&out_dir).map_err(|e| {
+                    format!("failed resolving output dir {}: {e}", out_dir.display())
+                })?;
+                check_out_target(&out_canon)?;
+
+                let dest_file = out_canon.join("SKILL.md");
+                if let Ok(dest_meta) = fs::symlink_metadata(&dest_file)
+                    && dest_meta.file_type().is_symlink()
+                {
+                    return Err(format!(
+                        "refusing to overwrite symlinked file at {}",
+                        dest_file.display()
+                    ));
+                }
+                fs::write(&dest_file, &reduced.content)
+                    .map_err(|e| format!("failed writing {}: {e}", dest_file.display()))?;
+                Some(dest_file)
+            } else {
+                None
+            };
+
+            if cli.json {
+                let payload = serde_json::json!({
+                    "content": reduced.content,
+                    "before_tokens": reduced.before_tokens,
+                    "after_tokens": reduced.after_tokens,
+                    "saved_tokens": reduced.saved_tokens,
+                    "removed_sections": reduced.removed_sections,
+                    "description_trimmed": reduced.description_trimmed,
+                    "written": written_path.as_ref().map(|p| p.display().to_string()),
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                let pct = if reduced.before_tokens > 0 {
+                    (reduced.saved_tokens as f64 / reduced.before_tokens as f64) * 100.0
+                } else {
+                    0.0
+                };
+                println!(
+                    "before={} after={} saved={} ({pct:.1}%) removed_sections=[{}] description_trimmed={}",
+                    reduced.before_tokens,
+                    reduced.after_tokens,
+                    reduced.saved_tokens,
+                    reduced.removed_sections.join(", "),
+                    reduced.description_trimmed
+                );
+                if let Some(dest) = written_path {
+                    println!("written: {}", dest.display());
+                } else {
+                    println!("dry-run: no files written");
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -790,5 +927,76 @@ mod tests {
         .unwrap();
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_reduce_dry_run_out_dir_and_source_overwrite_guard() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("pa-cli-109-{}-{nanos}", std::process::id()));
+        let src_dir = root.join("src-skill");
+        let out_dir = root.join("out-skill");
+        fs::create_dir_all(&src_dir).unwrap();
+        let original = "\
+---
+name: sample-skill
+description: \"First concise sentence. Second very verbose sentence with extra narrative.\"
+---
+
+## Background
+
+A long historical explanation that should be dropped in aggressive mode.
+
+<!-- remove this comment -->
+
+## Steps
+
+1. Run verification.
+";
+        let src_file = src_dir.join("SKILL.md");
+        fs::write(&src_file, original).unwrap();
+
+        // Dry run leaves source untouched.
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "reduce",
+            src_dir.to_str().unwrap(),
+            "--aggressive",
+        ]))
+        .unwrap();
+        assert_eq!(fs::read_to_string(&src_file).unwrap(), original);
+        assert!(!out_dir.exists());
+
+        // Writing to a separate output directory succeeds and produces smaller output.
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "reduce",
+            src_dir.to_str().unwrap(),
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--aggressive",
+        ]))
+        .unwrap();
+        let written = fs::read_to_string(out_dir.join("SKILL.md")).unwrap();
+        assert!(written.len() < original.len());
+        assert!(!written.contains("historical explanation"));
+        assert!(written.contains("1. Run verification."));
+
+        // Refusing to overwrite the source directory in place.
+        let err = run(Cli::parse_from([
+            "pa",
+            "reduce",
+            src_dir.to_str().unwrap(),
+            "--out",
+            src_dir.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(err.contains("refusing to write"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
