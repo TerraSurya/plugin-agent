@@ -13,7 +13,6 @@ use pa_core::{
     BudgetWarning, ComponentKind, ComponentOwnership, FolderRole, InjectionMode, InjectionStrategy,
     MemberFolderKind, NativeCollisionKind, NativeCollisionWarning, NativeComponentEntry,
     PlatformTarget, ProviderKind, RiskTier, SKILL_BODY_LINE_WARN_THRESHOLD, SyncActionKind,
-    classify_member_folders,
 };
 
 use crate::config::expand_tilde;
@@ -34,7 +33,9 @@ use crate::theme;
 const CONTENT_MAX_W: f32 = 820.0;
 
 pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
-    let (preview, budget, breakdown) = app.compute_preview();
+    let preview = app.preview_cache.graph_preview.clone();
+    let budget = app.preview_cache.budget.clone();
+    let breakdown = app.preview_cache.breakdown.clone();
 
     let mut shell = row![]
         .spacing(8)
@@ -820,7 +821,7 @@ fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
         .into();
     };
 
-    let (staged_count, conflict_count) = app.project_staged_and_conflict_counts(active);
+    let (staged_count, conflict_count) = app.cached_project_staged_and_conflict_counts(active);
     let (mode_lbl, (mode_bg, mode_fg)) = match active.injection_mode {
         InjectionMode::TeamCommitted => ("Team", theme::PILL_TEAM),
         InjectionMode::LocalOverlay => ("Local", theme::PILL_LOCAL),
@@ -1244,9 +1245,7 @@ fn multi_component_plugins_section<'a>(
                 let comp_key = make_selection_key(&comp.source_id, &comp.id);
                 let active_project = app.active_project();
                 let sync_state = active_project
-                    .map(|p| {
-                        app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind))
-                    })
+                    .map(|p| app.cached_component_sync_state(p, &comp.source_id, &comp.id))
                     .unwrap_or(ComponentSyncState::NotSelected);
                 let selected = sync_state != ComponentSyncState::NotSelected;
                 let mut item_row = row![
@@ -1600,14 +1599,20 @@ fn standalone_skills_section<'a>(app: &'a Cockpit) -> Element<'a, Message> {
                 button(text("Detach / Fork").size(11))
                     .padding([4, 9])
                     .style(theme::secondary_button)
-                    .on_press(Message::DetachStandaloneSkill(rec.id.clone())),
+                    .on_press(Message::DetachStandaloneSkill {
+                        id: rec.id.clone(),
+                        source_id: rec.source_id.clone(),
+                    }),
             );
         }
         r = r.push(
             button(text("Remove").size(11))
                 .padding([4, 9])
                 .style(theme::ghost_danger_button)
-                .on_press(Message::RemoveStandaloneSkill(rec.id.clone())),
+                .on_press(Message::RemoveStandaloneSkill {
+                    id: rec.id.clone(),
+                    source_id: rec.source_id.clone(),
+                }),
         );
         rows = rows.push(container(r).padding([10, 14]).width(Length::Fill));
     }
@@ -1636,7 +1641,7 @@ fn catalog_item_cell<'a>(app: &'a Cockpit, comp: &'a DiscoveredComponent) -> Ele
     let comp_key = make_selection_key(&comp.source_id, &comp.id);
     let active_project = app.active_project();
     let sync_state = active_project
-        .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+        .map(|p| app.cached_component_sync_state(p, &comp.source_id, &comp.id))
         .unwrap_or(ComponentSyncState::NotSelected);
     let selected = sync_state != ComponentSyncState::NotSelected;
     let inspected = matches!(
@@ -1805,10 +1810,9 @@ fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
         .filter(|c| matches!(c.kind, ComponentKind::Hook | ComponentKind::Command))
         .collect();
 
-    let mut bundle_row = row![].spacing(24);
-    let shown_sources: Vec<_> = app.sources.iter().take(2).collect();
-    if shown_sources.is_empty() {
-        bundle_row = bundle_row.push(bundle_tile(
+    let mut bundles_col = column![].spacing(16);
+    if app.sources.is_empty() {
+        let bundle_row = row![bundle_tile(
             "SRC",
             theme::PILL_LOCAL.0,
             theme::PILL_LOCAL.1,
@@ -1818,58 +1822,64 @@ fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
             Message::OpenSettings(SettingsSection::GitCache),
             icons::SETTINGS,
             Message::OpenSettings(SettingsSection::GitCache),
-        ));
+        )]
+        .spacing(24);
+        bundles_col = bundles_col.push(bundle_row);
     } else {
-        for src in &shown_sources {
-            let (code, bg, fg, badge, action_msg) = match src.provider {
-                ProviderKind::Git => {
-                    let badge = if app.source_indices.contains_key(&src.id) {
-                        "Cached"
-                    } else {
-                        "Fetch"
-                    };
-                    (
-                        "GIT",
-                        theme::PILL_GLOBAL.0,
-                        theme::PILL_GLOBAL.1,
-                        badge,
-                        Message::FetchGitSource(src.id.clone()),
-                    )
-                }
-                _ => (
-                    "LCL",
-                    theme::PILL_LOCAL.0,
-                    theme::PILL_LOCAL.1,
-                    "Local",
-                    Message::ReloadSource,
-                ),
-            };
-            let count = app
-                .source_indices
-                .get(&src.id)
-                .map(|i| i.components.len())
-                .unwrap_or(0);
-            let desc = if !src.enabled {
-                String::from("Disabled")
-            } else if app.source_indices.contains_key(&src.id) {
-                format!("{} · {count} item(s)", truncate(&src.location, 32))
-            } else {
-                format!("{} · not fetched", truncate(&src.location, 32))
-            };
-            bundle_row = bundle_row.push(bundle_tile(
-                code,
-                bg,
-                fg,
-                &src.id,
-                &desc,
-                badge,
-                Message::OpenSettings(SettingsSection::GitCache),
-                icons::REFRESH_SHA,
-                action_msg,
-            ));
-        }
-        if shown_sources.len() == 1 {
-            bundle_row = bundle_row.push(Space::new().width(Length::FillPortion(1)));
+        for pair in app.sources.chunks(2) {
+            let mut bundle_row = row![].spacing(24);
+            for src in pair {
+                let (code, bg, fg, badge, action_msg) = match src.provider {
+                    ProviderKind::Git => {
+                        let badge = if app.source_indices.contains_key(&src.id) {
+                            "Cached"
+                        } else {
+                            "Fetch"
+                        };
+                        (
+                            "GIT",
+                            theme::PILL_GLOBAL.0,
+                            theme::PILL_GLOBAL.1,
+                            badge,
+                            Message::FetchGitSource(src.id.clone()),
+                        )
+                    }
+                    _ => (
+                        "LCL",
+                        theme::PILL_LOCAL.0,
+                        theme::PILL_LOCAL.1,
+                        "Local",
+                        Message::ReloadSource,
+                    ),
+                };
+                let count = app
+                    .source_indices
+                    .get(&src.id)
+                    .map(|i| i.components.len())
+                    .unwrap_or(0);
+                let desc = if !src.enabled {
+                    String::from("Disabled")
+                } else if app.source_indices.contains_key(&src.id) {
+                    format!("{} · {count} item(s)", truncate(&src.location, 32))
+                } else {
+                    format!("{} · not fetched", truncate(&src.location, 32))
+                };
+                bundle_row = bundle_row.push(bundle_tile(
+                    code,
+                    bg,
+                    fg,
+                    &src.id,
+                    &desc,
+                    badge,
+                    Message::OpenSettings(SettingsSection::GitCache),
+                    icons::REFRESH_SHA,
+                    action_msg,
+                ));
+            }
+            if pair.len() == 1 {
+                bundle_row = bundle_row.push(Space::new().width(Length::FillPortion(1)));
+            }
+            bundles_col = bundles_col.push(bundle_row);
         }
     }
 
@@ -1880,7 +1890,7 @@ fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
             app,
             "Filter installed bundles, skills, agents, MCP servers..."
         ),
-        bundle_row,
+        bundles_col,
         accordion_section(
             app,
             "Skills & Rules",
@@ -2008,7 +2018,7 @@ fn accordion_section<'a>(
         let comp_key = make_selection_key(&comp.source_id, &comp.id);
         let active_project = app.active_project();
         let sync_state = active_project
-            .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+            .map(|p| app.cached_component_sync_state(p, &comp.source_id, &comp.id))
             .unwrap_or(ComponentSyncState::NotSelected);
         let selected = sync_state != ComponentSyncState::NotSelected;
         let unsupported = active_project
@@ -2137,14 +2147,18 @@ fn project_pending_changes(project: &crate::state::ProjectEntry) -> usize {
         .map(|mr| {
             mr.targets
                 .iter()
+                .filter(|t| t.report.dry_run)
                 .map(|t| t.report.written_files.len() + t.report.removed_files.len())
                 .sum()
         })
         .or_else(|| {
-            project
-                .last_report
-                .as_ref()
-                .map(|r| r.written_files.len() + r.removed_files.len())
+            project.last_report.as_ref().map(|r| {
+                if r.dry_run {
+                    r.written_files.len() + r.removed_files.len()
+                } else {
+                    0
+                }
+            })
         })
         .unwrap_or(0)
 }
@@ -2244,13 +2258,7 @@ fn project_workspace_view<'a>(
         )
         .padding([11, 16]),
     );
-    let primary_expanded = expand_tilde(project.primary_folder.trim());
-    let expanded_members: Vec<PathBuf> = project
-        .member_folders
-        .iter()
-        .map(|m| expand_tilde(m.trim()))
-        .collect();
-    let classified = classify_member_folders(&primary_expanded, &expanded_members);
+    let classified = &app.preview_cache.member_folders;
 
     for (i, m) in project.member_folders.iter().enumerate() {
         let member_expanded = expand_tilde(m.trim());
@@ -2396,7 +2404,7 @@ fn project_workspace_view<'a>(
     ]
     .spacing(12);
 
-    let savings = app.active_gateway_savings_preview();
+    let savings = &app.preview_cache.gateway_savings;
     if savings.skill_count > 0 {
         let is_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
         let strategy_pill = if is_gateway {
@@ -2535,8 +2543,7 @@ fn project_workspace_view<'a>(
                 .map(|c| c.source_id.as_str())
                 .or_else(|| id.split_once("::").map(|(s, _)| s))
                 .unwrap_or("unknown");
-            let sync_state =
-                app.component_sync_state(project, source_id_str, display_id, comp.map(|c| c.kind));
+            let sync_state = app.cached_component_sync_state(project, source_id_str, display_id);
             let desc = comp
                 .map(|c| c.description.as_str())
                 .unwrap_or("Selected workspace component");
@@ -2962,12 +2969,8 @@ fn project_injected_view<'a>(
                     .map(|c| c.source_id.as_str())
                     .or_else(|| id.split_once("::").map(|(s, _)| s))
                     .unwrap_or("unknown");
-                let sync_state = app.component_sync_state(
-                    project,
-                    source_id_str,
-                    display_id,
-                    comp.map(|c| c.kind),
-                );
+                let sync_state =
+                    app.cached_component_sync_state(project, source_id_str, display_id);
                 let has_collision = project
                     .cached_inventory
                     .collisions
@@ -3069,7 +3072,24 @@ fn project_injected_view<'a>(
                                 button(text("Inspect").size(11))
                                     .padding([5, 10])
                                     .style(theme::secondary_button)
-                                    .on_press(Message::InspectComponent(id.clone())),
+                                    .on_press(
+                                        project
+                                            .cached_inventory
+                                            .components
+                                            .iter()
+                                            .find(|e| {
+                                                e.ownership != ComponentOwnership::NativeUnmanaged
+                                                    && e.folder_root == primary_path
+                                                    && e.id == display_id
+                                            })
+                                            .map(|e| Message::InspectInventory {
+                                                folder_root: e.folder_root.clone(),
+                                                relative_path: e.relative_path.clone(),
+                                            })
+                                            .unwrap_or_else(|| {
+                                                Message::InspectComponent(id.clone())
+                                            }),
+                                    ),
                                 button(text("Remove").size(11))
                                     .padding([5, 10])
                                     .style(theme::ghost_danger_button)
@@ -3092,6 +3112,7 @@ fn project_injected_view<'a>(
     let mut disk_rows: Vec<Element<'a, Message>> = Vec::new();
     for entry in disk_entries {
         if entry.ownership != ComponentOwnership::NativeUnmanaged
+            && entry.folder_root == primary_path
             && selected_comp_ids.contains(&entry.id)
         {
             continue;
@@ -4050,7 +4071,7 @@ fn catalog_inspector_panel<'a>(
     let comp_key = make_selection_key(&comp.source_id, &comp.id);
     let active_project = app.active_project();
     let sync_state = active_project
-        .map(|p| app.component_sync_state(p, &comp.source_id, &comp.id, Some(comp.kind)))
+        .map(|p| app.cached_component_sync_state(p, &comp.source_id, &comp.id))
         .unwrap_or(ComponentSyncState::NotSelected);
     let selected = sync_state != ComponentSyncState::NotSelected;
     let unsupported_reason =
@@ -4061,7 +4082,8 @@ fn catalog_inspector_panel<'a>(
         RiskTier::Tier1Executable => ("Tier 1 · Script", theme::PILL_WARN),
         RiskTier::Tier2Runtime => ("Tier 2 · Runtime", theme::PILL_DANGER),
     };
-    let deps_count = preview.map(|p| p.transitive_additions.len()).unwrap_or(0);
+    let deps_count = app.preview_cache.inspected_component_deps;
+    let _ = preview;
     let sha_short = source_sha
         .map(|s| pa_core::truncate_prefix(s, 7))
         .unwrap_or("unversioned");
@@ -5755,7 +5777,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
         .spacing(16)
         .into(),
         SettingsSection::TokenLimits => {
-            let (_, live_budget, _) = app.compute_preview();
+            let live_budget = &app.preview_cache.budget;
             let active_summary: Element<'_, Message> = if let Some(proj) = app.active_project() {
                 container(
                     column![

@@ -9,10 +9,10 @@ use pa_core::{
     sha256_hex,
 };
 
-use crate::config::{self, CockpitConfig};
+use crate::config::{self, CockpitConfig, SourceConfig};
 use crate::state::{
-    Cockpit, InspectedTarget, MainView, Message, OverlayModal, PendingInspectorNav, ProjectEntry,
-    SettingsSection,
+    Cockpit, ComponentSyncState, InspectedTarget, MainView, Message, OverlayModal,
+    PendingInspectorNav, ProjectEntry, SettingsSection, make_selection_key,
 };
 use crate::views;
 
@@ -1278,4 +1278,575 @@ fn mcp_gateway_strategy_emits_config_only_preserves_user_mcp_and_persists_settin
     assert!(codex_cfg.contains("user_tool"));
     assert!(codex_cfg.contains("plugin-agent-gateway"));
     assert!(codex_cfg.contains("mcp-gateway"));
+}
+
+#[test]
+fn issue_126_mcp_gateway_sync_badge_collision_and_invalidation() {
+    let tmp = TempDir::new("126-gw-badge");
+    let src_dir = tmp.path().join("src");
+    let proj_dir = tmp.path().join("proj");
+    write_skill(&src_dir, "alpha", "Alpha skill for gateway");
+    // Native skill with same name on disk should NOT trigger CatalogOverridesNative in McpGateway mode.
+    write_skill(&proj_dir, "alpha", "Native alpha skill");
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let mut proj = ProjectEntry::new("GW", proj_dir.to_string_lossy().into_owned(), false);
+    proj.target_platform = PlatformTarget::ClaudeCode;
+    proj.injection_strategy = InjectionStrategy::McpGateway;
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+
+    let key = make_selection_key("local", "alpha");
+    app.toggle_component_unchecked(&key);
+    assert_eq!(
+        app.cached_component_sync_state(&app.projects[0], "local", "alpha"),
+        ComponentSyncState::Staged
+    );
+
+    // Zero-file gateway skill should not emit CatalogOverridesNative against native skill.
+    assert!(
+        !app.projects[0]
+            .cached_inventory
+            .collisions
+            .iter()
+            .any(|c| c.component_id == "alpha"),
+        "unexpected collision in McpGateway mode: {:?}",
+        app.projects[0].cached_inventory.collisions
+    );
+
+    app.run_injection(false);
+    assert!(!app.status_is_error, "{}", app.status_message);
+    assert_eq!(
+        app.cached_component_sync_state(&app.projects[0], "local", "alpha"),
+        ComponentSyncState::Synced
+    );
+    assert_eq!(
+        app.cached_project_staged_and_conflict_counts(&app.projects[0]),
+        (0, 0)
+    );
+
+    // Toggling strategy clears reports and refreshes derived caches.
+    let _ = app.update(Message::ToggleProjectMcpGateway(0));
+    assert!(app.projects[0].last_report.is_none());
+    assert!(app.projects[0].last_multi_report.is_none());
+    assert_eq!(
+        app.projects[0].injection_strategy,
+        InjectionStrategy::ManagedCopy
+    );
+}
+
+#[test]
+fn issue_126_pending_diff_clears_after_apply_and_open_diff_view_removal_to_zero() {
+    let tmp = TempDir::new("126-pending-diff");
+    let src_dir = tmp.path().join("src");
+    let proj_dir = tmp.path().join("proj");
+    write_skill(&src_dir, "beta", "Beta body");
+    fs::create_dir_all(&proj_dir).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let proj = ProjectEntry::new("Proj", proj_dir.to_string_lossy().into_owned(), false);
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+
+    let key = make_selection_key("local", "beta");
+    app.toggle_component_unchecked(&key);
+    app.run_injection(true);
+    let dry_run_flag = app.projects[0].last_multi_report.as_ref().unwrap().targets[0]
+        .report
+        .dry_run;
+    assert!(dry_run_flag);
+
+    // After Apply Sync, dry_run is false so Pending Diff count clears.
+    app.run_injection(false);
+    assert!(!app.status_is_error, "{}", app.status_message);
+    let post_apply_dry_run = app.projects[0].last_multi_report.as_ref().unwrap().targets[0]
+        .report
+        .dry_run;
+    assert!(!post_apply_dry_run);
+    app.view = MainView::ProjectOverview;
+    let _ = views::root_view(&app);
+
+    // Clear selection while lockfile still has entry; OpenDiffView previews removal-to-zero.
+    app.projects[0].selected_ids.clear();
+    app.projects[0].last_multi_report = None;
+    let _ = app.update(Message::OpenDiffView);
+    assert_eq!(app.view, MainView::DiffAndSync);
+    let mr = app.projects[0]
+        .last_multi_report
+        .as_ref()
+        .expect("OpenDiffView should run removal-to-zero dry-run preview");
+    assert!(mr.targets[0].report.dry_run);
+    assert!(!mr.targets[0].report.removed_files.is_empty());
+}
+
+#[test]
+fn issue_126_delete_project_at_decrements_active_idx_and_clears_pending_deps() {
+    let tmp = TempDir::new("126-del-idx");
+    let p0 = tmp.path().join("p0");
+    let p1 = tmp.path().join("p1");
+    fs::create_dir_all(&p0).unwrap();
+    fs::create_dir_all(&p1).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "First",
+        p0.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "Second",
+        p1.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 1;
+    app.pending_dep_recommendations = Some(crate::state::DependencyRecommendation {
+        root_key: String::from("local::a"),
+        root_id: String::from("a"),
+        missing_deps: vec![(String::from("local::b"), String::from("b"), 100)],
+        incremental_tokens: 100,
+        projected_total_tokens: 100,
+        budget_limit: 20_000,
+        over_budget: false,
+    });
+
+    let _ = app.update(Message::ConfirmDeleteProject(0));
+    assert_eq!(app.projects.len(), 1);
+    assert_eq!(app.active_project_idx, 0);
+    assert_eq!(app.active_project().unwrap().name, "Second");
+    assert!(app.pending_dep_recommendations.is_none());
+}
+
+#[test]
+fn issue_126_recursive_detach_and_composite_standalone_skill_identity() {
+    let tmp = TempDir::new("126-standalone");
+    let src_a = tmp.path().join("src-a");
+    let src_b = tmp.path().join("src-b");
+    let skill_a = write_skill(&src_a, "shared-skill", "From A");
+    let dir_a = skill_a.parent().unwrap();
+    fs::create_dir_all(dir_a.join("references")).unwrap();
+    fs::write(dir_a.join("references/guide.md"), "# Guide").unwrap();
+    fs::create_dir_all(dir_a.join("scripts")).unwrap();
+    fs::write(dir_a.join("scripts/run.sh"), "#!/bin/sh\necho ok\n").unwrap();
+    fs::create_dir_all(dir_a.join(".git")).unwrap();
+    fs::write(dir_a.join(".git/config"), "skip").unwrap();
+    fs::create_dir_all(dir_a.join("__pycache__")).unwrap();
+    fs::write(dir_a.join("__pycache__/x.pyc"), "skip").unwrap();
+    fs::create_dir_all(dir_a.join("node_modules/pkg")).unwrap();
+    fs::write(dir_a.join("node_modules/pkg/index.js"), "skip").unwrap();
+
+    write_skill(&src_b, "shared-skill", "From B");
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![
+        SourceConfig {
+            id: String::from("src-a"),
+            provider: ProviderKind::Local,
+            location: src_a.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        SourceConfig {
+            id: String::from("src-b"),
+            provider: ProviderKind::Local,
+            location: src_b.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+    ];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::SaveStandaloneSkill {
+        key: make_selection_key("src-a", "shared-skill"),
+        detach: false,
+    });
+    let _ = app.update(Message::SaveStandaloneSkill {
+        key: make_selection_key("src-b", "shared-skill"),
+        detach: false,
+    });
+    assert_eq!(app.standalone_skills.len(), 2);
+
+    // Detach only src-a.
+    let _ = app.update(Message::DetachStandaloneSkill {
+        id: String::from("shared-skill"),
+        source_id: String::from("src-a"),
+    });
+    let rec_a = app
+        .standalone_skills
+        .iter()
+        .find(|r| r.source_id == "src-a")
+        .unwrap();
+    let rec_b = app
+        .standalone_skills
+        .iter()
+        .find(|r| r.source_id == "src-b")
+        .unwrap();
+    assert!(rec_a.origin.is_detached());
+    assert!(rec_b.origin.is_pinned());
+
+    let detached_file = PathBuf::from(rec_a.local_path.as_ref().unwrap());
+    assert!(detached_file.is_file());
+    let detached_dir = detached_file.parent().unwrap();
+    assert!(detached_dir.join("SKILL.md").is_file());
+    assert!(detached_dir.join("references/guide.md").is_file());
+    assert!(detached_dir.join("scripts/run.sh").is_file());
+    assert!(!detached_dir.join(".git").exists());
+    assert!(!detached_dir.join("__pycache__").exists());
+    assert!(!detached_dir.join("node_modules").exists());
+
+    // Remove only src-b.
+    let _ = app.update(Message::RemoveStandaloneSkill {
+        id: String::from("shared-skill"),
+        source_id: String::from("src-b"),
+    });
+    assert_eq!(app.standalone_skills.len(), 1);
+    assert_eq!(app.standalone_skills[0].source_id, "src-a");
+}
+
+#[test]
+fn issue_126_dirty_editor_guards_sidebar_and_edit_toggle_and_preserves_exec_mode() {
+    let tmp = TempDir::new("126-dirty-guard");
+    let proj_dir = tmp.path().join("proj");
+    let script_path = proj_dir.join("scripts/helper.sh");
+    fs::create_dir_all(script_path.parent().unwrap()).unwrap();
+    fs::write(&script_path, "#!/bin/sh\necho hi\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Demo",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    let _ = app.update(Message::InspectFilePath(script_path.clone()));
+    // Non-edit action must not mark file dirty.
+    let _ = app.update(Message::EditorAction(text_editor::Action::Move(
+        text_editor::Motion::Right,
+    )));
+    assert!(!app.inspected_file.as_ref().unwrap().dirty);
+
+    // Edit file so dirty == true.
+    let _ = app.update(Message::EditorAction(text_editor::Action::Edit(
+        text_editor::Edit::Insert('#'),
+    )));
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    // Guard ToggleRightSidebarDefault when closing right sidebar with dirty edits.
+    let _ = app.update(Message::ToggleRightSidebarDefault);
+    assert!(app.right_sidebar_open);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::CloseRightSidebar)
+    );
+    app.pending_inspector_nav = None;
+
+    // Guard ToggleAllowSidebarFileEdits when disabling edits with dirty buffer.
+    let _ = app.update(Message::ToggleAllowSidebarFileEdits);
+    assert!(app.allow_sidebar_file_edits);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::DisableSidebarFileEdits)
+    );
+
+    // Saving preserves executable mode and clears reports.
+    app.projects[0].last_report = Some(pa_core::InjectionReport {
+        dry_run: true,
+        plan: pa_core::SyncPlan {
+            changes: Vec::new(),
+        },
+        written_files: Vec::new(),
+        removed_files: Vec::new(),
+        excluded_overlay_paths: Vec::new(),
+        skipped_conflicts: Vec::new(),
+        updated_lockfile: pa_core::ProjectLockfile::default(),
+    });
+    assert!(app.save_inspected_file(false));
+    assert!(app.projects[0].last_report.is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&script_path).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0, "expected +x mode preserved, got {mode:o}");
+    }
+}
+
+#[test]
+fn issue_126_generation_guarded_reloads_and_in_flight_git_fetches() {
+    let tmp = TempDir::new("126-async-gen");
+    let mut app = boot_isolated(tmp.path());
+    app.reload_generation = 5;
+
+    let stale = crate::state::SourceReloadOutcome {
+        indices: Default::default(),
+        roots: Default::default(),
+        pinned_shas: Default::default(),
+        total_items: 99,
+        loaded_sources: 99,
+    };
+    app.status_message = String::from("keep-me");
+    let _ = app.update(Message::SourcesReloaded {
+        generation: 4,
+        outcome: stale,
+    });
+    assert_eq!(app.status_message, "keep-me");
+
+    // Duplicate concurrent Git fetch is blocked.
+    app.in_flight_git_fetches.insert(String::from("ecc"));
+    let _ = app.update(Message::FetchGitSource(String::from("ecc")));
+    assert!(app.status_message.contains("Already fetching"));
+
+    // Stale GitSourceFetched reply is discarded without touching busy state.
+    app.git_fetch_generations.insert(String::from("ecc"), 2);
+    let _ = app.update(Message::GitSourceFetched {
+        source_id: String::from("ecc"),
+        generation: 1,
+        result: Err(String::from("stale error")),
+    });
+    assert!(app.in_flight_git_fetches.contains("ecc"));
+    assert!(!app.status_message.contains("stale error"));
+}
+
+#[test]
+fn issue_126_scoped_member_conflicts_overlay_prune_and_workspace_menu_close() {
+    let tmp = TempDir::new("126-scoped-conflicts");
+    let primary = tmp.path().join("primary");
+    let external = tmp.path().join("external");
+    write_skill(&primary, "same", "Primary copy");
+    write_skill(&external, "same", "External copy");
+
+    let mut proj = ProjectEntry::new("Multi", primary.to_string_lossy().into_owned(), false);
+    let ext_str = external.to_string_lossy().into_owned();
+    proj.member_folders.push(ext_str.clone());
+    proj.overlay_hashes.insert(
+        ext_str.clone(),
+        [(
+            String::from(".agents/skills/same/SKILL.md"),
+            String::from("deadbeef"),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    proj.sync_state_cache.disk_conflicts.insert((
+        primary.clone(),
+        String::from(".agents/skills/same/SKILL.md"),
+    ));
+    proj.cached_disk_conflicts
+        .insert(String::from(".agents/skills/same/SKILL.md"));
+
+    let primary_entry = pa_core::NativeComponentEntry {
+        id: String::from("same"),
+        kind: ComponentKind::Skill,
+        platform: Some(PlatformTarget::Antigravity),
+        ownership: pa_core::ComponentOwnership::ManagedTeam,
+        folder_role: pa_core::FolderRole::Primary,
+        folder_root: primary.clone(),
+        relative_path: String::from(".agents/skills/same/SKILL.md"),
+        content_hash: String::from("deadbeef"),
+        risk_tier: pa_core::RiskTier::Tier0Declarative,
+        paths: Vec::new(),
+        token_estimate: pa_core::TokenEstimate::default(),
+    };
+    let mut external_entry = primary_entry.clone();
+    external_entry.folder_role = pa_core::FolderRole::ExternalTarget {
+        root: external.clone(),
+    };
+    external_entry.folder_root = external.clone();
+
+    assert!(crate::state::entry_has_conflict(&proj, &primary_entry));
+    assert!(!crate::state::entry_has_conflict(&proj, &external_entry));
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+
+    // RemoveMemberFolder prunes removed folder's overlay_hashes.
+    let _ = app.update(Message::RemoveMemberFolder(0));
+    assert!(!app.projects[0].overlay_hashes.contains_key(&ext_str));
+
+    // ToggleSidebar / ToggleRightSidebar close WorkspaceMenu.
+    app.overlay = OverlayModal::WorkspaceMenu;
+    let _ = app.update(Message::ToggleSidebar);
+    assert_eq!(app.overlay, OverlayModal::None);
+    app.overlay = OverlayModal::WorkspaceMenu;
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert_eq!(app.overlay, OverlayModal::None);
+
+    // Three+ sources render cleanly in PluginsInstalled.
+    app.sources = vec![
+        SourceConfig {
+            id: String::from("s1"),
+            provider: ProviderKind::Local,
+            location: primary.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        SourceConfig {
+            id: String::from("s2"),
+            provider: ProviderKind::Local,
+            location: external.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        SourceConfig {
+            id: String::from("s3"),
+            provider: ProviderKind::Git,
+            location: String::from("https://github.com/example/third"),
+            git_ref: Some(String::from("main")),
+            enabled: true,
+            pinned_sha: None,
+        },
+    ];
+    app.view = MainView::PluginsInstalled;
+    let _ = views::root_view(&app);
+}
+
+#[test]
+fn issue_126_namespaced_slug_sync_state_and_stage_deps_remaining() {
+    let tmp = TempDir::new("126-ns-deps");
+    let src_a = tmp.path().join("src-a");
+    let src_b = tmp.path().join("src-b");
+    let proj_dir = tmp.path().join("proj");
+    write_skill(&src_a, "dup", "Dup from A");
+    write_skill(&src_b, "dup", "Dup from B");
+    fs::create_dir_all(&proj_dir).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![
+        SourceConfig {
+            id: String::from("src-a"),
+            provider: ProviderKind::Local,
+            location: src_a.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        SourceConfig {
+            id: String::from("src-b"),
+            provider: ProviderKind::Local,
+            location: src_b.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+    ];
+    app.reload_all_sources();
+    app.projects.push(ProjectEntry::new(
+        "NS",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+    app.namespace_colliding_slugs = true;
+    app.toggle_component_unchecked(&make_selection_key("src-a", "dup"));
+    app.toggle_component_unchecked(&make_selection_key("src-b", "dup"));
+
+    app.run_injection(false);
+    assert!(!app.status_is_error, "{}", app.status_message);
+    assert_eq!(
+        app.cached_component_sync_state(&app.projects[0], "src-a", "dup"),
+        ComponentSyncState::Synced
+    );
+    assert_eq!(
+        app.cached_component_sync_state(&app.projects[0], "src-b", "dup"),
+        ComponentSyncState::Synced
+    );
+
+    // StageRecommendedDependencies skips unsupported deps and preserves remaining deps on Tier 1 gate.
+    write_skill(&src_a, "tier1-dep", "Tier 1 dep");
+    fs::write(
+        src_a.join(".agents/skills/tier1-dep/scripts.sh"),
+        "#!/bin/sh\necho hi\n",
+    )
+    .unwrap();
+    let idx_a = app.source_indices.get_mut("src-a").unwrap();
+    idx_a.components.push(pa_adapters::DiscoveredComponent {
+        id: String::from("tier1-dep"),
+        source_id: String::from("src-a"),
+        plugin_id: None,
+        kind: ComponentKind::Skill,
+        risk_tier: pa_core::RiskTier::Tier1Executable,
+        relative_path: PathBuf::from(".agents/skills/tier1-dep"),
+        description: String::from("Tier 1"),
+        estimated_tokens: 50,
+        content_hash: String::from("abc"),
+        references: Vec::new(),
+        license: None,
+        upstream: None,
+        supported_platforms: Vec::new(),
+    });
+    idx_a.components.push(pa_adapters::DiscoveredComponent {
+        id: String::from("tail-dep"),
+        source_id: String::from("src-a"),
+        plugin_id: None,
+        kind: ComponentKind::Skill,
+        risk_tier: pa_core::RiskTier::Tier0Declarative,
+        relative_path: PathBuf::from(".agents/skills/dup"),
+        description: String::from("Tail"),
+        estimated_tokens: 25,
+        content_hash: String::from("def"),
+        references: Vec::new(),
+        license: None,
+        upstream: None,
+        supported_platforms: Vec::new(),
+    });
+
+    app.prompt_tier1 = true;
+    app.pending_dep_recommendations = Some(crate::state::DependencyRecommendation {
+        root_key: make_selection_key("src-a", "dup"),
+        root_id: String::from("dup"),
+        missing_deps: vec![
+            (
+                make_selection_key("src-a", "tier1-dep"),
+                String::from("tier1-dep"),
+                50,
+            ),
+            (
+                make_selection_key("src-a", "tail-dep"),
+                String::from("tail-dep"),
+                25,
+            ),
+        ],
+        incremental_tokens: 75,
+        projected_total_tokens: 75,
+        budget_limit: 20_000,
+        over_budget: false,
+    });
+
+    let _ = app.update(Message::StageRecommendedDependencies);
+    assert!(matches!(app.overlay, OverlayModal::Tier1Approval(_)));
+    let remaining = app
+        .pending_dep_recommendations
+        .as_ref()
+        .expect("tail-dep should remain queued after pausing at Tier 1 gate");
+    assert_eq!(remaining.missing_deps.len(), 1);
+    assert_eq!(remaining.missing_deps[0].1, "tail-dep");
 }

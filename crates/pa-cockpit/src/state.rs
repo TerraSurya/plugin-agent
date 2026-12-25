@@ -9,10 +9,11 @@ use iced::Task;
 use iced::widget::{Id, operation, text_editor};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, GatewaySavingsPreview, GitSource,
-    MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, UpstreamIndex, adapter_for, build_mcp_gateway_config_patch,
-    collect_component_config_patch, collect_component_emitted_files, estimate_gateway_savings,
-    index_upstream_tree, infer_component_group_label, resolve_head_sha, scan_project_inventory,
-    validate_source_id, xdg_sources_cache_dir,
+    MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID, UpstreamIndex, adapter_for,
+    build_mcp_gateway_config_patch, collect_component_config_patch,
+    collect_component_emitted_files, estimate_gateway_savings, index_upstream_tree,
+    infer_component_group_label, resolve_head_sha, scan_project_inventory, validate_source_id,
+    xdg_sources_cache_dir,
 };
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
@@ -145,6 +146,7 @@ pub enum PendingInspectorNav {
     OpenProjectSettings(usize),
     ConfirmCreateProject,
     ConfirmDeleteProject(usize),
+    DisableSidebarFileEdits,
 }
 
 #[derive(Debug)]
@@ -233,7 +235,10 @@ pub fn entry_collisions<'a>(
 
 /// Checks whether a disk inventory entry has either a collision warning or a local-edit conflict.
 pub fn entry_has_conflict(project: &ProjectEntry, entry: &NativeComponentEntry) -> bool {
-    project.cached_disk_conflicts.contains(&entry.relative_path)
+    project
+        .sync_state_cache
+        .disk_conflicts
+        .contains(&(entry.folder_root.clone(), entry.relative_path.clone()))
         || !entry_collisions(project, entry).is_empty()
 }
 
@@ -279,6 +284,41 @@ pub enum ComponentSyncState {
     Conflict,
 }
 
+/// Derived preview data cached outside Iced's `view()` render loop so rendering
+/// never reads `SKILL.md` / `references/**` or probes the filesystem.
+#[derive(Debug, Clone)]
+pub struct PreviewCache {
+    pub graph_preview: Option<GraphPreview>,
+    pub budget: BudgetSummary,
+    pub breakdown: CategoryBreakdown,
+    pub gateway_savings: GatewaySavingsPreview,
+    pub member_folders: Vec<(PathBuf, MemberFolderKind)>,
+    pub inspected_component_deps: usize,
+    pub revision: u64,
+}
+
+impl Default for PreviewCache {
+    fn default() -> Self {
+        Self {
+            graph_preview: None,
+            budget: summarize_budget(&[], Some(DEFAULT_CONTEXT_LIMIT)),
+            breakdown: CategoryBreakdown::default(),
+            gateway_savings: GatewaySavingsPreview::default(),
+            member_folders: Vec::new(),
+            inspected_component_deps: 0,
+            revision: 0,
+        }
+    }
+}
+
+/// Derived sync status and scoped disk conflict sets cached on each `ProjectEntry`.
+#[derive(Debug, Clone, Default)]
+pub struct SyncStateCache {
+    pub component_sync_states: BTreeMap<String, ComponentSyncState>,
+    pub disk_conflicts: BTreeSet<(PathBuf, String)>,
+    pub present_disk_paths: BTreeSet<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectEntry {
     pub name: String,
@@ -294,6 +334,7 @@ pub struct ProjectEntry {
     pub overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
     pub cached_lockfile: Option<ProjectLockfile>,
     pub cached_disk_conflicts: BTreeSet<String>,
+    pub sync_state_cache: SyncStateCache,
     pub cached_inventory: ProjectInventory,
     pub last_report: Option<InjectionReport>,
     pub last_multi_report: Option<MultiTargetInjectionReport>,
@@ -315,6 +356,7 @@ impl ProjectEntry {
             overlay_hashes: BTreeMap::new(),
             cached_lockfile: None,
             cached_disk_conflicts: BTreeSet::new(),
+            sync_state_cache: SyncStateCache::default(),
             cached_inventory: ProjectInventory::default(),
             last_report: None,
             last_multi_report: None,
@@ -342,6 +384,7 @@ impl ProjectEntry {
             overlay_hashes: p.overlay_hashes,
             cached_lockfile: None,
             cached_disk_conflicts: BTreeSet::new(),
+            sync_state_cache: SyncStateCache::default(),
             cached_inventory: ProjectInventory::default(),
             last_report: None,
             last_multi_report: None,
@@ -351,64 +394,145 @@ impl ProjectEntry {
     }
 
     /// Reloads `.plugin-agent/lock.json` and detects any locally modified emitted files
-    /// or missing/drifted owned config keys on disk.
+    /// or missing/drifted owned config keys on disk across primary and external member folders.
     pub fn refresh_disk_sync_cache(&mut self) {
         let primary_path = config::expand_tilde(self.primary_folder.trim());
+        let member_paths: Vec<PathBuf> = self
+            .member_folders
+            .iter()
+            .map(|m| config::expand_tilde(m.trim()))
+            .collect();
+        let mut roots = vec![(primary_path.clone(), true)];
+        for (_, kind) in classify_member_folders(&primary_path, &member_paths) {
+            if let MemberFolderKind::ExternalTarget { root, .. } = kind
+                && !roots.iter().any(|(r, _)| r == &root)
+            {
+                roots.push((root, false));
+            }
+        }
+
         self.cached_lockfile = load_lockfile(&primary_path).ok();
         self.cached_disk_conflicts.clear();
+        self.sync_state_cache.disk_conflicts.clear();
+        self.sync_state_cache.present_disk_paths.clear();
 
         match self.injection_mode {
             InjectionMode::TeamCommitted => {
-                if let Some(lockfile) = &self.cached_lockfile {
+                for (root, is_primary) in &roots {
+                    let lockfile = if *is_primary {
+                        self.cached_lockfile.as_ref().cloned()
+                    } else {
+                        load_lockfile(root).ok()
+                    };
+                    let Some(lockfile) = lockfile else {
+                        continue;
+                    };
                     for entry in lockfile.entries.values() {
                         for (rel_path, expected_hash) in &entry.emitted_files {
-                            let full = primary_path.join(rel_path);
-                            if let Ok(bytes) = fs::read(&full)
-                                && sha256_hex(&bytes) != *expected_hash
-                            {
-                                self.cached_disk_conflicts.insert(rel_path.clone());
+                            let full = root.join(rel_path);
+                            if full.exists() {
+                                if *is_primary {
+                                    self.sync_state_cache
+                                        .present_disk_paths
+                                        .insert(rel_path.clone());
+                                }
+                                if let Ok(bytes) = fs::read(&full)
+                                    && sha256_hex(&bytes) != *expected_hash
+                                {
+                                    self.sync_state_cache
+                                        .disk_conflicts
+                                        .insert((root.clone(), rel_path.clone()));
+                                    if *is_primary {
+                                        self.cached_disk_conflicts.insert(rel_path.clone());
+                                    }
+                                }
                             }
                         }
                         for (rel_path, owned_keys) in &entry.owned_config_keys {
+                            if *is_primary && root.join(rel_path).exists() {
+                                self.sync_state_cache
+                                    .present_disk_paths
+                                    .insert(rel_path.clone());
+                            }
+                            let mut local_conflicts = BTreeSet::new();
                             check_owned_config_keys_drift(
-                                &primary_path,
+                                root,
                                 rel_path,
                                 owned_keys,
-                                &mut self.cached_disk_conflicts,
+                                &mut local_conflicts,
                             );
+                            for c in local_conflicts {
+                                self.sync_state_cache
+                                    .disk_conflicts
+                                    .insert((root.clone(), c.clone()));
+                                if *is_primary {
+                                    self.cached_disk_conflicts.insert(c);
+                                }
+                            }
                         }
                     }
                 }
             }
             InjectionMode::LocalOverlay => {
-                let target_key = primary_path.to_string_lossy().into_owned();
-                if let Some(hashes) = self.overlay_hashes.get(&target_key) {
-                    let mut grouped_keys: BTreeMap<&str, Vec<OwnedKeyEntry>> = BTreeMap::new();
-                    for (rel_path, expected_hash) in hashes {
-                        if let Some((config_rel, key_path)) = rel_path.split_once('#') {
+                for (root, is_primary) in &roots {
+                    let target_key = root.to_string_lossy().into_owned();
+                    let Some(hashes) = self.overlay_hashes.get(&target_key) else {
+                        continue;
+                    };
+                    let mut grouped_keys: BTreeMap<String, Vec<OwnedKeyEntry>> = BTreeMap::new();
+                    for (raw_key, expected_hash) in hashes {
+                        let decoded =
+                            decode_overlay_config_key(raw_key).or_else(|| raw_key.split_once('#'));
+                        if let Some((config_rel, key_path)) = decoded {
+                            if *is_primary && root.join(config_rel).exists() {
+                                self.sync_state_cache
+                                    .present_disk_paths
+                                    .insert(config_rel.to_string());
+                            }
                             grouped_keys
-                                .entry(config_rel)
+                                .entry(config_rel.to_string())
                                 .or_default()
                                 .push(OwnedKeyEntry {
                                     key_path: key_path.to_string(),
                                     value_hash: expected_hash.clone(),
                                 });
                         } else {
-                            let full = primary_path.join(rel_path);
-                            if let Ok(bytes) = fs::read(&full)
-                                && sha256_hex(&bytes) != *expected_hash
-                            {
-                                self.cached_disk_conflicts.insert(rel_path.clone());
+                            let full = root.join(raw_key);
+                            if full.exists() {
+                                if *is_primary {
+                                    self.sync_state_cache
+                                        .present_disk_paths
+                                        .insert(raw_key.clone());
+                                }
+                                if let Ok(bytes) = fs::read(&full)
+                                    && sha256_hex(&bytes) != *expected_hash
+                                {
+                                    self.sync_state_cache
+                                        .disk_conflicts
+                                        .insert((root.clone(), raw_key.clone()));
+                                    if *is_primary {
+                                        self.cached_disk_conflicts.insert(raw_key.clone());
+                                    }
+                                }
                             }
                         }
                     }
                     for (config_rel, owned_keys) in grouped_keys {
+                        let mut local_conflicts = BTreeSet::new();
                         check_owned_config_keys_drift(
-                            &primary_path,
-                            config_rel,
+                            root,
+                            &config_rel,
                             &owned_keys,
-                            &mut self.cached_disk_conflicts,
+                            &mut local_conflicts,
                         );
+                        for c in local_conflicts {
+                            self.sync_state_cache
+                                .disk_conflicts
+                                .insert((root.clone(), c.clone()));
+                            if *is_primary {
+                                self.cached_disk_conflicts.insert(c);
+                            }
+                        }
                     }
                 }
             }
@@ -515,14 +639,24 @@ pub enum Message {
         key: String,
         detach: bool,
     },
-    DetachStandaloneSkill(String),
-    RemoveStandaloneSkill(String),
+    DetachStandaloneSkill {
+        id: String,
+        source_id: String,
+    },
+    RemoveStandaloneSkill {
+        id: String,
+        source_id: String,
+    },
     SourcePathChanged(String),
     ReloadSource,
-    SourcesReloaded(SourceReloadOutcome),
+    SourcesReloaded {
+        generation: u64,
+        outcome: SourceReloadOutcome,
+    },
     FetchGitSource(String),
     GitSourceFetched {
         source_id: String,
+        generation: u64,
         result: Result<(UpstreamIndex, String, PathBuf), String>,
     },
     ToggleSourceEnabled(String),
@@ -655,6 +789,11 @@ pub struct Cockpit {
     pub standalone_skills: Vec<StandaloneSkillRecord>,
     pub source_indices: BTreeMap<String, UpstreamIndex>,
     pub source_roots: BTreeMap<String, PathBuf>,
+    pub preview_cache: PreviewCache,
+    pub reload_generation: u64,
+    pub in_flight_git_fetches: BTreeSet<String>,
+    pub next_git_fetch_gen: u64,
+    pub git_fetch_generations: BTreeMap<String, u64>,
     pub new_source_id: String,
     pub new_source_location: String,
     pub new_source_git_ref: String,
@@ -887,6 +1026,11 @@ impl Cockpit {
             standalone_skills,
             source_indices: BTreeMap::new(),
             source_roots: BTreeMap::new(),
+            preview_cache: PreviewCache::default(),
+            reload_generation: 0,
+            in_flight_git_fetches: BTreeSet::new(),
+            next_git_fetch_gen: 0,
+            git_fetch_generations: BTreeMap::new(),
             new_source_id: String::new(),
             new_source_location: String::new(),
             new_source_git_ref: String::new(),
@@ -933,6 +1077,7 @@ impl Cockpit {
         if !app.projects.is_empty() {
             app.refresh_active_project_inventory();
         }
+        app.refresh_derived_caches();
         if let Some(err) = config_load_error {
             app.set_status(
                 format!(
@@ -1024,6 +1169,8 @@ impl Cockpit {
 
     /// Computes whether a component is `NotSelected`, `Staged`, `Synced`, or `Conflict`
     /// relative to the given project's lockfile / overlay hashes and latest sync report.
+    /// Strictly in-memory (zero filesystem syscalls); relies on `refresh_disk_sync_cache()`.
+    #[cfg(test)]
     pub fn component_sync_state(
         &self,
         project: &ProjectEntry,
@@ -1031,41 +1178,82 @@ impl Cockpit {
         comp_id: &str,
         kind: Option<ComponentKind>,
     ) -> ComponentSyncState {
+        let colliding = if self.namespace_colliding_slugs {
+            self.active_cross_source_collisions()
+                .into_iter()
+                .map(|c| (c.kind, c.slug))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        self.component_sync_state_with_collisions(project, source_id, comp_id, kind, &colliding)
+    }
+
+    fn component_sync_state_with_collisions(
+        &self,
+        project: &ProjectEntry,
+        source_id: &str,
+        comp_id: &str,
+        kind: Option<ComponentKind>,
+        colliding_pairs: &BTreeSet<(ComponentKind, String)>,
+    ) -> ComponentSyncState {
         if !is_component_selected(project, source_id, comp_id) {
             return ComponentSyncState::NotSelected;
         }
 
+        let is_gateway_skill = project.injection_strategy == InjectionStrategy::McpGateway
+            && kind == Some(ComponentKind::Skill);
+        let is_colliding =
+            kind.is_some_and(|k| colliding_pairs.contains(&(k, comp_id.to_string())));
+        let effective_slug = if self.namespace_colliding_slugs && !is_gateway_skill {
+            resolve_effective_slug(
+                source_id,
+                comp_id,
+                is_colliding,
+                SlugCollisionStrategy::PrefixWithSourceId,
+            )
+        } else {
+            comp_id.to_string()
+        };
+
         let primary_path = config::expand_tilde(project.primary_folder.trim());
         let adapter = adapter_for(project.target_platform);
-        let expected_config_rel = kind
-            .and_then(|k| adapter.config_target_for(&primary_path, k))
-            .map(|(p, _)| p.to_string_lossy().replace('\\', "/"));
-        let expected_rel = kind
-            .and_then(|k| adapter.target_path_for(Path::new(""), k, comp_id))
-            .map(|p| p.to_string_lossy().replace('\\', "/"));
+        let expected_config_rel = if is_gateway_skill {
+            adapter
+                .config_target_for(&primary_path, ComponentKind::McpServer)
+                .map(|(p, _)| p.to_string_lossy().replace('\\', "/"))
+        } else {
+            kind.and_then(|k| adapter.config_target_for(&primary_path, k))
+                .map(|(p, _)| p.to_string_lossy().replace('\\', "/"))
+        };
+        let expected_rel = if is_gateway_skill {
+            None
+        } else {
+            kind.and_then(|k| adapter.target_path_for(Path::new(""), k, &effective_slug))
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        };
 
         if let Some(multi) = &project.last_multi_report
             && let Some(rel) = expected_rel.as_deref().or(expected_config_rel.as_deref())
         {
             let is_config_patch = expected_rel.is_none() && expected_config_rel.is_some();
             let key_prefix = format!("{rel}#");
+            let match_key = |path: &str| {
+                if is_gateway_skill {
+                    path.starts_with(key_prefix.as_str()) && path.contains(MCP_GATEWAY_SERVER_ID)
+                } else {
+                    path == rel || (is_config_patch && path.starts_with(key_prefix.as_str()))
+                }
+            };
             let mut saw_conflict = false;
             let mut saw_staged = false;
             let mut saw_synced = false;
             for target in &multi.targets {
-                if target
-                    .report
-                    .skipped_conflicts
-                    .iter()
-                    .any(|p| p == rel || (is_config_patch && p.starts_with(key_prefix.as_str())))
-                {
+                if target.report.skipped_conflicts.iter().any(|p| match_key(p)) {
                     saw_conflict = true;
                 }
                 for change in &target.report.plan.changes {
-                    let matches_change = change.relative_path == rel
-                        || (is_config_patch
-                            && change.relative_path.starts_with(key_prefix.as_str()));
-                    if !matches_change {
+                    if !match_key(&change.relative_path) {
                         continue;
                     }
                     match change.action {
@@ -1102,11 +1290,13 @@ impl Cockpit {
         }
         if let Some(rel) = expected_config_rel.as_deref() {
             let key_prefix = format!("{rel}#");
-            if project
-                .cached_disk_conflicts
-                .iter()
-                .any(|c| c == rel || c.starts_with(key_prefix.as_str()))
-            {
+            if project.cached_disk_conflicts.iter().any(|c| {
+                if is_gateway_skill {
+                    c.starts_with(key_prefix.as_str()) && c.contains(MCP_GATEWAY_SERVER_ID)
+                } else {
+                    c == rel || c.starts_with(key_prefix.as_str())
+                }
+            }) {
                 return ComponentSyncState::Conflict;
             }
         }
@@ -1115,7 +1305,12 @@ impl Cockpit {
             InjectionMode::TeamCommitted => {
                 if let Some(lockfile) = &project.cached_lockfile {
                     for entry in lockfile.entries.values() {
-                        if entry.component_id != comp_id || entry.source_id != source_id {
+                        let matches_entry = if is_gateway_skill {
+                            entry.component_id == MCP_GATEWAY_SERVER_ID
+                        } else {
+                            entry.component_id == effective_slug && entry.source_id == source_id
+                        };
+                        if !matches_entry {
                             continue;
                         }
                         if let Some(rel) = expected_config_rel.as_deref() {
@@ -1129,7 +1324,8 @@ impl Cockpit {
                                 }) {
                                     return ComponentSyncState::Conflict;
                                 }
-                                return if primary_path.join(rel).exists() {
+                                return if project.sync_state_cache.present_disk_paths.contains(rel)
+                                {
                                     ComponentSyncState::Synced
                                 } else {
                                     ComponentSyncState::Staged
@@ -1153,7 +1349,7 @@ impl Cockpit {
                             && entry
                                 .emitted_files
                                 .keys()
-                                .all(|k| primary_path.join(k).exists());
+                                .all(|k| project.sync_state_cache.present_disk_paths.contains(k));
                         return if all_present {
                             ComponentSyncState::Synced
                         } else {
@@ -1170,16 +1366,27 @@ impl Cockpit {
                         .overlay_hashes
                         .get(&target_key)
                         .is_some_and(|m| m.contains_key(rel))
-                    && primary_path.join(rel).exists()
+                    && project.sync_state_cache.present_disk_paths.contains(rel)
                 {
                     return ComponentSyncState::Synced;
                 }
                 if let Some(rel) = expected_config_rel.as_deref() {
-                    let key_prefix = format!("{rel}#");
-                    if project.overlay_hashes.get(&target_key).is_some_and(|m| {
-                        m.keys()
-                            .any(|k| k == rel || k.starts_with(key_prefix.as_str()))
-                    }) && primary_path.join(rel).exists()
+                    let has_overlay_key =
+                        project.overlay_hashes.get(&target_key).is_some_and(|m| {
+                            m.keys().any(|raw| {
+                                if raw == rel && !is_gateway_skill {
+                                    return true;
+                                }
+                                decode_overlay_config_key(raw)
+                                    .or_else(|| raw.split_once('#'))
+                                    .is_some_and(|(r, kp)| {
+                                        r == rel
+                                            && (!is_gateway_skill
+                                                || kp.contains(MCP_GATEWAY_SERVER_ID))
+                                    })
+                            })
+                        });
+                    if has_overlay_key && project.sync_state_cache.present_disk_paths.contains(rel)
                     {
                         return ComponentSyncState::Synced;
                     }
@@ -1189,10 +1396,59 @@ impl Cockpit {
         }
     }
 
+    /// Zero-I/O cached lookup for `views.rs`.
+    pub fn cached_component_sync_state(
+        &self,
+        project: &ProjectEntry,
+        source_id: &str,
+        comp_id: &str,
+    ) -> ComponentSyncState {
+        if !is_component_selected(project, source_id, comp_id) {
+            return ComponentSyncState::NotSelected;
+        }
+        let key = make_selection_key(source_id, comp_id);
+        project
+            .sync_state_cache
+            .component_sync_states
+            .get(&key)
+            .copied()
+            .unwrap_or(ComponentSyncState::Staged)
+    }
+
+    /// Zero-I/O staged/conflict counts from `SyncStateCache` for `views.rs`.
+    pub fn cached_project_staged_and_conflict_counts(
+        &self,
+        project: &ProjectEntry,
+    ) -> (usize, usize) {
+        let mut staged = 0usize;
+        let mut conflicts = 0usize;
+        for state in project.sync_state_cache.component_sync_states.values() {
+            match state {
+                ComponentSyncState::Staged => staged += 1,
+                ComponentSyncState::Conflict => conflicts += 1,
+                ComponentSyncState::Synced | ComponentSyncState::NotSelected => {}
+            }
+        }
+        if project.sync_state_cache.component_sync_states.is_empty()
+            && !project.selected_ids.is_empty()
+        {
+            return self.project_staged_and_conflict_counts(project);
+        }
+        (staged, conflicts)
+    }
+
     /// Counts how many selected components in `project` are still `Staged` or `Conflict`.
     pub fn project_staged_and_conflict_counts(&self, project: &ProjectEntry) -> (usize, usize) {
         let mut staged = 0usize;
         let mut conflicts = 0usize;
+        let colliding = if self.namespace_colliding_slugs {
+            self.active_cross_source_collisions()
+                .into_iter()
+                .map(|c| (c.kind, c.slug))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for id in &project.selected_ids {
             let resolved = self.resolve_component(id);
             let (source_id, comp_id, kind) = if let Some((_, _, _, c)) = resolved {
@@ -1202,13 +1458,98 @@ impl Cockpit {
             } else {
                 ("", id.as_str(), None)
             };
-            match self.component_sync_state(project, source_id, comp_id, kind) {
+            match self
+                .component_sync_state_with_collisions(project, source_id, comp_id, kind, &colliding)
+            {
                 ComponentSyncState::Staged => staged += 1,
                 ComponentSyncState::Conflict => conflicts += 1,
                 ComponentSyncState::Synced | ComponentSyncState::NotSelected => {}
             }
         }
         (staged, conflicts)
+    }
+
+    /// Recomputes `preview_cache` and active project `sync_state_cache.component_sync_states`
+    /// so Iced's `view()` performs zero filesystem I/O.
+    pub fn refresh_derived_caches(&mut self) {
+        let member_folders = if let Some(project) = self.active_project() {
+            let primary_path = config::expand_tilde(project.primary_folder.trim());
+            let member_paths: Vec<PathBuf> = project
+                .member_folders
+                .iter()
+                .map(|m| config::expand_tilde(m.trim()))
+                .collect();
+            classify_member_folders(&primary_path, &member_paths)
+        } else {
+            Vec::new()
+        };
+        let (graph_preview, budget, breakdown) = self.compute_preview();
+        let gateway_savings = self.active_gateway_savings_preview();
+        let inspected_component_deps = self.compute_inspected_component_deps();
+
+        self.preview_cache = PreviewCache {
+            graph_preview,
+            budget,
+            breakdown,
+            gateway_savings,
+            member_folders,
+            inspected_component_deps,
+            revision: self.preview_cache.revision.wrapping_add(1),
+        };
+
+        if let Some(project_snapshot) = self.active_project().cloned() {
+            let colliding = if self.namespace_colliding_slugs {
+                self.active_cross_source_collisions()
+                    .into_iter()
+                    .map(|c| (c.kind, c.slug))
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            let mut states = BTreeMap::new();
+            for id in &project_snapshot.selected_ids {
+                let resolved = self.resolve_component(id);
+                let (source_id, comp_id, kind) = if let Some((_, _, _, c)) = resolved {
+                    (c.source_id.as_str(), c.id.as_str(), Some(c.kind))
+                } else if let Some((src, cid)) = id.split_once("::") {
+                    (src, cid, None)
+                } else {
+                    ("", id.as_str(), None)
+                };
+                let state = self.component_sync_state_with_collisions(
+                    &project_snapshot,
+                    source_id,
+                    comp_id,
+                    kind,
+                    &colliding,
+                );
+                states.insert(make_selection_key(source_id, comp_id), state);
+            }
+            if let Some(p) = self.active_project_mut() {
+                p.sync_state_cache.component_sync_states = states;
+            }
+        }
+    }
+
+    fn compute_inspected_component_deps(&self) -> usize {
+        let Some(InspectedTarget::Catalog(key)) = &self.inspected_id else {
+            return 0;
+        };
+        let Some((_, _, idx, comp)) = self.resolve_component(key) else {
+            return 0;
+        };
+        if comp.kind != ComponentKind::Skill {
+            return 0;
+        }
+        let graph = idx.to_skill_graph();
+        graph
+            .preview_selection(std::slice::from_ref(&comp.id))
+            .map(|p| p.transitive_additions.len())
+            .unwrap_or(0)
+    }
+
+    fn refresh_inspected_deps_cache(&mut self) {
+        self.preview_cache.inspected_component_deps = self.compute_inspected_component_deps();
     }
 
     pub fn resolve_inspected_inventory(&self) -> Option<&NativeComponentEntry> {
@@ -1251,11 +1592,15 @@ impl Cockpit {
 
         let adapter = adapter_for(project.target_platform);
         let (_, target_keys) = self.resolve_selected_with_deps(project);
+        let use_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
         let mut desired = Vec::new();
         for key in &target_keys {
             let Some((_, _, _, comp)) = self.resolve_component(key) else {
                 continue;
             };
+            if use_gateway && comp.kind == ComponentKind::Skill {
+                continue;
+            }
             let Some(rel) = adapter
                 .target_path_for(Path::new(""), comp.kind, &comp.id)
                 .or_else(|| {
@@ -1296,6 +1641,9 @@ impl Cockpit {
         .unwrap_or_default();
         if let Some(p) = self.projects.get_mut(idx) {
             p.cached_inventory = inventory;
+        }
+        if idx == self.active_project_idx {
+            self.refresh_derived_caches();
         }
     }
 
@@ -1443,7 +1791,10 @@ impl Cockpit {
         source_id: &str,
         result: Result<(UpstreamIndex, String, PathBuf), String>,
     ) {
-        self.busy_task = None;
+        self.in_flight_git_fetches.remove(source_id);
+        if self.in_flight_git_fetches.is_empty() {
+            self.busy_task = None;
+        }
         match result {
             Ok((idx, sha, checkout_dir)) => {
                 let count = idx.components.len();
@@ -1455,6 +1806,9 @@ impl Cockpit {
                 self.source_roots
                     .insert(source_id.to_string(), checkout_dir);
                 self.source_indices.insert(source_id.to_string(), idx);
+                self.reload_generation = self.reload_generation.wrapping_add(1);
+                self.refresh_active_project_inventory();
+                self.refresh_derived_caches();
                 self.persist();
                 self.set_status(
                     format!("Fetched '{source_id}' @ {short_sha} ({count} item(s))"),
@@ -1667,11 +2021,12 @@ impl Cockpit {
     /// Defaults to `ComponentOrigin::PinnedUpstream`; when `detach` is true, copies the
     /// component file(s) locally and records `ComponentOrigin::DetachedLocal`.
     pub fn save_standalone_skill(&mut self, key: &str, detach: bool) {
-        let Some((src_id, comp_id, plugin_id, commit_sha, src_path)) =
+        let Some((src_id, comp_id, comp_kind, plugin_id, commit_sha, src_path)) =
             self.resolve_component(key).map(|(_, root, idx, comp)| {
                 (
                     comp.source_id.clone(),
                     comp.id.clone(),
+                    comp.kind,
                     comp.plugin_id.clone(),
                     idx.commit_sha.clone(),
                     root.join(&comp.relative_path),
@@ -1696,7 +2051,30 @@ impl Cockpit {
                 self.set_status("No config directory available for detached copy.", true);
                 return;
             };
-            match copy_component_detached(&src_path, &base_dir.join(&comp_id)) {
+            let is_single_normal = |seg: &str| {
+                let mut comps = Path::new(seg).components();
+                matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+            };
+            if !is_single_normal(&src_id) || !is_single_normal(&comp_id) {
+                self.set_status(
+                    format!("Refusing to detach unsafe identifier '{src_id}::{comp_id}'."),
+                    true,
+                );
+                return;
+            }
+            let copy_src = if comp_kind == ComponentKind::Skill
+                && src_path.is_file()
+                && src_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("SKILL.md"))
+            {
+                src_path.parent().unwrap_or(src_path.as_path())
+            } else {
+                src_path.as_path()
+            };
+            let dest_dir = base_dir.join(&src_id).join(&comp_id);
+            match copy_component_detached(copy_src, &dest_dir) {
                 Ok(dest) => (
                     pinned_origin.detach(&comp_id),
                     Some(dest.to_string_lossy().into_owned()),
@@ -1736,8 +2114,12 @@ impl Cockpit {
     }
 
     /// Converts an existing pinned standalone skill record into a detached local copy.
-    pub fn detach_standalone_skill(&mut self, id: &str) {
-        let Some(idx) = self.standalone_skills.iter().position(|r| r.id == id) else {
+    pub fn detach_standalone_skill(&mut self, id: &str, source_id: &str) {
+        let Some(idx) = self
+            .standalone_skills
+            .iter()
+            .position(|r| r.id == id && r.source_id == source_id)
+        else {
             return;
         };
         if self.standalone_skills[idx].origin.is_detached() {
@@ -2132,11 +2514,11 @@ impl Cockpit {
         let has_existing_overlays = project.overlay_hashes.values().any(|m| !m.is_empty());
 
         if project.selected_ids.is_empty() && !has_existing_lock_entries && !has_existing_overlays {
-            self.status_message = String::from("Select at least one skill/rule in Plugins first.");
+            self.set_status("Select at least one skill/rule in Plugins first.", true);
             return;
         }
         if !project.selected_ids.is_empty() && self.source_indices.is_empty() {
-            self.status_message = String::from("Load a valid source directory before syncing.");
+            self.set_status("Load a valid source directory before syncing.", true);
             return;
         }
 
@@ -2178,11 +2560,14 @@ impl Cockpit {
                 continue;
             };
             if let Some(reason) = adapter.unsupported_reason(comp.kind) {
-                self.status_message = format!(
-                    "Cannot sync: '{}' ({:?}) is unsupported on {}: {reason}",
-                    comp.id,
-                    comp.kind,
-                    project.target_platform.as_str()
+                self.set_status(
+                    format!(
+                        "Cannot sync: '{}' ({:?}) is unsupported on {}: {reason}",
+                        comp.id,
+                        comp.kind,
+                        project.target_platform.as_str()
+                    ),
+                    true,
                 );
                 return;
             }
@@ -2211,8 +2596,10 @@ impl Cockpit {
                     }
                     Ok(None) => {}
                     Err(err) => {
-                        self.status_message =
-                            format!("Failed collecting '{}': {err}", effective_slug);
+                        self.set_status(
+                            format!("Failed collecting '{}': {err}", effective_slug),
+                            true,
+                        );
                         return;
                     }
                 }
@@ -2227,8 +2614,10 @@ impl Cockpit {
                 ) {
                     Ok(files) => files,
                     Err(err) => {
-                        self.status_message =
-                            format!("Failed collecting '{}': {err}", effective_slug);
+                        self.set_status(
+                            format!("Failed collecting '{}': {err}", effective_slug),
+                            true,
+                        );
                         return;
                     }
                 };
@@ -2355,6 +2744,13 @@ impl Cockpit {
 
                 if let Some(p) = self.active_project_mut() {
                     if !dry_run {
+                        let active_target_keys: BTreeSet<String> = multi_report
+                            .targets
+                            .iter()
+                            .map(|t| t.target_root.to_string_lossy().into_owned())
+                            .collect();
+                        p.overlay_hashes
+                            .retain(|k, _| active_target_keys.contains(k));
                         for target_res in &multi_report.targets {
                             let target_key = target_res.target_root.to_string_lossy().into_owned();
                             let prev_for_target = p.overlay_hashes.get(&target_key);
@@ -2555,6 +2951,7 @@ impl Cockpit {
         self.inspected_id = None;
         self.inspected_file = None;
         self.pending_inspector_nav = None;
+        self.preview_cache.inspected_component_deps = 0;
     }
 
     fn open_inspected_target(&mut self, target: InspectedTarget) {
@@ -2562,6 +2959,7 @@ impl Cockpit {
         self.right_sidebar_open = true;
         self.pending_inspector_nav = None;
         self.load_inspected_file_for_target(&target);
+        self.refresh_inspected_deps_cache();
     }
 
     fn switch_active_project_state(&mut self, idx: usize) {
@@ -2570,6 +2968,7 @@ impl Cockpit {
         }
         if self.active_project_idx != idx {
             self.inventory_folder_filter = None;
+            self.pending_dep_recommendations = None;
             self.clear_inspector();
         }
         self.active_project_idx = idx;
@@ -2620,7 +3019,7 @@ impl Cockpit {
             self.clear_inspector();
             self.refresh_active_project_inventory();
             self.view = MainView::ProjectOverview;
-            self.status_message = format!("Created project '{name}'");
+            self.set_status(format!("Created project '{name}'"), false);
             self.persist();
         }
         self.overlay = OverlayModal::None;
@@ -2701,6 +3100,21 @@ impl Cockpit {
             PendingInspectorNav::ConfirmDeleteProject(idx) => {
                 self.delete_project_at(idx);
             }
+            PendingInspectorNav::DisableSidebarFileEdits => {
+                self.pending_inspector_nav = None;
+                self.allow_sidebar_file_edits = false;
+                if let Some(path) = self.inspected_file.as_ref().map(|f| f.path.clone()) {
+                    let (editable, reason) = self.authorize_file_edit(&path);
+                    if let Some(f) = self.inspected_file.as_mut() {
+                        f.editable = editable;
+                        f.read_only_reason = reason;
+                        if !editable {
+                            f.edit_mode = false;
+                        }
+                    }
+                }
+                self.persist();
+            }
         }
     }
 
@@ -2733,12 +3147,16 @@ impl Cockpit {
                     }
                 })
                 .collect();
-            if self.active_project_idx >= self.projects.len() && !self.projects.is_empty() {
+            if idx < self.active_project_idx {
+                self.active_project_idx -= 1;
+            } else if self.active_project_idx >= self.projects.len() && !self.projects.is_empty() {
                 self.active_project_idx = self.projects.len() - 1;
             }
+            self.pending_dep_recommendations = None;
             if self.projects.is_empty() {
                 self.active_project_idx = 0;
                 self.view = MainView::PluginsCatalog;
+                self.refresh_derived_caches();
             } else {
                 if let Some(p) = self.active_project_mut() {
                     p.refresh_disk_sync_cache();
@@ -2748,9 +3166,12 @@ impl Cockpit {
             self.inventory_folder_filter = None;
             self.sync_project_budget_input();
             self.clear_inspector();
-            self.status_message = format!(
-                "Removed '{}' from Cockpit (disk files untouched)",
-                removed.name
+            self.set_status(
+                format!(
+                    "Removed '{}' from Cockpit (disk files untouched)",
+                    removed.name
+                ),
+                false,
             );
         }
         self.overlay = OverlayModal::None;
@@ -3081,6 +3502,9 @@ impl Cockpit {
             }
         }
 
+        #[cfg(unix)]
+        let orig_perms = fs::metadata(&path).ok().map(|m| m.permissions());
+
         let tmp_name = format!(
             "{}.{}.tmp",
             path.file_name()
@@ -3093,6 +3517,10 @@ impl Cockpit {
             let _ = fs::remove_file(&tmp_path);
             self.set_status(format!("Failed writing temp file: {err}"), true);
             return false;
+        }
+        #[cfg(unix)]
+        if let Some(perms) = orig_perms {
+            let _ = fs::set_permissions(&tmp_path, perms);
         }
         if let Err(err) = fs::rename(&tmp_path, &path) {
             let _ = fs::remove_file(&tmp_path);
@@ -3110,6 +3538,7 @@ impl Cockpit {
             f.token_count = compute_inspected_tokens(&text, is_skill_md);
         }
 
+        self.invalidate_active_reports();
         if let Some(p) = self.active_project_mut() {
             p.refresh_disk_sync_cache();
         }
@@ -3341,10 +3770,14 @@ impl Cockpit {
                     self.overlay = OverlayModal::None;
                 }
                 self.navigate_to(MainView::DiffAndSync);
-                if self
-                    .active_project()
-                    .is_some_and(|p| !p.selected_ids.is_empty())
-                {
+                let should_preview = self.active_project().is_some_and(|p| {
+                    !p.selected_ids.is_empty()
+                        || p.cached_lockfile
+                            .as_ref()
+                            .is_some_and(|l| !l.entries.is_empty())
+                        || p.overlay_hashes.values().any(|m| !m.is_empty())
+                });
+                if should_preview {
                     self.run_injection(true);
                 }
             }
@@ -3412,10 +3845,16 @@ impl Cockpit {
                 }
             }
             Message::ToggleSidebar => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
                 self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.persist();
             }
             Message::ToggleRightSidebar => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
                 if self.right_sidebar_open {
                     if self.guard_dirty_editor(PendingInspectorNav::CloseRightSidebar) {
                         return Task::none();
@@ -3482,7 +3921,8 @@ impl Cockpit {
                 if let Some(p) = self.projects.get_mut(idx) {
                     p.pinned = !p.pinned;
                     let state = if p.pinned { "Pinned" } else { "Unpinned" };
-                    self.status_message = format!("{state} project '{}'", p.name);
+                    let name = p.name.clone();
+                    self.set_status(format!("{state} project '{name}'"), false);
                 }
                 if matches!(self.overlay, OverlayModal::ProjectContextMenu(_)) {
                     self.overlay = OverlayModal::None;
@@ -3490,21 +3930,26 @@ impl Cockpit {
                 self.persist();
             }
             Message::CopyProjectName(idx) => {
-                if let Some(p) = self.projects.get(idx) {
-                    if copy_to_clipboard(&p.name) {
-                        self.status_message = format!("Copied project name '{}'", p.name);
-                    } else {
-                        self.status_message =
-                            format!("Clipboard unavailable — failed to copy '{}'", p.name);
-                    }
-                }
                 self.overlay = OverlayModal::None;
+                if let Some(name) = self.projects.get(idx).map(|p| p.name.clone()) {
+                    self.set_status(format!("Copied project name '{name}'"), false);
+                    return iced::clipboard::write(name);
+                }
             }
             Message::OpenFileManager(idx) => {
                 if let Some(p) = self.projects.get(idx) {
                     let path = config::expand_tilde(p.primary_folder.trim());
-                    let _ = Command::new("xdg-open").arg(&path).spawn();
-                    self.status_message = format!("Opening {} in file manager", path.display());
+                    if open_in_file_manager(&path) {
+                        self.set_status(
+                            format!("Opening {} in file manager", path.display()),
+                            false,
+                        );
+                    } else {
+                        self.set_status(
+                            format!("Failed to open {} in file manager", path.display()),
+                            true,
+                        );
+                    }
                 }
                 self.overlay = OverlayModal::None;
             }
@@ -3650,15 +4095,19 @@ impl Cockpit {
             Message::SaveStandaloneSkill { key, detach } => {
                 self.save_standalone_skill(&key, detach);
             }
-            Message::DetachStandaloneSkill(id) => {
-                self.detach_standalone_skill(&id);
+            Message::DetachStandaloneSkill { id, source_id } => {
+                self.detach_standalone_skill(&id, &source_id);
             }
-            Message::RemoveStandaloneSkill(id) => {
+            Message::RemoveStandaloneSkill { id, source_id } => {
                 let before = self.standalone_skills.len();
-                self.standalone_skills.retain(|r| r.id != id);
+                self.standalone_skills
+                    .retain(|r| !(r.id == id && r.source_id == source_id));
                 if self.standalone_skills.len() != before {
                     self.persist();
-                    self.set_status(format!("Removed standalone skill '{id}'"), false);
+                    self.set_status(
+                        format!("Removed standalone skill '{source_id}::{id}'"),
+                        false,
+                    );
                 }
             }
             Message::SourcePathChanged(v) => {
@@ -3674,27 +4123,48 @@ impl Cockpit {
                 self.persist();
                 let sources = self.sources.clone();
                 let cache_root = self.cache_root.clone();
+                self.reload_generation = self.reload_generation.wrapping_add(1);
+                let generation = self.reload_generation;
                 self.busy_task = Some(String::from("Scanning sources..."));
                 self.set_status("Scanning configured sources...", false);
                 return spawn_blocking_task(
                     move || scan_sources_offline(&sources, cache_root.as_deref()),
-                    |opt| match opt {
-                        Some(outcome) => Message::SourcesReloaded(outcome),
-                        None => Message::SourcesReloaded(SourceReloadOutcome {
-                            indices: BTreeMap::new(),
-                            roots: BTreeMap::new(),
-                            pinned_shas: BTreeMap::new(),
-                            total_items: 0,
-                            loaded_sources: 0,
-                        }),
+                    move |opt| match opt {
+                        Some(outcome) => Message::SourcesReloaded {
+                            generation,
+                            outcome,
+                        },
+                        None => Message::SourcesReloaded {
+                            generation,
+                            outcome: SourceReloadOutcome {
+                                indices: BTreeMap::new(),
+                                roots: BTreeMap::new(),
+                                pinned_shas: BTreeMap::new(),
+                                total_items: 0,
+                                loaded_sources: 0,
+                            },
+                        },
                     },
                 );
             }
-            Message::SourcesReloaded(outcome) => {
+            Message::SourcesReloaded {
+                generation,
+                outcome,
+            } => {
+                if generation != self.reload_generation {
+                    return Task::none();
+                }
                 self.apply_reload_outcome(outcome);
                 self.persist();
             }
             Message::FetchGitSource(source_id) => {
+                if self.in_flight_git_fetches.contains(&source_id) {
+                    self.set_status(
+                        format!("Already fetching Git source '{source_id}'..."),
+                        false,
+                    );
+                    return Task::none();
+                }
                 let cache_root = match &self.cache_root {
                     Some(root) => Ok(root.clone()),
                     None => xdg_sources_cache_dir(),
@@ -3723,33 +4193,62 @@ impl Cockpit {
                     self.set_status(format!("Git source '{source_id}' not found."), true);
                     return Task::none();
                 };
+                self.next_git_fetch_gen = self.next_git_fetch_gen.wrapping_add(1);
+                let generation = self.next_git_fetch_gen;
+                self.in_flight_git_fetches.insert(source_id.clone());
+                self.git_fetch_generations
+                    .insert(source_id.clone(), generation);
                 self.busy_task = Some(format!("Fetching '{source_id}'..."));
                 self.set_status(format!("Fetching Git source '{source_id}'..."), false);
+                let task_source_id = source_id.clone();
                 return spawn_blocking_task(
                     move || {
-                        let res =
-                            fetch_git_source_blocking(&source_id, &location, &git_ref, &cache_root);
-                        (source_id, res)
+                        let res = fetch_git_source_blocking(
+                            &task_source_id,
+                            &location,
+                            &git_ref,
+                            &cache_root,
+                        );
+                        (task_source_id, res)
                     },
                     move |opt| match opt {
                         Some((id, result)) => Message::GitSourceFetched {
                             source_id: id,
+                            generation,
                             result,
                         },
                         None => Message::GitSourceFetched {
-                            source_id: String::new(),
+                            source_id,
+                            generation,
                             result: Err(String::from("Background Git fetch task interrupted.")),
                         },
                     },
                 );
             }
-            Message::GitSourceFetched { source_id, result } => {
+            Message::GitSourceFetched {
+                source_id,
+                generation,
+                result,
+            } => {
+                if self.git_fetch_generations.get(&source_id).copied() != Some(generation) {
+                    return Task::none();
+                }
+                if !self.sources.iter().any(|s| s.id == source_id && s.enabled) {
+                    self.in_flight_git_fetches.remove(&source_id);
+                    if self.in_flight_git_fetches.is_empty() {
+                        self.busy_task = None;
+                    }
+                    return Task::none();
+                }
                 self.apply_git_fetch_result(&source_id, result);
             }
             Message::ToggleSourceEnabled(source_id) => {
                 if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
                     src.enabled = !src.enabled;
                 }
+                self.reload_generation = self.reload_generation.wrapping_add(1);
+                self.git_fetch_generations.remove(&source_id);
+                self.in_flight_git_fetches.remove(&source_id);
                 self.reload_all_sources();
                 self.persist();
             }
@@ -3760,6 +4259,9 @@ impl Cockpit {
                     if self.source_filter.as_deref() == Some(source_id.as_str()) {
                         self.source_filter = None;
                     }
+                    self.reload_generation = self.reload_generation.wrapping_add(1);
+                    self.git_fetch_generations.remove(&source_id);
+                    self.in_flight_git_fetches.remove(&source_id);
                     self.reload_all_sources();
                     self.persist();
                 }
@@ -3772,15 +4274,15 @@ impl Cockpit {
                 let id = self.new_source_id.trim().to_string();
                 let location = self.new_source_location.trim().to_string();
                 if let Err(err) = validate_source_id(&id) {
-                    self.status_message = format!("Invalid source ID '{id}': {err}");
+                    self.set_status(format!("Invalid source ID '{id}': {err}"), true);
                     return Task::none();
                 }
                 if self.sources.iter().any(|s| s.id == id) {
-                    self.status_message = format!("Source ID '{id}' already exists.");
+                    self.set_status(format!("Source ID '{id}' already exists."), true);
                     return Task::none();
                 }
                 if location.is_empty() {
-                    self.status_message = String::from("Enter a local path or Git repository URL.");
+                    self.set_status("Enter a local path or Git repository URL.", true);
                     return Task::none();
                 }
                 let is_git = self.new_source_is_git;
@@ -3807,14 +4309,17 @@ impl Cockpit {
                     enabled: true,
                     pinned_sha: None,
                 });
+                self.reload_generation = self.reload_generation.wrapping_add(1);
                 self.new_source_id.clear();
                 self.new_source_location.clear();
                 self.new_source_git_ref.clear();
                 self.reload_all_sources();
                 self.persist();
                 if is_git {
-                    self.status_message =
-                        format!("Added Git source '{id}' — click Fetch to download.");
+                    self.set_status(
+                        format!("Added Git source '{id}' — click Fetch to download."),
+                        false,
+                    );
                 }
             }
             Message::InspectComponent(id) => {
@@ -3904,20 +4409,23 @@ impl Cockpit {
             }
             Message::EditorAction(action) => {
                 let validate = self.validate_skill_on_save;
+                let is_edit = matches!(&action, text_editor::Action::Edit(_));
                 if let Some(f) = self.inspected_file.as_mut()
                     && f.editable
                 {
                     f.content.perform(action);
-                    let text = f.content.text();
-                    let cur_hash = sha256_hex(text.as_bytes());
-                    f.dirty = cur_hash != f.original_hash;
-                    f.line_count = text.lines().count();
-                    f.token_count = compute_inspected_tokens(&text, f.is_skill_md);
-                    f.validation_error = if f.is_skill_md && validate {
-                        parse_skill_markdown(&text).err().map(|e| e.to_string())
-                    } else {
-                        None
-                    };
+                    if is_edit {
+                        let text = f.content.text();
+                        let cur_hash = sha256_hex(text.as_bytes());
+                        f.dirty = cur_hash != f.original_hash;
+                        f.line_count = text.lines().count();
+                        f.token_count = compute_inspected_tokens(&text, f.is_skill_md);
+                        f.validation_error = if f.is_skill_md && validate {
+                            parse_skill_markdown(&text).err().map(|e| e.to_string())
+                        } else {
+                            None
+                        };
+                    }
                 }
             }
             Message::SaveInspectedFile => {
@@ -3930,6 +4438,7 @@ impl Cockpit {
                 if let Some(target) = self.inspected_id.clone() {
                     self.load_inspected_file_for_target(&target);
                     self.pending_inspector_nav = None;
+                    self.invalidate_active_reports();
                     if let Some(p) = self.active_project_mut() {
                         p.refresh_disk_sync_cache();
                     }
@@ -3949,7 +4458,11 @@ impl Cockpit {
                     if let Some(f) = self.inspected_file.as_mut() {
                         f.dirty = false;
                     }
-                    if matches!(nav, PendingInspectorNav::CloseRightSidebar) {
+                    if matches!(
+                        nav,
+                        PendingInspectorNav::CloseRightSidebar
+                            | PendingInspectorNav::DisableSidebarFileEdits
+                    ) {
                         if let Some(target) = self.inspected_id.clone() {
                             self.load_inspected_file_for_target(&target);
                         } else {
@@ -3986,16 +4499,12 @@ impl Cockpit {
                 }
             }
             Message::CopyComponentId(id) => {
-                if copy_to_clipboard(&id) {
-                    self.status_message = format!("Copied component ID '{id}'");
-                } else {
-                    self.status_message = format!("Clipboard unavailable — failed to copy '{id}'");
-                }
+                self.set_status(format!("Copied component ID '{id}'"), false);
+                return iced::clipboard::write(id);
             }
             Message::RequestToggleComponent(id) => {
                 if self.projects.is_empty() {
-                    self.status_message =
-                        String::from("Create a project before injecting components.");
+                    self.set_status("Create a project before injecting components.", true);
                     self.create_tab = CreateProjectTab::LocalMachine;
                     self.draft_folders.clear();
                     self.draft_folder_input.clear();
@@ -4020,9 +4529,12 @@ impl Cockpit {
                     && let Some(reason) =
                         adapter_for(project.target_platform).unsupported_reason(*kind)
                 {
-                    self.status_message = format!(
-                        "'{comp_id}' is unsupported on {}: {reason}",
-                        project.target_platform.as_str()
+                    self.set_status(
+                        format!(
+                            "'{comp_id}' is unsupported on {}: {reason}",
+                            project.target_platform.as_str()
+                        ),
+                        true,
                     );
                     return Task::none();
                 }
@@ -4038,7 +4550,7 @@ impl Cockpit {
             }
             Message::RequestStageGroup(group_key) => {
                 if self.projects.is_empty() {
-                    self.status_message = String::from("Create a project before staging a group.");
+                    self.set_status("Create a project before staging a group.", false);
                     self.overlay = OverlayModal::CreateProject;
                     return Task::none();
                 }
@@ -4082,19 +4594,31 @@ impl Cockpit {
             }
             Message::StageRecommendedDependencies => {
                 if let Some(rec) = self.pending_dep_recommendations.take() {
+                    let target_platform = self.active_project().map(|p| p.target_platform);
                     let mut staged = 0usize;
+                    let mut skipped_unsupported = 0usize;
                     let mut gated_key: Option<(String, RiskTier)> = None;
-                    for (dep_key, _, _) in &rec.missing_deps {
-                        let risk = self
+                    let mut remaining_deps: Vec<(String, String, usize)> = Vec::new();
+                    let mut iter = rec.missing_deps.iter();
+                    while let Some((dep_key, dep_id, dep_tokens)) = iter.next() {
+                        let resolved = self
                             .resolve_component(dep_key)
-                            .map(|(_, _, _, c)| c.risk_tier);
-                        match risk {
+                            .map(|(_, _, _, c)| (c.kind, c.risk_tier));
+                        if let (Some(plat), Some((kind, _))) = (target_platform, resolved)
+                            && adapter_for(plat).unsupported_reason(kind).is_some()
+                        {
+                            skipped_unsupported += 1;
+                            continue;
+                        }
+                        match resolved.map(|(_, r)| r) {
                             Some(RiskTier::Tier1Executable) if self.prompt_tier1 => {
                                 gated_key = Some((dep_key.clone(), RiskTier::Tier1Executable));
+                                remaining_deps.extend(iter.cloned());
                                 break;
                             }
                             Some(RiskTier::Tier2Runtime) => {
                                 gated_key = Some((dep_key.clone(), RiskTier::Tier2Runtime));
+                                remaining_deps.extend(iter.cloned());
                                 break;
                             }
                             _ => {
@@ -4106,6 +4630,27 @@ impl Cockpit {
                                 staged += 1;
                             }
                         }
+                        let _ = (dep_id, dep_tokens);
+                    }
+                    if !remaining_deps.is_empty() {
+                        let incremental_tokens: usize =
+                            remaining_deps.iter().map(|(_, _, t)| *t).sum();
+                        let budget_limit = self
+                            .active_project()
+                            .map(|p| p.budget_limit)
+                            .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+                        self.pending_dep_recommendations = Some(DependencyRecommendation {
+                            root_key: rec.root_key,
+                            root_id: rec.root_id.clone(),
+                            missing_deps: remaining_deps,
+                            incremental_tokens,
+                            projected_total_tokens: self.preview_cache.budget.total_active_tokens
+                                + incremental_tokens,
+                            budget_limit,
+                            over_budget: self.preview_cache.budget.total_active_tokens
+                                + incremental_tokens
+                                > budget_limit,
+                        });
                     }
                     self.refresh_active_project_inventory();
                     self.persist();
@@ -4113,6 +4658,14 @@ impl Cockpit {
                         self.overlay = OverlayModal::Tier1Approval(key);
                     } else if let Some((key, RiskTier::Tier2Runtime)) = gated_key {
                         self.overlay = OverlayModal::Tier2Bootstrap(key);
+                    } else if skipped_unsupported > 0 {
+                        self.set_status(
+                            format!(
+                                "Staged {staged} recommended dependency(ies) for '{}' ({skipped_unsupported} unsupported skipped).",
+                                rec.root_id
+                            ),
+                            false,
+                        );
                     } else {
                         self.set_status(
                             format!(
@@ -4133,6 +4686,7 @@ impl Cockpit {
                     p.last_report = None;
                     p.last_multi_report = None;
                 }
+                self.refresh_derived_caches();
                 self.set_status(
                     if self.namespace_colliding_slugs {
                         "Cross-source slug collisions will be prefixed with <source_id>--"
@@ -4145,7 +4699,10 @@ impl Cockpit {
             Message::ApproveTier1(id) | Message::ApproveTier2(id) => {
                 self.toggle_component_unchecked(&id);
                 self.overlay = OverlayModal::None;
-                self.status_message = format!("Explicitly approved '{id}' for this project");
+                self.set_status(
+                    format!("Explicitly approved '{id}' for this project"),
+                    false,
+                );
             }
             Message::ToggleAccordionSkills => self.acc_skills_open = !self.acc_skills_open,
             Message::ToggleAccordionAgents => self.acc_agents_open = !self.acc_agents_open,
@@ -4227,9 +4784,23 @@ impl Cockpit {
                 if let Some(p) = self.active_project_mut()
                     && idx < p.member_folders.len()
                 {
-                    p.member_folders.remove(idx);
+                    let removed = p.member_folders.remove(idx);
+                    let removed_key = config::expand_tilde(removed.trim())
+                        .to_string_lossy()
+                        .into_owned();
+                    let primary_key = config::expand_tilde(p.primary_folder.trim())
+                        .to_string_lossy()
+                        .into_owned();
+                    let still_referenced = removed_key == primary_key
+                        || p.member_folders.iter().any(|m| {
+                            config::expand_tilde(m.trim()).to_string_lossy() == removed_key
+                        });
+                    if !still_referenced {
+                        p.overlay_hashes.remove(&removed_key);
+                    }
                     p.last_report = None;
                     p.last_multi_report = None;
+                    p.refresh_disk_sync_cache();
                 }
                 self.inventory_folder_filter = None;
                 self.refresh_active_project_inventory();
@@ -4241,6 +4812,7 @@ impl Cockpit {
                     p.last_report = None;
                     p.last_multi_report = None;
                 }
+                self.refresh_derived_caches();
                 self.persist();
             }
             Message::SelectPlatform(t) => {
@@ -4291,6 +4863,7 @@ impl Cockpit {
             }
             Message::ToggleIncludeTier3 => {
                 self.include_tier3 = !self.include_tier3;
+                self.refresh_derived_caches();
                 self.persist();
             }
             Message::ToggleDefaultMcpGateway => {
@@ -4306,11 +4879,18 @@ impl Cockpit {
                         InjectionStrategy::McpGateway => InjectionStrategy::ManagedCopy,
                         _ => InjectionStrategy::McpGateway,
                     };
+                    p.last_report = None;
+                    p.last_multi_report = None;
+                    p.refresh_disk_sync_cache();
                     let mode_label = match p.injection_strategy {
                         InjectionStrategy::McpGateway => "MCP Gateway (zero-file)",
                         _ => "Managed Copy",
                     };
                     let name = p.name.clone();
+                    self.refresh_project_inventory(idx);
+                    if idx == self.active_project_idx {
+                        self.refresh_derived_caches();
+                    }
                     self.set_status(format!("{name}: strategy set to {mode_label}"), false);
                     self.persist();
                 }
@@ -4320,13 +4900,7 @@ impl Cockpit {
                 self.persist();
             }
             Message::BudgetLimitChanged(v) => {
-                self.budget_limit_input = v.clone();
-                if let Ok(limit) = v.trim().parse::<usize>()
-                    && let Some(p) = self.active_project_mut()
-                {
-                    p.budget_limit = limit.max(500);
-                }
-                self.sync_project_budget_input();
+                self.budget_limit_input = v;
                 self.persist();
             }
             Message::SetDefaultPlatform(p) => {
@@ -4334,6 +4908,11 @@ impl Cockpit {
                 self.persist();
             }
             Message::ToggleRightSidebarDefault => {
+                if self.right_sidebar_open
+                    && self.guard_dirty_editor(PendingInspectorNav::CloseRightSidebar)
+                {
+                    return Task::none();
+                }
                 self.right_sidebar_open = !self.right_sidebar_open;
                 self.persist();
             }
@@ -4355,6 +4934,11 @@ impl Cockpit {
                 self.persist();
             }
             Message::ToggleAllowSidebarFileEdits => {
+                if self.allow_sidebar_file_edits
+                    && self.guard_dirty_editor(PendingInspectorNav::DisableSidebarFileEdits)
+                {
+                    return Task::none();
+                }
                 self.allow_sidebar_file_edits = !self.allow_sidebar_file_edits;
                 if let Some(path) = self.inspected_file.as_ref().map(|f| f.path.clone()) {
                     let (editable, reason) = self.authorize_file_edit(&path);
@@ -4374,6 +4958,9 @@ impl Cockpit {
                     && let Some(p) = self.projects.get_mut(idx)
                 {
                     p.budget_limit = limit.max(500);
+                }
+                if idx == self.active_project_idx {
+                    self.refresh_derived_caches();
                 }
                 self.persist();
             }
@@ -4656,26 +5243,6 @@ fn pick_file_native() -> Option<String> {
 }
 
 #[cfg(test)]
-fn copy_to_clipboard(_value: &str) -> bool {
-    true
-}
-
-#[cfg(not(test))]
-fn copy_to_clipboard(value: &str) -> bool {
-    let Ok(mut child) = Command::new("wl-copy")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-    else {
-        return false;
-    };
-    use std::io::Write;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(value.as_bytes());
-    }
-    child.wait().is_ok_and(|s| s.success())
-}
-
-#[cfg(test)]
 fn open_in_file_manager(_path: &Path) -> bool {
     true
 }
@@ -4689,6 +5256,30 @@ fn open_in_file_manager(path: &Path) -> bool {
 /// Components without `supported_platforms` metadata (legacy sources) remain visible on all targets.
 pub fn component_matches_platform(comp: &DiscoveredComponent, target: PlatformTarget) -> bool {
     comp.supported_platforms.is_empty() || comp.supported_platforms.contains(&target)
+}
+
+fn copy_dir_recursive_safe(src_dir: &Path, dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let entries = fs::read_dir(src_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if matches!(name_str.as_ref(), ".git" | "__pycache__" | "node_modules") {
+            continue;
+        }
+        let child = entry.path();
+        let child_meta = fs::symlink_metadata(&child).map_err(|e| e.to_string())?;
+        if child_meta.file_type().is_symlink() {
+            continue;
+        }
+        let target = dest_dir.join(&name);
+        if child_meta.is_file() {
+            fs::copy(&child, &target).map_err(|e| e.to_string())?;
+        } else if child_meta.is_dir() {
+            copy_dir_recursive_safe(&child, &target)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_component_detached(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
@@ -4706,16 +5297,10 @@ fn copy_component_detached(src: &Path, dest_dir: &Path) -> Result<PathBuf, Strin
         return Ok(dest_file);
     }
     if meta.is_dir() {
-        let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
-        for entry in entries.flatten() {
-            let child = entry.path();
-            let child_meta = fs::symlink_metadata(&child).map_err(|e| e.to_string())?;
-            if child_meta.file_type().is_symlink() {
-                continue;
-            }
-            if child_meta.is_file() {
-                fs::copy(&child, dest_dir.join(entry.file_name())).map_err(|e| e.to_string())?;
-            }
+        copy_dir_recursive_safe(src, dest_dir)?;
+        let skill_md = dest_dir.join("SKILL.md");
+        if skill_md.is_file() {
+            return Ok(skill_md);
         }
         return Ok(dest_dir.to_path_buf());
     }
