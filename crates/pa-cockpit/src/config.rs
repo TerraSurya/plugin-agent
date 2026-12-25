@@ -82,6 +82,14 @@ pub struct StandaloneSkillRecord {
     pub local_path: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_platform() -> PlatformTarget {
+    PlatformTarget::Antigravity
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CockpitConfig {
     pub schema_version: u32,
@@ -93,8 +101,14 @@ pub struct CockpitConfig {
     pub active_project_idx: usize,
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    #[serde(default = "default_true")]
+    pub right_sidebar_open: bool,
+    #[serde(default)]
+    pub right_sidebar_expanded: bool,
     #[serde(default)]
     pub default_mode: InjectionMode,
+    #[serde(default = "default_platform")]
+    pub default_platform: PlatformTarget,
     #[serde(default)]
     pub prompt_tier1: bool,
     #[serde(default)]
@@ -103,6 +117,10 @@ pub struct CockpitConfig {
     pub conflict_ask: bool,
     #[serde(default)]
     pub default_budget_limit: usize,
+    #[serde(default = "default_true")]
+    pub validate_skill_on_save: bool,
+    #[serde(default = "default_true")]
+    pub allow_sidebar_file_edits: bool,
     #[serde(default)]
     pub standalone_skills: Vec<StandaloneSkillRecord>,
 }

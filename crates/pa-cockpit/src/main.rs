@@ -5,6 +5,9 @@ mod state;
 mod theme;
 mod views;
 
+#[cfg(test)]
+mod acceptance_tests;
+
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::{Element, Event, Subscription, Theme, event, keyboard};
 
@@ -69,7 +72,14 @@ fn map_shortcut(
     if modifiers.command() && !modifiers.alt() {
         if let keyboard::Key::Character(ch) = key {
             match ch.as_str().to_ascii_lowercase().as_str() {
-                "b" | "\u{02}" => return Some(Message::ToggleSidebar),
+                "b" | "\u{02}" => {
+                    return Some(if modifiers.shift() {
+                        Message::ToggleRightSidebar
+                    } else {
+                        Message::ToggleSidebar
+                    });
+                }
+                "\\" | "\u{1c}" => return Some(Message::ToggleRightSidebar),
                 "," => return Some(Message::ToggleSettings),
                 "f" | "k" | "\u{06}" | "\u{0b}" => return Some(Message::FocusSearch),
                 "n" | "\u{0e}" => return Some(Message::OpenCreateProject),
@@ -78,7 +88,12 @@ fn map_shortcut(
         }
         if let Physical::Code(code) = physical_key {
             return match code {
-                Code::KeyB => Some(Message::ToggleSidebar),
+                Code::KeyB => Some(if modifiers.shift() {
+                    Message::ToggleRightSidebar
+                } else {
+                    Message::ToggleSidebar
+                }),
+                Code::Backslash => Some(Message::ToggleRightSidebar),
                 Code::Comma => Some(Message::ToggleSettings),
                 Code::KeyF | Code::KeyK => Some(Message::FocusSearch),
                 Code::KeyN => Some(Message::OpenCreateProject),

@@ -1,0 +1,948 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use iced::widget::text_editor;
+use pa_core::{ComponentKind, InjectionMode, PlatformTarget, load_lockfile, sha256_hex};
+
+use crate::config::{self, CockpitConfig};
+use crate::state::{
+    Cockpit, InspectedTarget, MainView, Message, OverlayModal, PendingInspectorNav, ProjectEntry,
+    SettingsSection,
+};
+use crate::views;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "pa-cockpit-accept-{prefix}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temp test dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn boot_isolated(root: &Path) -> Cockpit {
+    let cfg_path = root.join("config/cockpit.toml");
+    let cache_root = root.join("cache/sources");
+    fs::create_dir_all(&cache_root).unwrap();
+    Cockpit::boot_with_paths(Some(cfg_path), Some(cache_root))
+}
+
+fn write_skill(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let skill_dir = dir.join(".agents/skills").join(name);
+    fs::create_dir_all(&skill_dir).unwrap();
+    let path = skill_dir.join("SKILL.md");
+    let text =
+        format!("---\nname: {name}\ndescription: Acceptance test skill {name}\n---\n{body}\n");
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn replace_editor_text(app: &mut Cockpit, new_text: &str) {
+    let _ = app.update(Message::EditorAction(text_editor::Action::SelectAll));
+    let _ = app.update(Message::EditorAction(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new(new_text.to_string())),
+    )));
+}
+
+#[test]
+fn three_pane_sidebar_toggles_multi_expand_and_cross_project_child_click() {
+    let tmp = TempDir::new("sidebar");
+    let p1 = tmp.path().join("proj-one");
+    let p2 = tmp.path().join("proj-two");
+    let s1 = write_skill(&p1, "alpha", "Alpha body");
+    for i in 0..7 {
+        write_skill(&p2, &format!("skill-{i:02}"), "Body");
+    }
+    let target_s2 = p2.join(".agents/skills/skill-00/SKILL.md");
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Project One",
+        p1.to_string_lossy().into_owned(),
+        true,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "Project Two",
+        p2.to_string_lossy().into_owned(),
+        true,
+    ));
+    app.active_project_idx = 0;
+    app.refresh_project_inventory(0);
+    app.refresh_project_inventory(1);
+
+    // Right sidebar open & expand toggles
+    assert!(app.right_sidebar_open);
+    assert!(!app.right_sidebar_expanded);
+    let _ = app.update(Message::ToggleRightSidebarExpanded);
+    assert!(app.right_sidebar_expanded);
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert!(!app.right_sidebar_open);
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert!(app.right_sidebar_open);
+
+    // Sidebar filter toggle & query
+    assert!(!app.sidebar_filter_open);
+    let _ = app.update(Message::ToggleSidebarFilter);
+    assert!(app.sidebar_filter_open);
+    let _ = app.update(Message::SidebarFilterChanged(String::from("Two")));
+    assert_eq!(app.sidebar_filter_query, "Two");
+
+    // Multi-project expansion & Show N More toggle
+    let _ = app.update(Message::ToggleProjectExpand(0));
+    let _ = app.update(Message::ToggleProjectExpand(1));
+    assert!(app.expanded_sidebar_projects.contains(&0));
+    assert!(app.expanded_sidebar_projects.contains(&1));
+
+    assert!(!app.expanded_sidebar_more.contains(&1));
+    let _ = app.update(Message::ToggleProjectShowMore(1));
+    assert!(app.expanded_sidebar_more.contains(&1));
+    let _ = app.update(Message::ToggleProjectShowMore(1));
+    assert!(!app.expanded_sidebar_more.contains(&1));
+
+    // Clicking a child item under non-active Project Two switches active_project_idx to 1
+    let _ = app.update(Message::OpenProjectSidebarItem {
+        project_idx: 1,
+        target: InspectedTarget::FilePath(target_s2.clone()),
+    });
+    assert_eq!(app.active_project_idx, 1);
+    assert_eq!(
+        app.inspected_file.as_ref().map(|f| f.path.clone()),
+        Some(target_s2)
+    );
+    assert!(s1.exists());
+}
+
+#[test]
+fn right_sidebar_ru_atomic_save_validation_refreshes_inventory_and_sync_cache() {
+    let tmp = TempDir::new("ru-save");
+    let proj_dir = tmp.path().join("proj");
+    let skill_path = write_skill(&proj_dir, "my-skill", "Initial short body");
+
+    // Record a lockfile entry for this emitted file so saving refreshes cached_disk_conflicts.
+    let initial_bytes = fs::read(&skill_path).unwrap();
+    let initial_hash = sha256_hex(&initial_bytes);
+    let mut lock = load_lockfile(&proj_dir).unwrap();
+    lock.entries.insert(
+        "my-skill".to_string(),
+        pa_core::LockEntry {
+            component_id: "my-skill".to_string(),
+            source_id: "local".to_string(),
+            source_url: String::new(),
+            commit_sha: None,
+            content_hash: initial_hash.clone(),
+            risk_tier: pa_core::RiskTier::Tier0Declarative,
+            emitted_files: [(
+                String::from(".agents/skills/my-skill/SKILL.md"),
+                initial_hash,
+            )]
+            .into_iter()
+            .collect(),
+            owned_config_keys: Default::default(),
+            origin: None,
+        },
+    );
+    pa_core::save_lockfile(&proj_dir, &lock).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Demo",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+    app.refresh_active_project_inventory();
+
+    let initial_tokens = app.projects[0]
+        .cached_inventory
+        .components
+        .iter()
+        .find(|c| c.id == "my-skill")
+        .expect("skill scanned in inventory")
+        .token_estimate
+        .total_tokens;
+    assert!(app.projects[0].cached_disk_conflicts.is_empty());
+
+    // Open in RU inspector
+    let _ = app.update(Message::InspectFilePath(skill_path.clone()));
+    let state = app.inspected_file.as_ref().expect("inspected file loaded");
+    assert!(state.editable);
+    assert!(!state.edit_mode);
+    assert!(state.is_skill_md);
+
+    // Enter edit mode and try invalid YAML frontmatter when validate_skill_on_save == true
+    let _ = app.update(Message::ToggleEditMode);
+    assert!(app.inspected_file.as_ref().unwrap().edit_mode);
+
+    replace_editor_text(
+        &mut app,
+        "---\ndescription: Missing name field\n---\nBody\n",
+    );
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+    assert!(
+        app.inspected_file
+            .as_ref()
+            .unwrap()
+            .validation_error
+            .is_some()
+    );
+    let _ = app.update(Message::SaveInspectedFile);
+    // Save must be blocked and disk file untouched
+    assert_eq!(fs::read(&skill_path).unwrap(), initial_bytes);
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    // Replace with valid SKILL.md having a much longer body -> atomic save + cache/inventory refresh
+    let long_body = "Expanded security checklist instructions.\n".repeat(40);
+    let updated_md = format!("---\nname: my-skill\ndescription: Updated skill\n---\n{long_body}");
+    replace_editor_text(&mut app, &updated_md);
+    assert!(
+        app.inspected_file
+            .as_ref()
+            .unwrap()
+            .validation_error
+            .is_none()
+    );
+    let _ = app.update(Message::SaveInspectedFile);
+
+    let saved_state = app.inspected_file.as_ref().unwrap();
+    assert!(!saved_state.dirty);
+    assert!(!saved_state.external_conflict);
+    assert_eq!(fs::read_to_string(&skill_path).unwrap(), updated_md);
+
+    // No lingering .tmp file in skill directory
+    let tmp_count = fs::read_dir(skill_path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(tmp_count, 0);
+
+    // Inventory token count and disk sync conflict cache refreshed
+    let updated_tokens = app.projects[0]
+        .cached_inventory
+        .components
+        .iter()
+        .find(|c| c.id == "my-skill")
+        .unwrap()
+        .token_estimate
+        .total_tokens;
+    assert!(updated_tokens > initial_tokens);
+    assert!(
+        app.projects[0]
+            .cached_disk_conflicts
+            .contains(".agents/skills/my-skill/SKILL.md")
+    );
+}
+
+#[test]
+fn right_sidebar_safety_guards_refuse_symlinks_oversized_binary_cache_external_and_disabled_edits()
+{
+    let tmp = TempDir::new("ru-guards");
+    let proj_dir = tmp.path().join("proj");
+    fs::create_dir_all(proj_dir.join(".agents/skills/valid")).unwrap();
+    let valid_file = write_skill(&proj_dir, "valid", "Valid content");
+
+    let external_dir = tmp.path().join("outside");
+    fs::create_dir_all(&external_dir).unwrap();
+    let external_file = external_dir.join("external.md");
+    fs::write(&external_file, "# External").unwrap();
+
+    let oversized_file = proj_dir.join("huge.md");
+    fs::write(&oversized_file, vec![b'a'; 524_289]).unwrap();
+
+    let binary_file = proj_dir.join("blob.bin");
+    fs::write(&binary_file, [0xff_u8, 0xfe, 0x00, 0x01]).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    let cache_file = app.cache_root.as_ref().unwrap().join("cached.md");
+    fs::write(&cache_file, "# Cached upstream").unwrap();
+
+    app.projects.push(ProjectEntry::new(
+        "Proj",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    // 1. Oversized (> 512 KiB)
+    let _ = app.update(Message::InspectFilePath(oversized_file));
+    assert!(!app.inspected_file.as_ref().unwrap().editable);
+    assert!(
+        app.inspected_file
+            .as_ref()
+            .unwrap()
+            .read_only_reason
+            .is_some()
+    );
+
+    // 2. Binary (non-UTF-8)
+    let _ = app.update(Message::InspectFilePath(binary_file));
+    assert!(!app.inspected_file.as_ref().unwrap().editable);
+    assert!(
+        app.inspected_file
+            .as_ref()
+            .unwrap()
+            .read_only_reason
+            .is_some()
+    );
+
+    // 3. Cache root read-only enforcement
+    let _ = app.update(Message::InspectFilePath(cache_file));
+    assert!(!app.inspected_file.as_ref().unwrap().editable);
+    assert!(!app.save_inspected_file(false));
+
+    // 4. External root refusal
+    let _ = app.update(Message::InspectFilePath(external_file));
+    assert!(!app.inspected_file.as_ref().unwrap().editable);
+    assert!(!app.save_inspected_file(false));
+
+    // 5. Symlink refusal inside project
+    #[cfg(unix)]
+    {
+        let sym = proj_dir.join("sym-link.md");
+        std::os::unix::fs::symlink(&valid_file, &sym).unwrap();
+        let _ = app.update(Message::InspectFilePath(sym));
+        assert!(!app.inspected_file.as_ref().unwrap().editable);
+        assert!(
+            app.inspected_file
+                .as_ref()
+                .unwrap()
+                .read_only_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("Symlink"))
+        );
+    }
+
+    // 6. allow_sidebar_file_edits == false disables editing
+    let _ = app.update(Message::ToggleAllowSidebarFileEdits);
+    assert!(!app.allow_sidebar_file_edits);
+    let _ = app.update(Message::InspectFilePath(valid_file));
+    assert!(!app.inspected_file.as_ref().unwrap().editable);
+    assert!(!app.save_inspected_file(false));
+}
+
+#[test]
+fn right_sidebar_external_conflict_reload_and_overwrite() {
+    let tmp = TempDir::new("ru-conflict");
+    let proj_dir = tmp.path().join("proj");
+    fs::create_dir_all(&proj_dir).unwrap();
+    let cfg_file = proj_dir.join("AGENTS.md");
+    fs::write(&cfg_file, "# v1\n").unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Proj",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    let _ = app.update(Message::InspectFilePath(cfg_file.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# in-editor-v2\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    // Simulate external tool editing the file on disk
+    fs::write(&cfg_file, "# external-v2\n").unwrap();
+
+    // Normal save triggers external_conflict without clobbering external disk change
+    let _ = app.update(Message::SaveInspectedFile);
+    assert!(app.inspected_file.as_ref().unwrap().external_conflict);
+    assert_eq!(fs::read_to_string(&cfg_file).unwrap(), "# external-v2\n");
+
+    // Reload from disk clears conflict and loads external content
+    let _ = app.update(Message::ReloadInspectedFileFromDisk);
+    let reloaded = app.inspected_file.as_ref().unwrap();
+    assert!(!reloaded.external_conflict);
+    assert!(!reloaded.dirty);
+    assert_eq!(reloaded.content.text(), "# external-v2\n");
+
+    // Re-trigger conflict, then OverwriteExternalChange succeeds
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# cockpit-overwrite-v3\n");
+    fs::write(&cfg_file, "# external-v3\n").unwrap();
+    let _ = app.update(Message::SaveInspectedFile);
+    assert!(app.inspected_file.as_ref().unwrap().external_conflict);
+
+    let _ = app.update(Message::OverwriteExternalChange);
+    let after_overwrite = app.inspected_file.as_ref().unwrap();
+    assert!(!after_overwrite.external_conflict);
+    assert!(!after_overwrite.dirty);
+    assert_eq!(
+        fs::read_to_string(&cfg_file).unwrap(),
+        "# cockpit-overwrite-v3\n"
+    );
+}
+
+#[test]
+fn dirty_state_navigation_guard_blocks_all_destructive_paths_and_supports_cancel_discard_save() {
+    let tmp = TempDir::new("dirty-guard");
+    let p1 = tmp.path().join("p1");
+    let p2 = tmp.path().join("p2");
+    fs::create_dir_all(&p1).unwrap();
+    fs::create_dir_all(&p2).unwrap();
+    let f1 = p1.join("AGENTS.md");
+    let f2 = p1.join("README.md");
+    fs::write(&f1, "# f1 original\n").unwrap();
+    fs::write(&f2, "# f2 original\n").unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "P1",
+        p1.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "P2",
+        p2.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    let _ = app.update(Message::InspectFilePath(f1.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# f1 dirty\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    // Every guarded navigation path sets pending_inspector_nav without losing f1 edits:
+    let guarded_actions = vec![
+        (
+            Message::InspectFilePath(f2.clone()),
+            PendingInspectorNav::InspectTarget(InspectedTarget::FilePath(f2.clone())),
+        ),
+        (
+            Message::BackToRightHome,
+            PendingInspectorNav::BackToRightHome,
+        ),
+        (Message::CloseInspector, PendingInspectorNav::CloseInspector),
+        (Message::DismissTop, PendingInspectorNav::CloseInspector),
+        (
+            Message::ToggleRightSidebar,
+            PendingInspectorNav::CloseRightSidebar,
+        ),
+        (
+            Message::SelectProject(1),
+            PendingInspectorNav::SelectProject(1),
+        ),
+        (
+            Message::SetActiveProject(1),
+            PendingInspectorNav::SetActiveProject(1),
+        ),
+        (
+            Message::ConfirmDeleteProject(0),
+            PendingInspectorNav::ConfirmDeleteProject(0),
+        ),
+    ];
+
+    for (msg, expected_pending) in guarded_actions {
+        let _ = app.update(msg);
+        assert_eq!(
+            app.pending_inspector_nav.as_ref(),
+            Some(&expected_pending),
+            "expected dirty guard for {expected_pending:?}"
+        );
+        assert!(app.right_sidebar_open);
+        assert_eq!(app.active_project_idx, 0);
+        assert_eq!(app.projects.len(), 2);
+        assert_eq!(
+            app.inspected_file.as_ref().unwrap().content.text(),
+            "# f1 dirty\n"
+        );
+
+        let _ = app.update(Message::CancelPendingNav);
+        assert!(app.pending_inspector_nav.is_none());
+    }
+
+    // Discard Changes executes pending nav without writing dirty text to disk
+    let _ = app.update(Message::InspectFilePath(f2.clone()));
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert_eq!(fs::read_to_string(&f1).unwrap(), "# f1 original\n");
+    assert_eq!(
+        app.inspected_file.as_ref().map(|f| f.path.clone()),
+        Some(f2.clone())
+    );
+
+    // Save & Continue atomically writes edits and then executes pending nav (e.g. BackToRightHome)
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# f2 saved via guard\n");
+    let _ = app.update(Message::BackToRightHome);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::BackToRightHome)
+    );
+    let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+    assert_eq!(fs::read_to_string(&f2).unwrap(), "# f2 saved via guard\n");
+    assert!(app.inspected_id.is_none());
+    assert!(app.inspected_file.is_none());
+    assert!(app.pending_inspector_nav.is_none());
+}
+
+#[test]
+fn settings_backward_compatible_deserialization_roundtrip_and_project_budget_isolation() {
+    let tmp = TempDir::new("settings");
+    let cfg_path = tmp.path().join("config/cockpit.toml");
+    fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+
+    // 1. Legacy TOML omitting Milestone 3 fields deserializes with spec defaults.
+    let legacy_toml = r#"
+schema_version = 1
+active_project_idx = 0
+sidebar_collapsed = false
+default_mode = "team-committed"
+prompt_tier1 = true
+include_tier3 = false
+conflict_ask = true
+default_budget_limit = 25000
+"#;
+    fs::write(&cfg_path, legacy_toml).unwrap();
+    let parsed: CockpitConfig = config::load_config(&cfg_path).expect("legacy config loads");
+    assert!(parsed.right_sidebar_open);
+    assert!(!parsed.right_sidebar_expanded);
+    assert_eq!(parsed.default_platform, PlatformTarget::Antigravity);
+    assert!(parsed.validate_skill_on_save);
+    assert!(parsed.allow_sidebar_file_edits);
+
+    // 2. Boot from legacy config, mutate settings + create project with default_platform = Cursor,
+    //    pin & manage member folders, and verify roundtrip persistence.
+    let cache_root = tmp.path().join("cache");
+    fs::create_dir_all(&cache_root).unwrap();
+    let mut app = Cockpit::boot_with_paths(Some(cfg_path.clone()), Some(cache_root.clone()));
+
+    let _ = app.update(Message::SetDefaultPlatform(PlatformTarget::Cursor));
+    let _ = app.update(Message::ToggleRightSidebarDefault);
+    let _ = app.update(Message::ToggleRightSidebarExpandedDefault);
+    let _ = app.update(Message::ToggleValidateSkillOnSave);
+    let _ = app.update(Message::ToggleAllowSidebarFileEdits);
+
+    let new_proj_dir = tmp.path().join("cursor-proj");
+    let member_dir = new_proj_dir.join("crates/api");
+    fs::create_dir_all(&member_dir).unwrap();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        new_proj_dir.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    assert_eq!(app.projects.len(), 1);
+    assert_eq!(app.projects[0].target_platform, PlatformTarget::Cursor);
+
+    let _ = app.update(Message::TogglePinProject(0));
+    assert!(app.projects[0].pinned);
+
+    let _ = app.update(Message::MemberInputChanged(
+        member_dir.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddMemberFolder);
+    assert_eq!(app.projects[0].member_folders.len(), 1);
+
+    // Per-project budget change must NOT mutate global default_budget_limit.
+    let _ = app.update(Message::ProjectBudgetLimitChanged(0, String::from("12000")));
+    assert_eq!(app.projects[0].budget_limit, 12_000);
+    assert_eq!(app.budget_limit_input, "25000");
+
+    // Reboot from persisted config and verify every field survived roundtrip.
+    let rebooted = Cockpit::boot_with_paths(Some(cfg_path), Some(cache_root));
+    assert!(!rebooted.right_sidebar_open);
+    assert!(rebooted.right_sidebar_expanded);
+    assert_eq!(rebooted.default_platform, PlatformTarget::Cursor);
+    assert!(!rebooted.validate_skill_on_save);
+    assert!(!rebooted.allow_sidebar_file_edits);
+    assert_eq!(rebooted.budget_limit_input, "25000");
+    assert_eq!(rebooted.projects.len(), 1);
+    assert!(rebooted.projects[0].pinned);
+    assert_eq!(rebooted.projects[0].budget_limit, 12_000);
+    assert_eq!(rebooted.projects[0].member_folders.len(), 1);
+    assert_eq!(rebooted.projects[0].target_platform, PlatformTarget::Cursor);
+
+    // Remove member folder
+    let mut after_rm = rebooted;
+    let _ = after_rm.update(Message::RemoveMemberFolder(0));
+    assert!(after_rm.projects[0].member_folders.is_empty());
+    assert_eq!(after_rm.default_mode, InjectionMode::TeamCommitted);
+}
+
+#[test]
+fn view_smoke_check_renders_right_home_ru_read_edit_and_all_settings_sections() {
+    let tmp = TempDir::new("view-smoke");
+    let proj_dir = tmp.path().join("proj");
+    let skill_path = write_skill(&proj_dir, "smoke-skill", "Smoke body");
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Smoke Project",
+        proj_dir.to_string_lossy().into_owned(),
+        true,
+    ));
+    app.active_project_idx = 0;
+    app.refresh_active_project_inventory();
+
+    // 1. Right Sidebar Home (`inspected_id = None`) across main views
+    for view_kind in [
+        MainView::PluginsCatalog,
+        MainView::ProjectOverview,
+        MainView::ProjectInjected,
+        MainView::DiffAndSync,
+    ] {
+        app.view = view_kind;
+        let _ = views::root_view(&app);
+    }
+
+    // 2. RU Inspector Read mode & Edit mode
+    let _ = app.update(Message::InspectFilePath(skill_path));
+    let _ = views::root_view(&app);
+    let _ = app.update(Message::ToggleEditMode);
+    let _ = views::root_view(&app);
+
+    // 3. All populated Settings sections
+    for section in [
+        SettingsSection::General,
+        SettingsSection::Defaults,
+        SettingsSection::Permissions,
+        SettingsSection::TokenLimits,
+        SettingsSection::GitCache,
+        SettingsSection::Project(0),
+    ] {
+        app.overlay = OverlayModal::Settings(section);
+        let _ = views::root_view(&app);
+    }
+
+    // Sanity check ComponentKind imported cleanly
+    assert_eq!(ComponentKind::Skill, ComponentKind::Skill);
+}
+
+#[test]
+fn boundary_symlinked_parent_dir_left_sidebar_discard_and_malformed_legacy_toml() {
+    let tmp = TempDir::new("cockpit-boundary");
+    let p1 = tmp.path().join("p1");
+    let p2 = tmp.path().join("p2");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&p1).unwrap();
+    fs::create_dir_all(&p2).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+
+    let f1 = p1.join("AGENTS.md");
+    let f2 = write_skill(&p2, "p2-skill", "P2 body");
+    fs::write(&f1, "# p1\n").unwrap();
+    let outside_secret = outside.join("secret.md");
+    fs::write(&outside_secret, "TOP SECRET\n").unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "P1",
+        p1.to_string_lossy().into_owned(),
+        true,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "P2",
+        p2.to_string_lossy().into_owned(),
+        true,
+    ));
+    app.active_project_idx = 0;
+
+    // 1. Symlinked parent directory escaping project root cannot be edited.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, p1.join("linked_dir")).unwrap();
+        let escaped = p1.join("linked_dir/secret.md");
+        let _ = app.update(Message::InspectFilePath(escaped));
+        assert!(!app.inspected_file.as_ref().unwrap().editable);
+        assert!(!app.save_inspected_file(false));
+    }
+
+    // 2. Switching active_project_idx while dirty via left-sidebar child click + ConfirmDiscard.
+    let _ = app.update(Message::InspectFilePath(f1.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# dirty p1\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    let _ = app.update(Message::OpenProjectSidebarItem {
+        project_idx: 1,
+        target: InspectedTarget::FilePath(f2.clone()),
+    });
+    assert_eq!(app.active_project_idx, 0);
+    assert!(matches!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::OpenProjectItem { project_idx: 1, .. })
+    ));
+
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert_eq!(app.active_project_idx, 1);
+    assert_eq!(
+        app.inspected_file.as_ref().map(|f| f.path.clone()),
+        Some(f2)
+    );
+    assert_eq!(fs::read_to_string(&f1).unwrap(), "# p1\n");
+
+    // 3. Malformed TOML and partial legacy cockpit.toml boot safely without panic.
+    let bad_cfg = tmp.path().join("bad/cockpit.toml");
+    fs::create_dir_all(bad_cfg.parent().unwrap()).unwrap();
+    fs::write(&bad_cfg, "schema_version = [unclosed\n").unwrap();
+    assert!(config::load_config(&bad_cfg).is_none());
+    let booted_bad = Cockpit::boot_with_paths(Some(bad_cfg), Some(tmp.path().join("cache-bad")));
+    assert!(booted_bad.projects.is_empty());
+    assert!(booted_bad.right_sidebar_open);
+
+    let partial_cfg = tmp.path().join("partial/cockpit.toml");
+    fs::create_dir_all(partial_cfg.parent().unwrap()).unwrap();
+    fs::write(&partial_cfg, "schema_version = 1\n").unwrap();
+    let parsed_partial = config::load_config(&partial_cfg).expect("minimal v1 config loads");
+    assert!(parsed_partial.right_sidebar_open);
+    assert_eq!(parsed_partial.default_platform, PlatformTarget::Antigravity);
+    assert!(parsed_partial.validate_skill_on_save);
+    assert!(parsed_partial.allow_sidebar_file_edits);
+}
+
+#[test]
+fn regression_right_search_rejects_relative_path_traversal_outside_project() {
+    let tmp = TempDir::new("right-search-traversal");
+    let proj_dir = tmp.path().join("proj");
+    let outside_dir = tmp.path().join("outside");
+    fs::create_dir_all(&proj_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    let secret = outside_dir.join("secret.txt");
+    fs::write(&secret, "SECRET_OUTSIDE_PROJECT\n").unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Proj",
+        proj_dir.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    let _ = app.update(Message::RightSearchChanged(String::from(
+        "../outside/secret.txt",
+    )));
+    let _ = app.update(Message::SubmitRightSearch);
+
+    assert!(
+        app.inspected_file.is_none(),
+        "relative path traversal `../outside/secret.txt` in Right Sidebar search must not open files outside project root, opened: {:?}",
+        app.inspected_file.as_ref().map(|f| &f.path)
+    );
+}
+
+#[test]
+fn regression_open_settings_project_and_create_project_guard_dirty_editor() {
+    let tmp = TempDir::new("dirty-settings-switch");
+    let p1 = tmp.path().join("p1");
+    let p2 = tmp.path().join("p2");
+    let p3 = tmp.path().join("p3");
+    fs::create_dir_all(&p1).unwrap();
+    fs::create_dir_all(&p2).unwrap();
+    fs::create_dir_all(&p3).unwrap();
+    let f1 = p1.join("AGENTS.md");
+    fs::write(&f1, "# original\n").unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "P1",
+        p1.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "P2",
+        p2.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    let _ = app.update(Message::InspectFilePath(f1.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# unsaved edit in p1\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    // Switching active_project_idx via Settings -> Project(1) must NOT silently strand dirty p1 file.
+    let _ = app.update(Message::OpenSettings(SettingsSection::Project(1)));
+    assert_eq!(
+        app.active_project_idx, 0,
+        "switching active_project_idx via OpenSettings(Project(1)) while dirty must be guarded"
+    );
+    assert!(
+        app.pending_inspector_nav.is_some(),
+        "expected dirty guard prompt before switching active_project_idx"
+    );
+
+    // Creating a new project while dirty must also not strand dirty p1 file as unsaveable.
+    let _ = app.update(Message::CancelPendingNav);
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        p3.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+    assert_eq!(
+        app.active_project_idx, 0,
+        "ConfirmCreateProject while dirty must not strand p1's unsaved file under another project"
+    );
+}
+
+#[test]
+fn regression_refresh_disk_sync_cache_detects_owned_config_key_drift() {
+    use crate::state::ComponentSyncState;
+
+    let tmp = TempDir::new("config-key-drift");
+    let proj_dir = tmp.path().join("proj");
+    fs::create_dir_all(&proj_dir).unwrap();
+
+    let mcp_value = r#"{"command":"npx","args":["-y","demo"]}"#;
+    let expected_hash =
+        pa_core::canonical_value_hash(pa_core::ConfigFormat::Json, mcp_value).unwrap();
+    fs::write(
+        proj_dir.join(".mcp.json"),
+        format!("{{\n  \"mcpServers\": {{\n    \"demo\": {mcp_value}\n  }}\n}}\n"),
+    )
+    .unwrap();
+
+    let mut lock = load_lockfile(&proj_dir).unwrap();
+    lock.entries.insert(
+        "demo".to_string(),
+        pa_core::LockEntry {
+            component_id: "demo".to_string(),
+            source_id: "local".to_string(),
+            source_url: String::new(),
+            commit_sha: None,
+            content_hash: expected_hash.clone(),
+            risk_tier: pa_core::RiskTier::Tier2Runtime,
+            emitted_files: Default::default(),
+            owned_config_keys: [(
+                String::from(".mcp.json"),
+                vec![pa_core::OwnedKeyEntry {
+                    key_path: String::from("/mcpServers/demo"),
+                    value_hash: expected_hash,
+                }],
+            )]
+            .into_iter()
+            .collect(),
+            origin: None,
+        },
+    );
+    pa_core::save_lockfile(&proj_dir, &lock).unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    let mut proj = ProjectEntry::new("Proj", proj_dir.to_string_lossy().into_owned(), false);
+    proj.target_platform = PlatformTarget::ClaudeCode;
+    proj.selected_ids.insert(String::from("local::demo"));
+    proj.refresh_disk_sync_cache();
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "demo",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Synced
+    );
+
+    // Externally edit `.mcp.json` on disk -> refresh_disk_sync_cache must detect drift.
+    fs::write(
+        proj_dir.join(".mcp.json"),
+        r#"{"mcpServers":{"demo":{"command":"bunx","args":["-y","demo"]}}}"#,
+    )
+    .unwrap();
+    app.projects[0].refresh_disk_sync_cache();
+
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "demo",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Conflict,
+        "refresh_disk_sync_cache must detect owned_config_keys drift in .mcp.json"
+    );
+}
+
+#[test]
+fn regression_confirm_pending_discard_reloads_close_right_sidebar_and_clears_cross_project() {
+    let tmp = TempDir::new("discard-reload-clear");
+    let p0 = tmp.path().join("proj-0");
+    let p1 = tmp.path().join("proj-1");
+    fs::create_dir_all(&p0).unwrap();
+    fs::create_dir_all(&p1).unwrap();
+
+    let f0 = p0.join("AGENTS.md");
+    fs::write(&f0, "# original disk content\n").unwrap();
+    write_skill(&p1, "p1-skill", "P1 body");
+
+    let mut app = boot_isolated(tmp.path());
+    app.projects.push(ProjectEntry::new(
+        "Project 0",
+        p0.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.projects.push(ProjectEntry::new(
+        "Project 1",
+        p1.to_string_lossy().into_owned(),
+        false,
+    ));
+    app.active_project_idx = 0;
+
+    // 1. Dirty edit -> ToggleRightSidebar (CloseRightSidebar) -> ConfirmPendingDiscardAndContinue
+    //    -> re-open right sidebar and confirm original disk text was reloaded.
+    let _ = app.update(Message::InspectFilePath(f0.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# unsaved discarded text\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::CloseRightSidebar)
+    );
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert!(!app.right_sidebar_open);
+    assert!(app.pending_inspector_nav.is_none());
+
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert!(app.right_sidebar_open);
+    let reloaded = app
+        .inspected_file
+        .as_ref()
+        .expect("inspected file remains open after reopening right sidebar");
+    assert!(!reloaded.dirty);
+    assert_eq!(reloaded.content.text(), "# original disk content\n");
+
+    // 2. Dirty edit in Project 0 -> SelectProject(1) -> ConfirmPendingDiscardAndContinue
+    //    -> active_project_idx == 1 and inspected_file/inspected_id are cleared.
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# unsaved cross-project text\n");
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+
+    let _ = app.update(Message::SelectProject(1));
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::SelectProject(1))
+    );
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert_eq!(app.active_project_idx, 1);
+    assert!(app.inspected_file.is_none());
+    assert!(app.inspected_id.is_none());
+}

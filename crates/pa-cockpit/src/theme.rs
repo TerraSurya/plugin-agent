@@ -1,6 +1,6 @@
 //! Antigravity-aligned v2.1 design tokens (Option A) synced with `docs/design/tokens.json`.
 
-use iced::widget::{button, container, text_input};
+use iced::widget::{button, container, text_editor, text_input};
 use iced::{Background, Border, Color, Theme};
 
 // 4-Level Monochrome Surface Hierarchy
@@ -519,6 +519,24 @@ pub fn plain_input(_theme: &Theme, status: text_input::Status) -> text_input::St
         icon: FG_SUBTLE,
         placeholder: FG_SUBTLE,
         value: FG,
+        selection: ACTIVE,
+    }
+}
+
+pub fn text_editor_style(_theme: &Theme, status: text_editor::Status) -> text_editor::Style {
+    let border_color = match status {
+        text_editor::Status::Focused { .. } => BORDER_STRONG,
+        _ => BORDER_SUBTLE,
+    };
+    text_editor::Style {
+        background: Background::Color(CODE_BG),
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        placeholder: FG_SUBTLE,
+        value: FG_SOFT,
         selection: ACTIVE,
     }
 }
