@@ -15,8 +15,9 @@ use pa_core::{
     BudgetWarning, ComponentKind, DesiredInjection, HubEntry, InjectionMode, PlatformTarget,
     ProviderKind, ReduceOptions, RetrievalRequest, RouterOptions, SkillCandidate,
     apply_project_injection_with_patches, canonical_value_hash, compile_hub_router,
-    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
-    parse_skill_markdown, reduce_skill_markdown, retrieve_within_budget, save_lockfile, sha256_hex,
+    decode_overlay_config_key, detect_overlapping_scopes, encode_overlay_config_key,
+    estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile, parse_skill_markdown,
+    reduce_skill_markdown, retrieve_within_budget, save_lockfile, sha256_hex,
     split_oversized_skill, summarize_budget, sync_git_info_exclude,
 };
 
@@ -522,15 +523,20 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     continue;
                 }
                 for kp in &patch.patches {
-                    let compound = format!("{}#{}", patch.target_rel_path, kp.key_path);
-                    if skipped_set.contains(compound.as_str()) {
-                        if let Some(prev_hash) = prev_overlay.get(&compound) {
-                            next_overlay.insert(compound, prev_hash.clone());
+                    let display_key = format!("{}#{}", patch.target_rel_path, kp.key_path);
+                    let encoded_key =
+                        encode_overlay_config_key(&patch.target_rel_path, &kp.key_path);
+                    if skipped_set.contains(display_key.as_str()) {
+                        if let Some(prev_hash) = prev_overlay
+                            .get(&encoded_key)
+                            .or_else(|| prev_overlay.get(&display_key))
+                        {
+                            next_overlay.insert(encoded_key, prev_hash.clone());
                         }
                         continue;
                     }
                     if let Ok(hash) = canonical_value_hash(patch.format, &kp.serialized_value) {
-                        next_overlay.insert(compound, hash);
+                        next_overlay.insert(encoded_key, hash);
                     }
                 }
             }
@@ -548,7 +554,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 let mut merged_excludes: BTreeSet<String> =
                     report.excluded_overlay_paths.iter().cloned().collect();
                 for key in prev_overlay.keys() {
-                    if !overlay_for_apply.contains_key(key) && !key.contains('#') {
+                    if !overlay_for_apply.contains_key(key)
+                        && decode_overlay_config_key(key).is_none()
+                    {
                         merged_excludes.insert(key.clone());
                     }
                 }

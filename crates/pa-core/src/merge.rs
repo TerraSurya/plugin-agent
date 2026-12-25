@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
+use crate::fs_guard::{atomic_write_bytes, validate_relative_path};
 use crate::model::{InjectionMode, OwnedKeyEntry, RiskTier};
 use crate::sync::{SyncActionKind, sha256_hex};
 
@@ -94,7 +95,19 @@ fn write_canonical_json(value: &serde_json::Value, out: &mut String) {
         serde_json::Value::Null => out.push_str("null"),
         serde_json::Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         serde_json::Value::Number(n) => {
-            if let Ok(s) = serde_json::to_string(n) {
+            if let Some(i) = n.as_i64() {
+                out.push_str(&i.to_string());
+            } else if let Some(u) = n.as_u64() {
+                out.push_str(&u.to_string());
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() || f == 0.0 {
+                    out.push('0');
+                } else if f.fract() == 0.0 && f >= i64::MIN as f64 && f < -(i64::MIN as f64) {
+                    out.push_str(&(f as i64).to_string());
+                } else {
+                    out.push_str(&format!("{f}"));
+                }
+            } else if let Ok(s) = serde_json::to_string(n) {
                 out.push_str(&s);
             }
         }
@@ -246,8 +259,9 @@ fn parse_patch_value(
 /// Parses an RFC 6901 JSON Pointer (`/mcpServers/foo`, `/hooks/PreToolUse`, handling `~1`/`~0`).
 ///
 /// Rejects empty pointers (`""`), non-slash-prefixed strings, and invalid `~` escape sequences.
+/// `"/"` resolves to the single empty-string key `[""]`.
 pub fn parse_json_pointer(pointer: &str) -> CoreResult<Vec<String>> {
-    if !pointer.starts_with('/') || pointer.len() <= 1 {
+    if !pointer.starts_with('/') {
         return Err(CoreError::InvalidKeyPath(pointer.to_string()));
     }
     let mut segments = Vec::new();
@@ -295,15 +309,25 @@ pub fn parse_toml_path(path: &str) -> CoreResult<Vec<String>> {
                         '\\' => match chars.next() {
                             Some('"') => out.push('"'),
                             Some('\\') => out.push('\\'),
+                            Some('b') => out.push('\u{0008}'),
+                            Some('f') => out.push('\u{000C}'),
                             Some('n') => out.push('\n'),
                             Some('r') => out.push('\r'),
                             Some('t') => out.push('\t'),
+                            Some('u') => {
+                                let ch = parse_toml_unicode_escape(&mut chars, 4, path)?;
+                                out.push(ch);
+                            }
+                            Some('U') => {
+                                let ch = parse_toml_unicode_escape(&mut chars, 8, path)?;
+                                out.push(ch);
+                            }
                             _ => return Err(CoreError::InvalidKeyPath(path.to_string())),
                         },
                         other => out.push(other),
                     }
                 }
-                if !closed || out.is_empty() {
+                if !closed {
                     return Err(CoreError::InvalidKeyPath(path.to_string()));
                 }
                 out
@@ -319,7 +343,7 @@ pub fn parse_toml_path(path: &str) -> CoreResult<Vec<String>> {
                     }
                     out.push(ch);
                 }
-                if !closed || out.is_empty() {
+                if !closed {
                     return Err(CoreError::InvalidKeyPath(path.to_string()));
                 }
                 out
@@ -361,6 +385,24 @@ pub fn parse_toml_path(path: &str) -> CoreResult<Vec<String>> {
     Ok(segments)
 }
 
+fn parse_toml_unicode_escape(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    digits: usize,
+    raw_path: &str,
+) -> CoreResult<char> {
+    let mut val = 0u32;
+    for _ in 0..digits {
+        let Some(ch) = chars.next() else {
+            return Err(CoreError::InvalidKeyPath(raw_path.to_string()));
+        };
+        let Some(d) = ch.to_digit(16) else {
+            return Err(CoreError::InvalidKeyPath(raw_path.to_string()));
+        };
+        val = (val << 4) | d;
+    }
+    char::from_u32(val).ok_or_else(|| CoreError::InvalidKeyPath(raw_path.to_string()))
+}
+
 fn parse_key_segments(format: ConfigFormat, key_path: &str) -> CoreResult<Vec<String>> {
     match format {
         ConfigFormat::Json => parse_json_pointer(key_path),
@@ -371,84 +413,11 @@ fn parse_key_segments(format: ConfigFormat, key_path: &str) -> CoreResult<Vec<St
 fn validate_relative_config_path(
     primary_folder: &Path,
     target_rel_path: &str,
-) -> CoreResult<PathBuf> {
-    if target_rel_path.trim().is_empty() {
-        return Err(CoreError::ConfigMerge {
-            path: primary_folder.to_path_buf(),
-            message: "empty target config path".to_string(),
-        });
-    }
-    let rel = Path::new(target_rel_path);
-    if rel.is_absolute() {
-        return Err(CoreError::ConfigMerge {
-            path: rel.to_path_buf(),
-            message: "target config path must be relative".to_string(),
-        });
-    }
-
-    let mut normal_parts = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => normal_parts.push(part),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(CoreError::ConfigMerge {
-                    path: rel.to_path_buf(),
-                    message: "target config path cannot escape project root".to_string(),
-                });
-            }
-        }
-    }
-    if normal_parts.is_empty() {
-        return Err(CoreError::ConfigMerge {
-            path: primary_folder.to_path_buf(),
-            message: "target config path has no file component".to_string(),
-        });
-    }
-
-    let canon_root = fs::canonicalize(primary_folder).ok();
-    let mut cursor = primary_folder.to_path_buf();
-    let last_idx = normal_parts.len() - 1;
-
-    for (idx, part) in normal_parts.into_iter().enumerate() {
-        cursor.push(part);
-        match fs::symlink_metadata(&cursor) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(CoreError::ConfigMerge {
-                        path: cursor,
-                        message: "refusing to follow symlinked config path component".to_string(),
-                    });
-                }
-                if idx < last_idx && !meta.file_type().is_dir() {
-                    return Err(CoreError::ConfigMerge {
-                        path: cursor,
-                        message: "intermediate config path component is not a directory"
-                            .to_string(),
-                    });
-                }
-                if let Some(root_canon) = &canon_root
-                    && let Ok(canon_cursor) = fs::canonicalize(&cursor)
-                    && !canon_cursor.starts_with(root_canon)
-                {
-                    return Err(CoreError::ConfigMerge {
-                        path: cursor,
-                        message: "config path escapes project root after canonicalization"
-                            .to_string(),
-                    });
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(CoreError::Io {
-                    path: cursor,
-                    source,
-                });
-            }
-        }
-    }
-
-    Ok(cursor)
+) -> CoreResult<std::path::PathBuf> {
+    validate_relative_path(primary_folder, target_rel_path).map_err(|err| CoreError::ConfigMerge {
+        path: primary_folder.join(target_rel_path),
+        message: err.to_string(),
+    })
 }
 
 fn get_json_at<'a>(
@@ -505,15 +474,10 @@ fn remove_json_at(root: &mut serde_json::Value, segments: &[String]) -> bool {
     if segments.len() == 1 {
         return map.remove(&segments[0]).is_some();
     }
-    let head = &segments[0];
-    let Some(child) = map.get_mut(head) else {
+    let Some(child) = map.get_mut(&segments[0]) else {
         return false;
     };
-    let removed = remove_json_at(child, &segments[1..]);
-    if removed && matches!(child, serde_json::Value::Object(m) if m.is_empty()) {
-        map.remove(head);
-    }
-    removed
+    remove_json_at(child, &segments[1..])
 }
 
 fn get_toml_at<'a>(root: &'a toml::Value, segments: &[String]) -> Option<&'a toml::Value> {
@@ -567,17 +531,13 @@ fn remove_toml_at(root: &mut toml::Value, segments: &[String]) -> bool {
     if segments.len() == 1 {
         return table.remove(&segments[0]).is_some();
     }
-    let head = &segments[0];
-    let Some(child) = table.get_mut(head) else {
+    let Some(child) = table.get_mut(&segments[0]) else {
         return false;
     };
-    let removed = remove_toml_at(child, &segments[1..]);
-    if removed && matches!(child, toml::Value::Table(t) if t.is_empty()) {
-        table.remove(head);
-    }
-    removed
+    remove_toml_at(child, &segments[1..])
 }
 
+#[derive(Debug, Clone)]
 enum ConfigDocument {
     Json(serde_json::Value),
     Toml(toml::Value),
@@ -685,34 +645,6 @@ impl ConfigDocument {
     }
 }
 
-fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
-    let parent = path.parent().ok_or_else(|| CoreError::ConfigMerge {
-        path: path.to_path_buf(),
-        message: "config path has no parent directory".to_string(),
-    })?;
-    fs::create_dir_all(parent).map_err(|source| CoreError::Io {
-        path: parent.to_path_buf(),
-        source,
-    })?;
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("config");
-    let tmp_path = parent.join(format!("{file_name}.{}.tmp", std::process::id()));
-    fs::write(&tmp_path, bytes).map_err(|source| CoreError::Io {
-        path: tmp_path.clone(),
-        source,
-    })?;
-    if let Err(source) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(CoreError::Io {
-            path: path.to_path_buf(),
-            source,
-        });
-    }
-    Ok(())
-}
-
 /// Plans or applies key-level merges and unmerges for a single JSON/TOML config file.
 ///
 /// Conflict safety rules:
@@ -727,7 +659,7 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
 ///   [`SyncActionKind::ConflictLocalModified`] and preserve the user's disk value and previous
 ///   [`OwnedKeyEntry`].
 /// - Unowned sibling keys are always preserved, and writes are performed atomically via
-///   `<file>.<pid>.tmp` + `rename`.
+///   `pa_core::fs_guard::atomic_write_bytes`.
 pub fn merge_config_file(
     primary_folder: &Path,
     target_rel_path: &str,
@@ -800,6 +732,10 @@ pub fn merge_config_file(
         ConfigDocument::empty(format)
     };
 
+    // Snapshot original disk document so overlapping ancestor/descendant keys evaluate
+    // against the true pre-mutation state rather than earlier loop iterations.
+    let original_doc = doc.clone();
+
     let mut all_keys = BTreeSet::new();
     all_keys.extend(prev_map.keys().cloned());
     all_keys.extend(desired_map.keys().cloned());
@@ -819,7 +755,7 @@ pub fn merge_config_file(
             (None, None) => unreachable!(),
         };
 
-        let disk_hash = doc.disk_hash_at(&segments);
+        let disk_hash = original_doc.disk_hash_at(&segments);
 
         match (desired_entry, disk_hash, prev_hash) {
             // Desired key absent on disk -> Create
@@ -936,7 +872,8 @@ pub fn merge_config_file(
         }
     }
 
-    if needs_write && !dry_run {
+    let wrote_file = needs_write && !dry_run;
+    if wrote_file {
         let verified_path = validate_relative_config_path(primary_folder, target_rel_path)?;
         let serialized = doc.serialize(&verified_path)?;
         atomic_write_bytes(&verified_path, serialized.as_bytes())?;
@@ -946,7 +883,7 @@ pub fn merge_config_file(
         target_rel_path: target_rel_path.to_string(),
         format,
         changes,
-        wrote_file: needs_write,
+        wrote_file,
         skipped_conflicts,
         owned_keys,
     })
@@ -957,7 +894,7 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_dir(label: &str) -> PathBuf {
+    fn temp_dir(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("time")
@@ -1167,5 +1104,121 @@ mod tests {
         assert!(disk_raw.contains("gpt-5"));
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dry_run_reports_wrote_file_false_and_preserves_empty_parent_on_remove() {
+        let root = temp_dir("dry-run-and-empty-parent");
+        let mcp_path = root.join(".mcp.json");
+        fs::write(&mcp_path, r#"{"mcpServers":{}}"#).unwrap();
+
+        let p = make_patch(
+            "srv",
+            ".mcp.json",
+            ConfigFormat::Json,
+            vec![ConfigKeyPatch {
+                key_path: "/mcpServers/alpha".to_string(),
+                serialized_value: r#"{"command":"npx"}"#.to_string(),
+            }],
+        );
+
+        let dry =
+            merge_config_file(&root, ".mcp.json", ConfigFormat::Json, &[], &[&p], true).unwrap();
+        assert!(!dry.wrote_file);
+        assert_eq!(dry.changes[0].action, SyncActionKind::Create);
+        let after_dry: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&mcp_path).unwrap()).unwrap();
+        assert!(after_dry["mcpServers"].get("alpha").is_none());
+
+        let applied =
+            merge_config_file(&root, ".mcp.json", ConfigFormat::Json, &[], &[&p], false).unwrap();
+        assert!(applied.wrote_file);
+
+        let removed = merge_config_file(
+            &root,
+            ".mcp.json",
+            ConfigFormat::Json,
+            &applied.owned_keys,
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(removed.wrote_file);
+        let after_remove: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&mcp_path).unwrap()).unwrap();
+        assert!(after_remove["mcpServers"].is_object());
+        assert!(after_remove["mcpServers"].as_object().unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn snapshot_prevents_overlapping_key_mutation_leak() {
+        let root = temp_dir("snapshot-overlap");
+        let mcp_path = root.join(".mcp.json");
+        fs::write(&mcp_path, r#"{"mcpServers":{"user":{"command":"node"}}}"#).unwrap();
+
+        let p_parent = make_patch(
+            "parent",
+            ".mcp.json",
+            ConfigFormat::Json,
+            vec![ConfigKeyPatch {
+                key_path: "/mcpServers/srv".to_string(),
+                serialized_value: r#"{"command":"npx"}"#.to_string(),
+            }],
+        );
+        let p_child = make_patch(
+            "child",
+            ".mcp.json",
+            ConfigFormat::Json,
+            vec![ConfigKeyPatch {
+                key_path: "/mcpServers/srv/args".to_string(),
+                serialized_value: r#"["-y"]"#.to_string(),
+            }],
+        );
+        // Against the pre-mutation snapshot, `/mcpServers/srv` does not exist yet so
+        // `/mcpServers/srv/args` is evaluated as Create rather than ConflictLocalModified.
+        let res = merge_config_file(
+            &root,
+            ".mcp.json",
+            ConfigFormat::Json,
+            &[],
+            &[&p_parent, &p_child],
+            true,
+        )
+        .unwrap();
+        assert!(res.skipped_conflicts.is_empty());
+        assert!(
+            res.changes
+                .iter()
+                .all(|c| c.action == SyncActionKind::Create)
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rfc6901_root_empty_key_toml_escapes_and_json_numeric_normalization() {
+        assert_eq!(parse_json_pointer("/").unwrap(), vec![""]);
+        assert!(parse_json_pointer("").is_err());
+
+        assert_eq!(
+            parse_toml_path(r#"mcp_servers."".'a'."\u0041\U00000042\b\f""#).unwrap(),
+            vec!["mcp_servers", "", "a", "AB\u{0008}\u{000C}"]
+        );
+        assert!(parse_toml_path(r#"mcp_servers."\uZZZZ""#).is_err());
+        assert!(parse_toml_path(r#"mcp_servers."\U00110000""#).is_err());
+
+        let h_int = canonical_value_hash(ConfigFormat::Json, "1").unwrap();
+        let h_flt = canonical_value_hash(ConfigFormat::Json, "1.0").unwrap();
+        let h_exp = canonical_value_hash(ConfigFormat::Json, "1e0").unwrap();
+        assert_eq!(h_int, h_flt);
+        assert_eq!(h_int, h_exp);
+
+        let h_zero = canonical_value_hash(ConfigFormat::Json, "0").unwrap();
+        let h_fzero = canonical_value_hash(ConfigFormat::Json, "0.0").unwrap();
+        let h_nzero = canonical_value_hash(ConfigFormat::Json, "-0.0").unwrap();
+        assert_eq!(h_zero, h_fzero);
+        assert_eq!(h_zero, h_nzero);
     }
 }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::frontmatter::{parse_frontmatter, split_frontmatter_optional};
 use crate::model::{ComponentKind, PlatformTarget, ProjectLockfile, RiskTier};
 use crate::tokens::TokenEstimate;
 
@@ -194,71 +195,21 @@ pub fn classify_ownership(
 /// Extracts optional `paths:` globs from `---`-delimited YAML-subset frontmatter.
 /// Returns an empty list if no frontmatter or `paths:` key is present.
 pub fn extract_frontmatter_paths(input: &str) -> Vec<String> {
-    let trimmed = input.trim_start_matches('\u{feff}');
-    let mut lines = trimmed.lines();
-    if !matches!(lines.next(), Some(line) if line.trim() == "---") {
+    let Some(split) = split_frontmatter_optional(input) else {
         return Vec::new();
+    };
+    let Ok(mut parsed) = parse_frontmatter(&split.frontmatter_lines) else {
+        return Vec::new();
+    };
+    if let Some(list) = parsed.lists.remove("paths") {
+        return list.into_iter().filter(|s| !s.is_empty()).collect();
     }
-
-    let mut in_paths = false;
-    let mut out = Vec::new();
-    for line in lines {
-        let t = line.trim();
-        if t == "---" {
-            break;
-        }
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        if in_paths {
-            if let Some(item) = t.strip_prefix("- ") {
-                let cleaned = unquote_simple(item.trim());
-                if !cleaned.is_empty() {
-                    out.push(cleaned);
-                }
-                continue;
-            }
-            if line.contains(':') {
-                in_paths = false;
-            } else {
-                continue;
-            }
-        }
-        if let Some((key, val)) = line.split_once(':')
-            && key.trim() == "paths"
-        {
-            let v = val.trim();
-            if v.is_empty() {
-                in_paths = true;
-            } else if v.starts_with('[') && v.ends_with(']') {
-                for item in v[1..v.len() - 1].split(',') {
-                    let cleaned = unquote_simple(item.trim());
-                    if !cleaned.is_empty() {
-                        out.push(cleaned);
-                    }
-                }
-                break;
-            } else {
-                let cleaned = unquote_simple(v);
-                if !cleaned.is_empty() {
-                    out.push(cleaned);
-                }
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn unquote_simple(value: &str) -> String {
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
+    if let Some(scalar) = parsed.scalars.remove("paths")
+        && !scalar.is_empty()
     {
-        value[1..value.len() - 1].to_string()
-    } else {
-        value.to_string()
+        return vec![scalar];
     }
+    Vec::new()
 }
 
 /// Detects collisions between:
@@ -598,6 +549,15 @@ mod tests {
                 SlugCollisionStrategy::PrefixWithSourceId
             ),
             "unique-a"
+        );
+    }
+
+    #[test]
+    fn extract_frontmatter_paths_preserves_brace_expansion_and_ignores_nested_paths() {
+        let md = "---\nmetadata:\n  paths: [\"wrong/**\"]\npaths: [\"src/{ts,tsx}/**\", 'crates/**'] # inline comment\n---\nBody\n";
+        assert_eq!(
+            extract_frontmatter_paths(md),
+            vec!["src/{ts,tsx}/**".to_string(), "crates/**".to_string()]
         );
     }
 }

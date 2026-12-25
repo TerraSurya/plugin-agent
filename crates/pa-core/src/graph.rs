@@ -18,31 +18,82 @@ pub struct GraphPreview {
 impl GraphPreview {
     /// Renders the resolved dependency subgraph as a Mermaid `flowchart LR` snippet.
     pub fn to_mermaid(&self) -> String {
+        let mut all_nodes: BTreeSet<&str> =
+            self.resolved_order.iter().map(String::as_str).collect();
+        for (from, to) in &self.edges {
+            all_nodes.insert(from.as_str());
+            all_nodes.insert(to.as_str());
+        }
+
+        let mut id_map: BTreeMap<&str, String> = BTreeMap::new();
+        let mut used_ids: BTreeSet<String> = BTreeSet::new();
+        for node in all_nodes {
+            let base = sanitize_mermaid_id(node);
+            let mut candidate = base.clone();
+            let mut suffix = 2usize;
+            while used_ids.contains(&candidate) {
+                candidate = format!("{base}_{suffix}");
+                suffix += 1;
+            }
+            used_ids.insert(candidate.clone());
+            id_map.insert(node, candidate);
+        }
+
         let mut out = String::from("flowchart LR\n");
         let requested_set: BTreeSet<&str> = self.requested.iter().map(String::as_str).collect();
         for node in &self.resolved_order {
-            let id = sanitize_mermaid_id(node);
+            let id = &id_map[node.as_str()];
+            let label = escape_mermaid_label(node);
             if requested_set.contains(node.as_str()) {
-                out.push_str(&format!("  {id}[\"{node}\"]\n"));
+                out.push_str(&format!("  {id}[\"{label}\"]\n"));
             } else {
-                out.push_str(&format!("  {id}(\"{node} (transitive)\")\n"));
+                out.push_str(&format!("  {id}(\"{label} (transitive)\")\n"));
             }
         }
         for (from, to) in &self.edges {
             out.push_str(&format!(
                 "  {} --> {}\n",
-                sanitize_mermaid_id(from),
-                sanitize_mermaid_id(to)
+                id_map[from.as_str()],
+                id_map[to.as_str()]
             ));
         }
         out
     }
 }
 
+fn escape_mermaid_label(label: &str) -> String {
+    label.replace(['\r', '\n'], " ").replace('"', "&quot;")
+}
+
+fn is_mermaid_reserved_keyword(id: &str) -> bool {
+    matches!(
+        id.to_ascii_lowercase().as_str(),
+        "end"
+            | "subgraph"
+            | "graph"
+            | "flowchart"
+            | "direction"
+            | "click"
+            | "class"
+            | "classdef"
+            | "style"
+            | "linkstyle"
+            | "default"
+    )
+}
+
 fn sanitize_mermaid_id(name: &str) -> String {
-    name.chars()
+    let raw: String = name
+        .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect()
+        .collect();
+    if raw.is_empty() {
+        return "n_node".to_string();
+    }
+    if raw.as_bytes()[0].is_ascii_digit() || is_mermaid_reserved_keyword(&raw) {
+        return format!("n_{raw}");
+    }
+    raw
 }
 
 /// Directed dependency graph between skills (`skill -> dependencies`).
@@ -181,5 +232,32 @@ mod tests {
 
         let err = g.resolve_closure(&["a".into()]).unwrap_err();
         assert!(matches!(err, CoreError::DependencyCycle(_)));
+    }
+
+    #[test]
+    fn mermaid_avoids_id_collisions_reserved_keywords_and_unescaped_labels() {
+        let preview = GraphPreview {
+            requested: vec!["foo-bar".into(), "end".into()],
+            resolved_order: vec![
+                "foo-bar".into(),
+                "foo_bar".into(),
+                "end".into(),
+                "123-skill".into(),
+                "say\"hi".into(),
+            ],
+            transitive_additions: vec!["foo_bar".into(), "123-skill".into(), "say\"hi".into()],
+            edges: vec![
+                ("foo-bar".into(), "foo_bar".into()),
+                ("end".into(), "123-skill".into()),
+            ],
+        };
+        let m = preview.to_mermaid();
+        assert!(m.contains("foo_bar[\"foo-bar\"]"));
+        assert!(m.contains("foo_bar_2(\"foo_bar (transitive)\")"));
+        assert!(m.contains("foo_bar --> foo_bar_2"));
+        assert!(m.contains("n_end[\"end\"]"));
+        assert!(m.contains("n_123_skill(\"123-skill (transitive)\")"));
+        assert!(m.contains("n_end --> n_123_skill"));
+        assert!(m.contains("say&quot;hi (transitive)"));
     }
 }

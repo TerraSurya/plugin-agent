@@ -29,6 +29,9 @@ pub enum CoreError {
     #[error("config merge failed at `{path}`: {message}")]
     ConfigMerge { path: PathBuf, message: String },
 
+    #[error("unsafe path `{path}`: {message}")]
+    PathGuard { path: PathBuf, message: String },
+
     #[error("I/O error at `{path}`: {source}")]
     Io {
         path: PathBuf,
