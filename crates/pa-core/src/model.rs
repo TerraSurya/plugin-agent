@@ -129,6 +129,7 @@ pub enum ProviderKind {
     Npm,
     Pypi,
     Cargo,
+    Homebrew,
     ReleaseAsset,
     RemoteHttp,
 }
@@ -154,6 +155,9 @@ pub struct UpstreamSpec {
     pub url: String,
     /// Branch, tag, or commit ref desired in manifest (exact SHA is pinned in `lock.json`).
     pub git_ref: Option<String>,
+    /// Optional invocation runner for package-backed sources (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
     pub risk_tier: RiskTier,
     pub license: Option<String>,
 }
@@ -290,6 +294,7 @@ mod tests {
                 provider: ProviderKind::Git,
                 url: "https://github.com/affaan-m/everything-claude-code".into(),
                 git_ref: Some("main".into()),
+                runner: None,
                 risk_tier: RiskTier::Tier0Declarative,
                 license: Some("MIT".into()),
             }],
@@ -365,5 +370,29 @@ mod tests {
         );
         // Detaching again is idempotent
         assert_eq!(detached.detach("review-skill"), detached);
+    }
+
+    #[test]
+    fn homebrew_provider_and_runner_manifest_roundtrip() {
+        let manifest = ProjectManifest {
+            schema_version: 1,
+            token_budget: None,
+            upstreams: vec![UpstreamSpec {
+                id: "ripgrep-mcp".into(),
+                provider: ProviderKind::Homebrew,
+                url: "homebrew/core/ripgrep".into(),
+                git_ref: Some("14.1.1".into()),
+                runner: Some("brew".into()),
+                risk_tier: RiskTier::Tier2Runtime,
+                license: Some("MIT".into()),
+            }],
+            components: Vec::new(),
+        };
+        let encoded = toml::to_string_pretty(&manifest).expect("serialize homebrew manifest");
+        assert!(encoded.contains("provider = \"homebrew\""));
+        assert!(encoded.contains("runner = \"brew\""));
+        let decoded: ProjectManifest =
+            toml::from_str(&encoded).expect("deserialize homebrew manifest");
+        assert_eq!(decoded, manifest);
     }
 }

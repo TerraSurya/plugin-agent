@@ -512,14 +512,25 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(proc_standalone.returncode, 0, proc_standalone.stdout + proc_standalone.stderr)
 
     def test_plugin_agent_package_builds_all_targets_and_standalone_lifecycle(self):
-        # Verify canonical plugin-agent builds across all 4 targets with 4 lifecycle skills
-        for target in ("antigravity", "codex-local", "opencode", "claude-code"):
+        # Verify canonical plugin-agent builds across all 5 targets with 4 lifecycle skills
+        for target in ("antigravity", "codex-local", "opencode", "claude-code", "cursor"):
             with self.subTest(target=target):
                 package = build_plugin(REPO, "plugin-agent", target, self.root / "pa-out")
-                skill_root = ".opencode/skills" if target == "opencode" else "skills"
+                skill_root = (
+                    ".opencode/skills"
+                    if target == "opencode"
+                    else ".cursor/skills"
+                    if target == "cursor"
+                    else "skills"
+                )
                 for skill_id in ("plan-plugin", "create-plugin", "edit-plugin", "manage-platforms"):
                     self.assertTrue((package / skill_root / skill_id / "SKILL.md").is_file())
                 self.assertTrue((package / "scripts/mcp_server.py").is_file())
+                if target == "cursor":
+                    self.assertTrue((package / ".cursor-plugin/plugin.json").is_file())
+                    cursor_mcp = json.loads((package / ".cursor/mcp.json").read_text(encoding="utf-8"))
+                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["command"], "python3")
+                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["args"], ["./scripts/mcp_server.py"])
 
         # Verify standalone init + add-target + validate-contract flow
         standalone_parent = self.root / "standalone-repo"
@@ -627,6 +638,156 @@ class BuilderTests(unittest.TestCase):
         self.assertTrue({"init", "add_target", "validate_contract", "build", "check"}.issubset(tool_names))
         self.assertFalse(responses[1]["result"]["isError"])
         self.assertIn("manage-platforms", responses[1]["result"]["structuredContent"]["guide"].lower())
+
+    def test_homebrew_runner_multi_upstream_and_cursor_check(self):
+        # CLI init with homebrew provider + brew runner
+        standalone_parent = self.root / "brew-repo"
+        init_proc = subprocess.run(
+            [
+                sys.executable,
+                str(BUILDER),
+                "init",
+                "brew-wrap",
+                "--output-dir",
+                str(standalone_parent),
+                "--target",
+                "cursor",
+                "--upstream-provider",
+                "homebrew",
+                "--upstream-url",
+                "homebrew/core/jq",
+                "--upstream-mode",
+                "package",
+                "--upstream-runner",
+                "brew",
+                "--risk-tier",
+                "2",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(init_proc.returncode, 0, init_proc.stdout + init_proc.stderr)
+        plugin_dir = standalone_parent / "brew-wrap"
+        manifest = json.loads((plugin_dir / "plugin-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["upstream"]["provider"], "homebrew")
+        self.assertEqual(manifest["upstream"]["runner"], "brew")
+        self.assertEqual(manifest["supported_platforms"], ["cursor"])
+
+        # Add another target and verify multi-upstream validation (by-ID + inline)
+        add_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "add-target", str(plugin_dir), "--target", "antigravity"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(add_proc.returncode, 0, add_proc.stdout + add_proc.stderr)
+        manifest = json.loads((plugin_dir / "plugin-source.json").read_text(encoding="utf-8"))
+        manifest["upstreams"] = [
+            {"id": "brew-jq", "provider": "homebrew", "url": "homebrew/core/jq", "runner": "brew", "riskTier": 2},
+            {"id": "uv-mcp", "provider": "pypi", "url": "example-mcp", "runner": "uvx", "riskTier": 2},
+        ]
+        manifest["components"].append({
+            "id": "inline-helper",
+            "kind": "skill",
+            "path": "skills/brew-wrap/SKILL.md",
+            "platforms": ["cursor", "antigravity"],
+            "upstream": {"provider": "npm", "url": "@example/helper", "runner": "npx", "riskTier": 1},
+        })
+        manifest["components"][0]["upstream"] = "brew-jq"
+        (plugin_dir / "plugin-source.json").write_text(json.dumps(manifest), encoding="utf-8")
+        ok_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "validate-contract", str(plugin_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+        summary = json.loads(ok_proc.stdout)
+        self.assertEqual(len(summary["upstreams"]), 2)
+        self.assertEqual(summary["components"][0]["upstream"], "brew-jq")
+        self.assertEqual(summary["components"][1]["upstream"]["runner"], "npx")
+
+        # Reject duplicate upstream ID, dangling reference, and invalid runner
+        bad_cases = [
+            ("dup-id", [{"id": "a", "provider": "npm", "url": "x", "riskTier": 2}, {"id": "a", "provider": "homebrew", "url": "y", "riskTier": 2}], "brew-jq"),
+            ("dangling", [{"id": "a", "provider": "npm", "url": "x", "riskTier": 2}], "missing-id"),
+            ("bad-runner", [{"id": "a", "provider": "npm", "url": "x", "runner": "curl", "riskTier": 2}], "a"),
+        ]
+        for label, upstreams, comp_ref in bad_cases:
+            with self.subTest(case=label):
+                bad = dict(manifest)
+                bad["upstreams"] = upstreams
+                bad["components"] = [dict(manifest["components"][0], upstream=comp_ref)]
+                (plugin_dir / "plugin-source.json").write_text(json.dumps(bad), encoding="utf-8")
+                bad_proc = subprocess.run(
+                    [sys.executable, str(BUILDER), "validate-contract", str(plugin_dir)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout)
+
+        # Verify cursor check succeeds on canonical plugin-agent and streamable-http renders properly
+        check_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "check", "plugin-agent", "--target", "cursor"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(check_proc.returncode, 0, check_proc.stdout + check_proc.stderr)
+        http_dir = self.root / "plugins/demo"
+        descriptor = json.loads((http_dir / "plugin-source.json").read_text(encoding="utf-8"))
+        descriptor["targets"]["cursor"] = {
+            "mcp": {
+                "remote": {
+                    "type": "streamable-http",
+                    "url": "https://example.invalid/mcp",
+                    "headers": {"Authorization": "Bearer ${TOKEN}"},
+                }
+            }
+        }
+        (http_dir / "plugin-source.json").write_text(json.dumps(descriptor), encoding="utf-8")
+        cursor_pkg = build_plugin(self.root, "demo", "cursor", self.root / "cursor-out")
+        http_mcp = json.loads((cursor_pkg / ".cursor/mcp.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            http_mcp["mcpServers"]["remote"],
+            {"url": "https://example.invalid/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}},
+        )
+
+        # Verify MCP init forwards homebrew + upstream_runner
+        mcp_script = REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"
+        mcp_out = self.root / "mcp-brew"
+        req = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "init",
+                "arguments": {
+                    "plugin": "mcp-brew-tool",
+                    "targets": ["cursor"],
+                    "output_dir": str(mcp_out),
+                    "upstream_provider": "homebrew",
+                    "upstream_url": "homebrew/core/fd",
+                    "upstream_runner": "brew",
+                    "risk_tier": 2,
+                },
+            },
+        }) + "\n"
+        mcp_proc = subprocess.run(
+            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            input=req,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(mcp_proc.returncode, 0, mcp_proc.stderr)
+        resp = json.loads(mcp_proc.stdout.strip())
+        self.assertFalse(resp["result"]["isError"], resp)
+        mcp_manifest = json.loads((mcp_out / "mcp-brew-tool/plugin-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(mcp_manifest["upstream"]["provider"], "homebrew")
+        self.assertEqual(mcp_manifest["upstream"]["runner"], "brew")
 
 
 if __name__ == "__main__":

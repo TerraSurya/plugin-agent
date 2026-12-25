@@ -5,7 +5,28 @@ description: Run the 5-stage gated planning workflow before creating or refactor
 
 # Plan a Plugin (5-Stage Gated Workflow)
 
-Use this skill **before** writing plugin manifests, skills, scripts, or MCP wrappers. Complete each stage in order and confirm open decisions with the user before proceeding to `create-plugin`.
+Use this skill **before** writing plugin manifests, skills, scripts, or MCP wrappers. Choose either the **full 5-stage plan** (multi-component or team plugins) or the **Augment & Wrap Fast-Track** when quickly wrapping an incomplete external MCP server, CLI, or plugin.
+
+## Strict Guardrails vs. Flexible Workflows
+
+- **Strict (non-negotiable):**
+  - Classify every component by Risk Tier (`0` declarative text, `1` executable scripts/hooks/commands, `2` external servers/runtimes).
+  - Verify licenses before vendoring or redistributing third-party files; prefer `package`, `remote-mcp`, or `local-fetch-only` when redistribution is unclear.
+  - Never commit secrets, tokens, personal emails, or machine-local home paths.
+  - Keep `plugin-source.json` valid via `validate-contract` and honor non-destructive conflict guards.
+- **Flexible (adapt to the task):**
+  - Author in either the `plugin-agent` monorepo (`plugins/<id>/`) or any standalone user repository (`--output-dir`).
+  - Mix local components with one or multiple external upstreams (`upstreams[]` and per-component `components[].upstream`).
+  - Skip long interviews when the user already supplies a concrete URL or package name (`npm`, `pypi`/`uv`, `homebrew`, `cargo`, `remote-http`) — jump straight to the Augment & Wrap Fast-Track below.
+
+## Augment & Wrap Fast-Track
+
+Use this lightweight path when a user provides an incomplete external MCP server, CLI, or plugin and wants it wrapped with missing `SKILL.md`, `rules/`, `hooks/`, or target platforms:
+
+1. **Identify source & runner:** Record `provider` (`git`, `npm`, `pypi`, `cargo`, `homebrew`, `release-asset`, `remote-http`), `url`/package identifier, pinned `ref`/version, and optional `runner` (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+2. **List the missing pieces:** Keep the external runtime intact and author only the missing declarative skills, rules, commands, hooks, or MCP target configs.
+3. **Confirm targets & risk tier:** Pick target platforms (including `cursor`) and confirm `riskTier` (`2` for external runtimes, `1` for local scripts/hooks).
+4. **Proceed immediately to `create-plugin`:** Scaffold single- or multi-upstream `plugin-source.json`, author the wrapper skills, and run `validate-contract` + `check` + `build`.
 
 ## Stage 1 — Scope & Component Mix
 
@@ -37,7 +58,7 @@ For each capability, decide whether to **build locally** or **integrate an exter
 | --- | --- | --- |
 | Build locally | Thin workflow skills, rules, or repo-specific helpers | License `MIT OR Apache-2.0`; Tier 0 (declarative) or Tier 1 (if `scripts/`) |
 | Remote MCP (`remote-mcp`) | Provider manages the server & OAuth | Verify HTTPS URL, auth model, and API stability; Tier 2 |
-| Local package (`package`) | Upstream publishes npm/PyPI/Cargo/binary | Pin exact version; never vendor unverified code; Tier 2 |
+| Local package (`package`) | Upstream publishes npm/`npx`, PyPI/`uvx`, Cargo, Homebrew (`brew`), or binary | Pin exact version and `runner`; never vendor unverified code; Tier 2 |
 | Local fetch only (`local-fetch-only`) | Upstream has unclear or incompatible license | Do **not** vendor source; document local setup; Tier 2 |
 | Pinned Git ref (`pinned-ref`) | Upstream permits redistribution & has clear license | Record full commit SHA, license, and local patches; Tier 0/1/2 |
 
@@ -53,6 +74,7 @@ Map each planned component against the target platforms:
 | `claude-code` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `codex-local` | Yes | Yes | Limited | Limited | No | Yes |
 | `opencode` | Yes | Yes | Yes | Yes | Plugin hook | Yes |
+| `cursor` | Yes (`.cursor/skills/`) | Yes (`.cursor/rules/*.mdc`) | Incompatible | Incompatible | Incompatible | Yes (`.cursor/mcp.json`) |
 | `chatgpt-web` | Portable | No | No | No | No | Remote HTTPS only |
 
 Surface any platform-specific limitation before scaffolding.
@@ -63,8 +85,8 @@ Produce the exact handoff plan using the extended `plugin-source.json` contract:
 
 - `license`: SPDX identifier or explicit redistribution note
 - `supported_platforms`: declared platform list
-- `upstream`: `{ provider, url, ref, mode, riskTier }` (if integrating external upstream)
-- `components[]`: `{ id, kind, path, platforms[] }` for every cherry-pickable component
+- `upstream`: `{ provider, url, ref, mode, runner, riskTier }` for a single upstream, **or** `upstreams[]` (each with a unique `id`) for multi-upstream composition
+- `components[]`: `{ id, kind, path, platforms[], upstream? }` where `upstream` references an ID from `upstreams[]` or holds an inline upstream object
 - Validation commands to run after scaffolding (`validate-contract`, `check`, and `build`).
 
 Once the user approves the plan, continue with `create-plugin`.

@@ -12,17 +12,33 @@ use serde::Deserialize;
 
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, PluginUpstreamMeta};
 
+/// Allowed package invocation runners declared in `plugin-source.json`.
+const VALID_UPSTREAM_RUNNERS: &[&str] = &["npx", "uvx", "brew", "cargo", "pipx"];
+
 /// Raw upstream metadata object inside `plugin-source.json`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PluginUpstreamDecl {
+    #[serde(default)]
+    pub id: Option<String>,
     pub provider: ProviderKind,
     pub url: String,
     #[serde(default, rename = "ref")]
     pub git_ref: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default)]
+    pub runner: Option<String>,
     #[serde(rename = "riskTier")]
     pub risk_tier: serde_json::Value,
+}
+
+/// Per-component upstream reference: either an ID pointing into top-level `upstreams[]`
+/// or an inline upstream metadata object.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ComponentUpstreamRef {
+    ById(String),
+    Inline(PluginUpstreamDecl),
 }
 
 /// Raw component entry inside `plugin-source.json` `components[]`.
@@ -39,6 +55,8 @@ pub struct PluginComponentDecl {
     pub risk_tier: Option<serde_json::Value>,
     #[serde(default, rename = "dependsOn")]
     pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub upstream: Option<ComponentUpstreamRef>,
 }
 
 /// Subset of `plugin-source.json` relevant to catalog discovery and compatibility checks.
@@ -56,6 +74,8 @@ pub struct PluginSourceManifest {
     #[serde(default)]
     pub upstream: Option<PluginUpstreamDecl>,
     #[serde(default)]
+    pub upstreams: Vec<PluginUpstreamDecl>,
+    #[serde(default)]
     pub components: Vec<PluginComponentDecl>,
 }
 
@@ -67,6 +87,7 @@ pub struct ParsedPluginMeta {
     pub license: Option<String>,
     pub supported_platforms: Vec<PlatformTarget>,
     pub upstream: Option<PluginUpstreamMeta>,
+    pub upstreams: Vec<PluginUpstreamMeta>,
     pub declared_components: Vec<ParsedComponentSpec>,
 }
 
@@ -79,6 +100,7 @@ pub struct ParsedComponentSpec {
     pub description: Option<String>,
     pub risk_tier: Option<RiskTier>,
     pub depends_on: Vec<String>,
+    pub upstream: Option<PluginUpstreamMeta>,
 }
 
 impl ParsedPluginMeta {
@@ -129,35 +151,28 @@ impl ParsedPluginMeta {
             parse_platforms(&target_keys)
         };
 
-        let upstream = if let Some(u) = manifest.upstream {
-            let risk_tier =
-                parse_risk_tier(&u.risk_tier).ok_or_else(|| AdapterError::Unavailable {
-                    id: plugin_id.clone(),
-                    reason: "invalid upstream.riskTier in plugin-source.json".into(),
-                })?;
-            let url = u.url.trim().to_string();
-            if url.is_empty() {
+        let upstream = manifest
+            .upstream
+            .map(|u| parse_upstream_decl(u, &plugin_id, false))
+            .transpose()?;
+
+        let mut upstreams = Vec::with_capacity(manifest.upstreams.len());
+        let mut upstream_by_id: BTreeMap<String, PluginUpstreamMeta> = BTreeMap::new();
+        for decl in manifest.upstreams {
+            let parsed = parse_upstream_decl(decl, &plugin_id, true)?;
+            let id = parsed.id.clone().ok_or_else(|| AdapterError::Unavailable {
+                id: plugin_id.clone(),
+                reason: "upstreams[] entry requires a non-empty `id` in plugin-source.json".into(),
+            })?;
+            if upstream_by_id.contains_key(&id) {
                 return Err(AdapterError::Unavailable {
                     id: plugin_id.clone(),
-                    reason: "upstream.url must be non-empty in plugin-source.json".into(),
+                    reason: format!("duplicate upstream id `{id}` in plugin-source.json"),
                 });
             }
-            Some(PluginUpstreamMeta {
-                provider: u.provider,
-                url,
-                git_ref: u
-                    .git_ref
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty()),
-                mode: u
-                    .mode
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty()),
-                risk_tier,
-            })
-        } else {
-            None
-        };
+            upstream_by_id.insert(id, parsed.clone());
+            upstreams.push(parsed);
+        }
 
         let mut declared_components = Vec::with_capacity(manifest.components.len());
         for comp in manifest.components {
@@ -173,6 +188,24 @@ impl ParsedPluginMeta {
                 parse_platforms(&comp.platforms)
             };
             let risk_tier = comp.risk_tier.as_ref().and_then(parse_risk_tier);
+            let comp_upstream = match comp.upstream {
+                None => None,
+                Some(ComponentUpstreamRef::ById(ref_id)) => {
+                    let trimmed = ref_id.trim();
+                    Some(upstream_by_id.get(trimmed).cloned().ok_or_else(|| {
+                        AdapterError::Unavailable {
+                            id: plugin_id.clone(),
+                            reason: format!(
+                                "component `{}` references unknown upstream id `{trimmed}`",
+                                comp.id
+                            ),
+                        }
+                    })?)
+                }
+                Some(ComponentUpstreamRef::Inline(decl)) => {
+                    Some(parse_upstream_decl(decl, &plugin_id, false)?)
+                }
+            };
             declared_components.push(ParsedComponentSpec {
                 id: comp.id,
                 kind,
@@ -184,6 +217,7 @@ impl ParsedPluginMeta {
                     .filter(|s| !s.is_empty()),
                 risk_tier,
                 depends_on: comp.depends_on,
+                upstream: comp_upstream,
             });
         }
 
@@ -193,8 +227,15 @@ impl ParsedPluginMeta {
             license,
             supported_platforms,
             upstream,
+            upstreams,
             declared_components,
         })
+    }
+
+    fn default_upstream(&self) -> Option<PluginUpstreamMeta> {
+        self.upstream
+            .clone()
+            .or_else(|| (self.upstreams.len() == 1).then(|| self.upstreams[0].clone()))
     }
 
     /// Materializes `DiscoveredComponent` descriptors for all declared `components[]` entries
@@ -205,6 +246,7 @@ impl ParsedPluginMeta {
         source_root: &Path,
         plugin_dir: &Path,
     ) -> AdapterResult<Vec<DiscoveredComponent>> {
+        let fallback_upstream = self.default_upstream();
         let mut out = Vec::with_capacity(self.declared_components.len());
         for spec in &self.declared_components {
             let candidate = plugin_dir.join(&spec.path);
@@ -216,11 +258,12 @@ impl ParsedPluginMeta {
             let (description, content_hash, estimated_tokens, inferred_risk, mut refs) =
                 inspect_declared_path(&candidate, spec, &self.description)?;
 
+            let effective_upstream = spec.upstream.clone().or_else(|| fallback_upstream.clone());
             let risk_tier = spec
                 .risk_tier
                 .or_else(|| {
                     if spec.kind == ComponentKind::McpServer {
-                        self.upstream.as_ref().map(|u| u.risk_tier)
+                        effective_upstream.as_ref().map(|u| u.risk_tier)
                     } else {
                         None
                     }
@@ -246,7 +289,7 @@ impl ParsedPluginMeta {
                 supported_platforms: spec.platforms.clone(),
                 plugin_id: Some(self.plugin_id.clone()),
                 license: self.license.clone(),
-                upstream: self.upstream.clone(),
+                upstream: effective_upstream,
             });
         }
         Ok(out)
@@ -262,12 +305,72 @@ impl ParsedPluginMeta {
             comp.license = self.license.clone();
         }
         if comp.upstream.is_none() {
-            comp.upstream = self.upstream.clone();
+            comp.upstream = self.default_upstream();
         }
         if comp.supported_platforms.is_empty() {
             comp.supported_platforms = self.supported_platforms.clone();
         }
     }
+}
+
+fn parse_upstream_decl(
+    decl: PluginUpstreamDecl,
+    plugin_id: &str,
+    require_id: bool,
+) -> AdapterResult<PluginUpstreamMeta> {
+    let risk_tier = parse_risk_tier(&decl.risk_tier).ok_or_else(|| AdapterError::Unavailable {
+        id: plugin_id.to_string(),
+        reason: "invalid upstream.riskTier in plugin-source.json".into(),
+    })?;
+    let url = decl.url.trim().to_string();
+    if url.is_empty() {
+        return Err(AdapterError::Unavailable {
+            id: plugin_id.to_string(),
+            reason: "upstream.url must be non-empty in plugin-source.json".into(),
+        });
+    }
+    let id = decl
+        .id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if require_id && id.is_none() {
+        return Err(AdapterError::Unavailable {
+            id: plugin_id.to_string(),
+            reason: "upstreams[] entry requires a non-empty `id` in plugin-source.json".into(),
+        });
+    }
+    let runner = match decl
+        .runner
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(r) if VALID_UPSTREAM_RUNNERS.contains(&r.as_str()) => Some(r),
+        Some(r) => {
+            return Err(AdapterError::Unavailable {
+                id: plugin_id.to_string(),
+                reason: format!(
+                    "invalid upstream.runner `{r}` in plugin-source.json (expected one of {})",
+                    VALID_UPSTREAM_RUNNERS.join(", ")
+                ),
+            });
+        }
+        None => None,
+    };
+    Ok(PluginUpstreamMeta {
+        id,
+        provider: decl.provider,
+        url,
+        git_ref: decl
+            .git_ref
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        mode: decl
+            .mode
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        runner,
+        risk_tier,
+    })
 }
 
 fn inspect_declared_path(
@@ -633,6 +736,133 @@ mod tests {
             idx.components[0].supported_platforms,
             vec![PlatformTarget::Antigravity, PlatformTarget::Codex]
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_multi_upstream_homebrew_runner_and_rejects_invalid_refs() {
+        let root = unique_temp_dir("pa_multi_upstream_test");
+        let plugin_dir = root.join("combo-plugin");
+        write_file(
+            &plugin_dir.join("plugin-source.json"),
+            r#"{
+  "name": "combo-plugin",
+  "version": "0.1.0",
+  "description": "Multi-upstream Augment & Wrap plugin",
+  "supported_platforms": ["antigravity", "cursor"],
+  "upstreams": [
+    {
+      "id": "brew-cli",
+      "provider": "homebrew",
+      "url": "homebrew/core/jq",
+      "ref": "1.7.1",
+      "mode": "package",
+      "runner": "brew",
+      "riskTier": 2
+    },
+    {
+      "id": "npm-mcp",
+      "provider": "npm",
+      "url": "@example/server",
+      "runner": "npx",
+      "riskTier": 2
+    }
+  ],
+  "components": [
+    {
+      "id": "jq-mcp",
+      "kind": "mcp-server",
+      "path": "mcp/jq.json",
+      "platforms": ["antigravity", "cursor"],
+      "upstream": "brew-cli"
+    },
+    {
+      "id": "inline-skill",
+      "kind": "skill",
+      "path": "skills/inline-skill/SKILL.md",
+      "platforms": ["antigravity", "cursor"],
+      "upstream": {
+        "provider": "pypi",
+        "url": "example-tool",
+        "runner": "uvx",
+        "riskTier": 1
+      }
+    }
+  ],
+  "targets": {
+    "antigravity": {},
+    "cursor": {}
+  }
+}"#,
+        );
+        write_file(&plugin_dir.join("mcp/jq.json"), r#"{"command":"jq"}"#);
+        write_file(
+            &plugin_dir.join("skills/inline-skill/SKILL.md"),
+            "---\nname: inline-skill\ndescription: Inline upstream skill\n---\n\nBody.\n",
+        );
+
+        let meta = ParsedPluginMeta::load(&plugin_dir.join("plugin-source.json")).expect("parse");
+        assert_eq!(meta.upstreams.len(), 2);
+        assert_eq!(meta.upstreams[0].provider, ProviderKind::Homebrew);
+        assert_eq!(meta.upstreams[0].runner.as_deref(), Some("brew"));
+
+        let comps = meta
+            .build_declared_components("local", &root, &plugin_dir)
+            .expect("components");
+        let mcp = comps.iter().find(|c| c.id == "jq-mcp").unwrap();
+        assert_eq!(
+            mcp.upstream.as_ref().and_then(|u| u.id.as_deref()),
+            Some("brew-cli")
+        );
+        assert_eq!(
+            mcp.upstream.as_ref().map(|u| u.provider),
+            Some(ProviderKind::Homebrew)
+        );
+        assert_eq!(
+            mcp.upstream.as_ref().and_then(|u| u.runner.as_deref()),
+            Some("brew")
+        );
+        assert_eq!(mcp.risk_tier, RiskTier::Tier2Runtime);
+        assert_eq!(
+            mcp.supported_platforms,
+            vec![PlatformTarget::Antigravity, PlatformTarget::Cursor]
+        );
+
+        let skill = comps.iter().find(|c| c.id == "inline-skill").unwrap();
+        assert_eq!(
+            skill.upstream.as_ref().map(|u| u.provider),
+            Some(ProviderKind::Pypi)
+        );
+        assert_eq!(
+            skill.upstream.as_ref().and_then(|u| u.runner.as_deref()),
+            Some("uvx")
+        );
+
+        // Duplicate upstream ID rejected
+        let dup_json = r#"{
+  "name": "dup",
+  "upstreams": [
+    {"id": "a", "provider": "npm", "url": "pkg-a", "riskTier": 2},
+    {"id": "a", "provider": "homebrew", "url": "pkg-b", "riskTier": 2}
+  ]
+}"#;
+        assert!(ParsedPluginMeta::parse_json(dup_json, "dup").is_err());
+
+        // Dangling upstream reference rejected
+        let dangling_json = r#"{
+  "name": "dangling",
+  "upstreams": [{"id": "a", "provider": "npm", "url": "pkg-a", "riskTier": 2}],
+  "components": [{"id": "c", "kind": "mcp-server", "path": "mcp.json", "upstream": "missing"}]
+}"#;
+        assert!(ParsedPluginMeta::parse_json(dangling_json, "dangling").is_err());
+
+        // Invalid runner rejected
+        let bad_runner_json = r#"{
+  "name": "bad-runner",
+  "upstream": {"provider": "npm", "url": "pkg-a", "runner": "curl", "riskTier": 2}
+}"#;
+        assert!(ParsedPluginMeta::parse_json(bad_runner_json, "bad-runner").is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -1955,6 +1955,7 @@ impl Cockpit {
                     provider: src.provider,
                     url: src.location.clone(),
                     git_ref: src.git_ref.clone(),
+                    runner: None,
                     risk_tier: comp.risk_tier,
                     license: None,
                 });

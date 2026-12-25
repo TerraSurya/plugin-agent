@@ -17,8 +17,9 @@ WORKSPACE_ENV = "PLUGIN_AGENT_WORKSPACE"
 AUDIT_SCRIPT = ".agents/plugins/meta-builder/scripts/audit_builders.py"
 BUILD_SCRIPT = "tools/plugin_builder.py"
 PLATFORMS = ("all", "antigravity", "codex", "opencode", "claude-code")
-TARGETS = ("antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code")
-UPSTREAM_PROVIDERS = ("git", "local", "npm", "pypi", "cargo", "release-asset", "remote-http")
+TARGETS = ("antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code", "cursor")
+UPSTREAM_PROVIDERS = ("git", "local", "npm", "pypi", "cargo", "homebrew", "release-asset", "remote-http")
+UPSTREAM_RUNNERS = ("npx", "uvx", "brew", "cargo", "pipx")
 UPSTREAM_MODES = ("vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package")
 
 
@@ -90,6 +91,7 @@ TOOLS = [
             "upstream_url": {"type": "string"},
             "upstream_ref": {"type": "string"},
             "upstream_mode": {"type": "string", "enum": list(UPSTREAM_MODES)},
+            "upstream_runner": {"type": "string", "enum": list(UPSTREAM_RUNNERS)},
             "risk_tier": {"type": "integer", "enum": [0, 1, 2]},
         },
         required=("plugin", "targets"),
@@ -120,7 +122,7 @@ TOOLS = [
         "Create a platform-native project from an existing template.",
         properties={
             "plugin": {"type": "string"},
-            "target": {"type": "string", "enum": [target for target in TARGETS if target != "chatgpt-web"]},
+            "target": {"type": "string", "enum": [target for target in TARGETS if target not in ("chatgpt-web", "cursor")]},
             "template": {"type": "string"},
             **NAMING_PROPERTIES,
         },
@@ -221,6 +223,8 @@ def _architecture_guide() -> str:
     guide = root / skill_path
     if not guide.is_file():
         guide = root / ".opencode" / skill_path
+    if not guide.is_file():
+        guide = root / ".cursor" / skill_path
     return guide.read_text(encoding="utf-8")
 
 
@@ -269,6 +273,7 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
                 ("upstream_url", "--upstream-url"),
                 ("upstream_ref", "--upstream-ref"),
                 ("upstream_mode", "--upstream-mode"),
+                ("upstream_runner", "--upstream-runner"),
             ):
                 if key in args:
                     flags.append(f"{flag}={args[key]}")
