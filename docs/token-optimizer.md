@@ -63,8 +63,37 @@ Safety guards:
 - `--out` refuses to write into the source directory or any subdirectory inside it.
 - Refuses to read or overwrite symlinked `SKILL.md` files.
 
+## Router Skill Compiler
+
+`pa-core::router` splits oversized `SKILL.md` files into a thin router skill plus on-demand `references/<slug>.md` files, and compiles group hub Router Skills for multi-skill directories.
+
+### Splitting Rules (`split_oversized_skill`)
+
+1. **Optional compression pass**: When `--reduce` (or `--aggressive`) is enabled, `reduce_skill_markdown` runs before measuring line count and splitting.
+2. **Threshold**: When trimmed body lines are `<= max_body_lines` (default `400`), the document is returned unchanged (`split: false`).
+3. **Fence-safe boundaries**: Only level-2 ATX headings (`## `) outside fenced code blocks (` ``` ` / `~~~`) start a new reference file. Text before the first `## ` stays as the preamble in the router; `###` subheadings stay inside their parent section.
+4. **Verbatim sections**: Each extracted section is copied verbatim to `references/<slug>.md` with a trailing newline. Slugs normalize non-alphanumeric characters to `-`, fall back to `section`, and deduplicate against both earlier slugs and `reserved_names` (existing regular files in source `references/`).
+5. **Index table**: The router keeps all original frontmatter lines verbatim and renders a Markdown table (`Section | Summary | File`) with escaped pipes and 120-character capped one-line summaries.
+
+### Hub Mode (`compile_hub_router`)
+
+Compiles a single thin `SKILL.md` indexing every skill under a root directory, sorted by skill ID, with first-sentence trigger summaries (160-character cap, pipes escaped) and forward-slash relative paths.
+
+### CLI Usage
+
+```bash
+# Split an oversized skill into a separate output directory
+pa compile-router <skill-dir-or-SKILL.md> --out <out-dir> [--max-lines 400] [--reduce] [--aggressive] [--json]
+
+# Compile a hub Router Skill for a directory of skills
+pa compile-router <skills-root> --hub --out <out-dir> [--name skill-router] [--description "..."] [--json]
+```
+
+Safety guards:
+- `--out` is required and refuses to write into the source directory or any subdirectory inside it.
+- Refuses to read or overwrite symlinked `SKILL.md` or reference files; skips symlinks when preserving existing `references/`.
+
 ### Planned `v0.4.0` Additions
 
-- **Router Skill Compiler** (`#110`): Auto-splitting oversized `SKILL.md` files into `references/<slug>.md` plus hub Router Skills.
 - **Local Rust MCP Gateway** (`#111`): Read-only stdio JSON-RPC server (`pa mcp-gateway`) for zero-file dynamic loading.
 - **Cockpit Integration** (`#112`): `InjectionStrategy::McpGateway` config emission and copy-vs-gateway token-savings preview.

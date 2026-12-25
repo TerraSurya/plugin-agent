@@ -12,6 +12,7 @@ pub mod merge;
 pub mod model;
 pub mod reducer;
 pub mod retrieval;
+pub mod router;
 pub mod skill;
 pub mod sync;
 pub mod tokens;
@@ -47,6 +48,7 @@ pub use retrieval::{
     RetrievalRequest, RetrievalResult, SkillCandidate, lexical_scores, personalized_pagerank,
     retrieve_within_budget,
 };
+pub use router::{HubEntry, RouterOptions, SplitSkill, compile_hub_router, split_oversized_skill};
 pub use skill::{SkillDocument, parse_skill_markdown};
 pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
 pub use tokens::{
