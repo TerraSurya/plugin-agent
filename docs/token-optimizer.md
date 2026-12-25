@@ -1,0 +1,41 @@
+# Token Optimizer Guide
+
+Overview of the deterministic, zero-network token optimization pipeline introduced in `v0.4.0` (background research in [Discussion #36](https://github.com/TerraSurya/plugin-agent/discussions/36)).
+
+## Dependency-Graph Retrieval
+
+`pa-core::retrieval` ranks skills using lexical seeding and deterministic reverse-aware personalized PageRank (PPR), then greedily packs complete prerequisite closures within a token budget.
+
+### Scoring and Graph Propagation
+
+1. **Lexical seeding (`lexical_scores`)**: Lowercases text, splits on non-alphanumeric boundaries, and ignores tokens shorter than 2 characters. Matching a query token in `name` adds `3.0`; matching in `description` adds `1.0`. The top `max_seeds` (default `5`) positive matches form the normalized teleport distribution.
+2. **Reverse-aware PPR (`personalized_pagerank`)**: Iterates deterministically over `BTreeMap` adjacency. Mass flows from dependent to prerequisite (`1.0`) and from prerequisite to dependent (`reverse_weight`, default `0.5`), teleporting back to the seed vector with damping factor `0.85` for `20` iterations.
+3. **Whole-closure budget packing (`retrieve_within_budget`)**:
+   - Ranks positive-scored candidates by score descending, then skill ID ascending.
+   - Resolves each candidate's full prerequisite closure using `SkillGraph::resolve_closure`.
+   - Adds the closure only when all remaining un-selected skills in that closure fit inside `budget_tokens`; otherwise the candidate is recorded in `dropped` (never partially hydrated).
+   - Unknown dependency references are recorded in `missing_dependencies` and excluded from traversal.
+   - Dependency cycles surface `CoreError::DependencyCycle` unchanged.
+   - Returns `selected` in topological order (prerequisites before dependents).
+
+### CLI Usage
+
+```bash
+pa retrieve <path> --query "<keywords>" --budget <tokens>
+pa retrieve <path> --query "<keywords>" --budget <tokens> --json
+```
+
+Example JSON fields returned by `pa retrieve --json`:
+
+- `selected`: Ordered list of selected skill IDs (`prerequisite -> dependent`).
+- `scores`: Ranked `[skill_id, ppr_score]` pairs for all positive-scored candidates.
+- `total_tokens`: Total estimated tokens across `selected`.
+- `dropped`: Ranked skill IDs skipped because their full prerequisite closure exceeded the remaining budget.
+- `missing_dependencies`: Unknown `[skill_id, missing_dep_id]` pairs encountered in the scanned tree.
+
+### Planned `v0.4.0` Additions
+
+- **SkillReducer** (`#109`): Deterministic `SKILL.md` compression without touching code fences or frontmatter keys.
+- **Router Skill Compiler** (`#110`): Auto-splitting oversized `SKILL.md` files into `references/<slug>.md` plus hub Router Skills.
+- **Local Rust MCP Gateway** (`#111`): Read-only stdio JSON-RPC server (`pa mcp-gateway`) for zero-file dynamic loading.
+- **Cockpit Integration** (`#112`): `InjectionStrategy::McpGateway` config emission and copy-vs-gateway token-savings preview.
