@@ -13,8 +13,8 @@ pub mod source;
 
 pub use ecc::{DEFAULT_ECC_REPO_URL, EccUpstreamSource};
 pub use git::{
-    GitSource, UpstreamIndex, index_upstream_tree, resolve_head_sha, validate_source_id,
-    xdg_sources_cache_dir,
+    ComponentGroup, GitSource, UpstreamIndex, index_upstream_tree, infer_component_group_label,
+    resolve_head_sha, validate_source_id, xdg_sources_cache_dir,
 };
 pub use inspector::{
     DoctorReport, EnvVarCheck, RunnerCheck, UpstreamInspection, UpstreamUpdateStatus,

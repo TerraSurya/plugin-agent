@@ -473,6 +473,7 @@ mod tests {
                 git_ref: String::from("main"),
                 commit_sha: Some(String::from("1234567890abcdef")),
                 detected_format: None,
+                catalog_plugins: Vec::new(),
                 components: vec![
                     make_component("skill-a", ComponentKind::Skill),
                     make_component("rule-a", ComponentKind::Rule),

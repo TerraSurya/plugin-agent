@@ -10,18 +10,19 @@ use iced::widget::{Id, operation, text_editor};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
     collect_component_config_patch, collect_component_emitted_files, index_upstream_tree,
-    resolve_head_sha, scan_project_inventory, validate_source_id, xdg_sources_cache_dir,
+    infer_component_group_label, resolve_head_sha, scan_project_inventory, validate_source_id,
+    xdg_sources_cache_dir,
 };
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
-    ComponentSelection, DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport,
-    MemberFolderKind, MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry,
-    OwnedKeyEntry, PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier,
-    SyncActionKind, UpstreamSpec, apply_multi_target_injection_with_patches,
-    build_project_manifest, canonical_value_hash, classify_member_folders,
-    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens,
-    infer_config_format, load_lockfile, merge_config_file, parse_skill_markdown, sha256_hex,
-    summarize_budget,
+    ComponentSelection, CrossSourceSlugCollision, DesiredInjection, FolderRole, GraphPreview,
+    InjectionMode, InjectionReport, MemberFolderKind, MultiTargetInjectionReport,
+    NativeCollisionWarning, NativeComponentEntry, OwnedKeyEntry, PlatformTarget, ProjectInventory,
+    ProjectLockfile, ProviderKind, RiskTier, SlugCollisionStrategy, SyncActionKind, UpstreamSpec,
+    apply_multi_target_injection_with_patches, build_project_manifest, canonical_value_hash,
+    classify_member_folders, detect_cross_source_slug_collisions, detect_overlapping_scopes,
+    estimate_skill_dir_tokens, estimate_text_tokens, infer_config_format, load_lockfile,
+    merge_config_file, parse_skill_markdown, resolve_effective_slug, sha256_hex, summarize_budget,
 };
 
 use crate::config::{
@@ -72,6 +73,34 @@ pub enum BreakdownCategory {
     Hooks,
 }
 
+/// Preview summary shown before staging a whole sub-plugin or category group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupStagePreview {
+    pub group_key: String,
+    pub label: String,
+    pub candidate_keys: Vec<String>,
+    pub skipped_unsupported: Vec<String>,
+    pub tier1_or_higher_ids: Vec<String>,
+    pub collision_ids: Vec<String>,
+    pub incremental_tokens: usize,
+    pub projected_total_tokens: usize,
+    pub budget_limit: usize,
+    pub over_budget: bool,
+}
+
+/// Non-blocking recommendation surfaced when a newly staged skill references missing dependencies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyRecommendation {
+    pub root_key: String,
+    pub root_id: String,
+    /// `(selection_key, component_id, estimated_tokens)` for each missing transitive dependency.
+    pub missing_deps: Vec<(String, String, usize)>,
+    pub incremental_tokens: usize,
+    pub projected_total_tokens: usize,
+    pub budget_limit: usize,
+    pub over_budget: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayModal {
     None,
@@ -82,6 +111,7 @@ pub enum OverlayModal {
     DeleteProjectConfirm(usize),
     Tier1Approval(String),
     Tier2Bootstrap(String),
+    GroupStageConfirm(GroupStagePreview),
 }
 
 /// Target shown in the right contextual inspector drawer.
@@ -519,6 +549,11 @@ pub enum Message {
     CloseInspector,
     CopyComponentId(String),
     RequestToggleComponent(String),
+    RequestStageGroup(String),
+    ConfirmStageGroup(String),
+    StageRecommendedDependencies,
+    DismissDependencyRecommendations,
+    ToggleNamespaceCollidingSlugs,
     ApproveTier1(String),
     ApproveTier2(String),
     ToggleAccordionSkills,
@@ -606,6 +641,8 @@ pub struct Cockpit {
     pub source_filter: Option<String>,
     pub platform_filter: Option<PlatformTarget>,
     pub expanded_plugins: BTreeSet<String>,
+    pub pending_dep_recommendations: Option<DependencyRecommendation>,
+    pub namespace_colliding_slugs: bool,
     pub standalone_skills: Vec<StandaloneSkillRecord>,
     pub source_indices: BTreeMap<String, UpstreamIndex>,
     pub source_roots: BTreeMap<String, PathBuf>,
@@ -825,6 +862,8 @@ impl Cockpit {
             source_filter: None,
             platform_filter: None,
             expanded_plugins: BTreeSet::new(),
+            pending_dep_recommendations: None,
+            namespace_colliding_slugs: false,
             standalone_skills,
             source_indices: BTreeMap::new(),
             source_roots: BTreeMap::new(),
@@ -1428,19 +1467,152 @@ impl Cockpit {
             .collect()
     }
 
-    /// Groups multi-component plugins (those declaring `plugin_id` with >1 item) for cherry-picking.
+    /// Groups multi-component plugins (by `plugin_id` when declared, else folder category)
+    /// for structured large-pack browsing and guarded staging.
     pub fn multi_component_plugins(&self) -> Vec<(String, Vec<&DiscoveredComponent>)> {
         let mut groups: BTreeMap<String, Vec<&DiscoveredComponent>> = BTreeMap::new();
         for comp in self.filtered_components() {
-            if let Some(pid) = comp.plugin_id.as_deref() {
-                let group_key = make_selection_key(&comp.source_id, pid);
-                groups.entry(group_key).or_default().push(comp);
-            }
+            let label = infer_component_group_label(comp);
+            let group_key = make_selection_key(&comp.source_id, &label);
+            groups.entry(group_key).or_default().push(comp);
         }
         groups
             .into_iter()
             .filter(|(_, items)| items.len() > 1)
             .collect()
+    }
+
+    /// Detects cross-source `(kind, slug)` collisions among the active project's selected components.
+    pub fn active_cross_source_collisions(&self) -> Vec<CrossSourceSlugCollision> {
+        let Some(project) = self.active_project() else {
+            return Vec::new();
+        };
+        let (_, target_keys) = self.resolve_selected_with_deps(project);
+        let mut entries = Vec::new();
+        for key in &target_keys {
+            if let Some((src, _, _, comp)) = self.resolve_component(key) {
+                entries.push((src.id.clone(), comp.kind, comp.id.clone()));
+            }
+        }
+        detect_cross_source_slug_collisions(&entries)
+    }
+
+    /// Builds a dry-run preview before staging all compatible components in a group.
+    pub fn compute_group_stage_preview(&self, group_key: &str) -> Option<GroupStagePreview> {
+        let project = self.active_project()?;
+        let adapter = adapter_for(project.target_platform);
+        let (_, items) = self
+            .multi_component_plugins()
+            .into_iter()
+            .find(|(k, _)| k == group_key)?;
+        let label = group_key
+            .split_once("::")
+            .map(|(_, l)| l.to_string())
+            .unwrap_or_else(|| group_key.to_string());
+
+        let (_, current_budget, _) = self.compute_preview();
+        let current_tokens = current_budget.total_active_tokens;
+
+        let mut simulated_entries: Vec<(String, ComponentKind, String)> = Vec::new();
+        for existing in &project.selected_ids {
+            if let Some((src, _, _, comp)) = self.resolve_component(existing) {
+                simulated_entries.push((src.id.clone(), comp.kind, comp.id.clone()));
+            }
+        }
+
+        let mut candidate_keys = Vec::new();
+        let mut skipped_unsupported = Vec::new();
+        let mut tier1_or_higher_ids = Vec::new();
+        let mut incremental_tokens = 0usize;
+
+        for comp in items {
+            let key = make_selection_key(&comp.source_id, &comp.id);
+            let already =
+                project.selected_ids.contains(&key) || project.selected_ids.contains(&comp.id);
+            if already {
+                continue;
+            }
+            if adapter.unsupported_reason(comp.kind).is_some() {
+                skipped_unsupported.push(comp.id.clone());
+                continue;
+            }
+            if comp.risk_tier != RiskTier::Tier0Declarative {
+                tier1_or_higher_ids.push(comp.id.clone());
+            }
+            incremental_tokens += comp.estimated_tokens;
+            simulated_entries.push((comp.source_id.clone(), comp.kind, comp.id.clone()));
+            candidate_keys.push(key);
+        }
+
+        let collision_ids: Vec<String> = detect_cross_source_slug_collisions(&simulated_entries)
+            .into_iter()
+            .map(|c| c.slug)
+            .collect();
+        let projected_total_tokens = current_tokens + incremental_tokens;
+        let budget_limit = project.budget_limit;
+        let over_budget = projected_total_tokens > budget_limit;
+
+        Some(GroupStagePreview {
+            group_key: group_key.to_string(),
+            label,
+            candidate_keys,
+            skipped_unsupported,
+            tier1_or_higher_ids,
+            collision_ids,
+            incremental_tokens,
+            projected_total_tokens,
+            budget_limit,
+            over_budget,
+        })
+    }
+
+    /// Computes missing transitive skill dependencies and incremental token cost for `key`.
+    pub fn compute_dependency_recommendations(
+        &self,
+        key: &str,
+    ) -> Option<DependencyRecommendation> {
+        let project = self.active_project()?;
+        let (src, _, idx, comp) = self.resolve_component(key)?;
+        if comp.kind != ComponentKind::Skill {
+            return None;
+        }
+        let graph = idx.to_skill_graph();
+        let gp = graph
+            .preview_selection(std::slice::from_ref(&comp.id))
+            .ok()?;
+        let mut missing_deps = Vec::new();
+        let mut incremental_tokens = 0usize;
+        for dep_id in &gp.transitive_additions {
+            let dep_key = make_selection_key(&src.id, dep_id);
+            let already =
+                project.selected_ids.contains(&dep_key) || project.selected_ids.contains(dep_id);
+            if already {
+                continue;
+            }
+            if let Some(dep_comp) = idx
+                .components
+                .iter()
+                .find(|c| c.kind == ComponentKind::Skill && &c.id == dep_id)
+            {
+                incremental_tokens += dep_comp.estimated_tokens;
+                missing_deps.push((dep_key, dep_comp.id.clone(), dep_comp.estimated_tokens));
+            }
+        }
+        if missing_deps.is_empty() {
+            return None;
+        }
+        let (_, current_budget, _) = self.compute_preview();
+        let projected_total_tokens = current_budget.total_active_tokens + incremental_tokens;
+        let budget_limit = project.budget_limit;
+        Some(DependencyRecommendation {
+            root_key: key.to_string(),
+            root_id: comp.id.clone(),
+            missing_deps,
+            incremental_tokens,
+            projected_total_tokens,
+            budget_limit,
+            over_budget: projected_total_tokens > budget_limit,
+        })
     }
 
     pub fn standalone_skills_dir(&self) -> Option<PathBuf> {
@@ -1876,6 +2048,28 @@ impl Cockpit {
         let (_, target_keys) = self.resolve_selected_with_deps(&project);
         let target_mode = project.injection_mode;
 
+        let cross_collisions = self.active_cross_source_collisions();
+        if !cross_collisions.is_empty() && !self.namespace_colliding_slugs {
+            let summary: Vec<String> = cross_collisions.iter().map(|c| c.message.clone()).collect();
+            self.set_status(
+                format!(
+                    "Cross-source slug collision — enable prefix namespacing or resolve: {}",
+                    summary.join("; ")
+                ),
+                true,
+            );
+            return;
+        }
+        let colliding_pairs: BTreeSet<(ComponentKind, String)> = cross_collisions
+            .iter()
+            .map(|c| (c.kind, c.slug.clone()))
+            .collect();
+        let strategy = if self.namespace_colliding_slugs {
+            SlugCollisionStrategy::PrefixWithSourceId
+        } else {
+            SlugCollisionStrategy::FailOnCollision
+        };
+
         let mut desired = Vec::new();
         let mut desired_patches = Vec::new();
         let mut upstreams_map: BTreeMap<String, UpstreamSpec> = BTreeMap::new();
@@ -1894,6 +2088,10 @@ impl Cockpit {
                 );
                 return;
             }
+            let is_colliding = colliding_pairs.contains(&(comp.kind, comp.id.clone()));
+            let effective_slug = resolve_effective_slug(&src.id, &comp.id, is_colliding, strategy);
+            let mut effective_comp = comp.clone();
+            effective_comp.id = effective_slug.clone();
             let full_src = src_root.join(&comp.relative_path);
             if adapter
                 .config_target_for(&primary_path, comp.kind)
@@ -1902,7 +2100,7 @@ impl Cockpit {
                 match collect_component_config_patch(
                     adapter.as_ref(),
                     &primary_path,
-                    comp,
+                    &effective_comp,
                     &full_src,
                     target_mode,
                 ) {
@@ -1913,7 +2111,8 @@ impl Cockpit {
                     }
                     Ok(None) => {}
                     Err(err) => {
-                        self.status_message = format!("Failed collecting '{}': {err}", comp.id);
+                        self.status_message =
+                            format!("Failed collecting '{}': {err}", effective_slug);
                         return;
                     }
                 }
@@ -1922,20 +2121,21 @@ impl Cockpit {
                 let emitted = match collect_component_emitted_files(
                     adapter.as_ref(),
                     comp.kind,
-                    &comp.id,
+                    &effective_slug,
                     &full_src,
                     include_scripts,
                 ) {
                     Ok(files) => files,
                     Err(err) => {
-                        self.status_message = format!("Failed collecting '{}': {err}", comp.id);
+                        self.status_message =
+                            format!("Failed collecting '{}': {err}", effective_slug);
                         return;
                     }
                 };
 
                 for (target_rel_path, content) in emitted {
                     desired.push(DesiredInjection {
-                        component_id: comp.id.clone(),
+                        component_id: effective_slug.clone(),
                         source_id: idx.source_id.clone(),
                         source_url: idx.source_url.clone(),
                         commit_sha: idx.commit_sha.clone(),
@@ -1960,7 +2160,7 @@ impl Cockpit {
                     license: None,
                 });
             selections.push(ComponentSelection {
-                id: comp.id.clone(),
+                id: effective_slug,
                 source_id: src.id.clone(),
                 kind: comp.kind,
                 mode: target_mode,
@@ -2165,14 +2365,25 @@ impl Cockpit {
 
     pub fn toggle_component_unchecked(&mut self, key: &str) {
         let bare_id = key.split_once("::").map(|(_, comp_id)| comp_id);
+        let mut added = false;
         if let Some(p) = self.active_project_mut() {
             let removed_composite = p.selected_ids.remove(key);
             let removed_bare = bare_id.is_some_and(|b| p.selected_ids.remove(b));
             if !removed_composite && !removed_bare {
                 p.selected_ids.insert(key.to_string());
+                added = true;
             }
             p.last_report = None;
             p.last_multi_report = None;
+        }
+        if added {
+            self.pending_dep_recommendations = self.compute_dependency_recommendations(key);
+        } else if self
+            .pending_dep_recommendations
+            .as_ref()
+            .is_some_and(|r| r.root_key == key)
+        {
+            self.pending_dep_recommendations = None;
         }
         if !self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
             self.open_inspected_target(InspectedTarget::Catalog(key.to_string()));
@@ -3680,6 +3891,112 @@ impl Cockpit {
                     }
                     _ => self.toggle_component_unchecked(&id),
                 }
+            }
+            Message::RequestStageGroup(group_key) => {
+                if self.projects.is_empty() {
+                    self.status_message = String::from("Create a project before staging a group.");
+                    self.overlay = OverlayModal::CreateProject;
+                    return Task::none();
+                }
+                if let Some(preview) = self.compute_group_stage_preview(&group_key) {
+                    if preview.candidate_keys.is_empty() {
+                        self.set_status(
+                            format!(
+                                "No additional compatible items to stage in '{}'.",
+                                preview.label
+                            ),
+                            false,
+                        );
+                    } else {
+                        self.overlay = OverlayModal::GroupStageConfirm(preview);
+                    }
+                }
+            }
+            Message::ConfirmStageGroup(group_key) => {
+                if let Some(preview) = self.compute_group_stage_preview(&group_key) {
+                    let count = preview.candidate_keys.len();
+                    if let Some(p) = self.active_project_mut() {
+                        for key in &preview.candidate_keys {
+                            p.selected_ids.insert(key.clone());
+                        }
+                        p.last_report = None;
+                        p.last_multi_report = None;
+                    }
+                    self.overlay = OverlayModal::None;
+                    self.refresh_active_project_inventory();
+                    self.persist();
+                    self.set_status(
+                        format!(
+                            "Staged {count} component(s) from '{}' (~{} tok added).",
+                            preview.label, preview.incremental_tokens
+                        ),
+                        false,
+                    );
+                } else {
+                    self.overlay = OverlayModal::None;
+                }
+            }
+            Message::StageRecommendedDependencies => {
+                if let Some(rec) = self.pending_dep_recommendations.take() {
+                    let mut staged = 0usize;
+                    let mut gated_key: Option<(String, RiskTier)> = None;
+                    for (dep_key, _, _) in &rec.missing_deps {
+                        let risk = self
+                            .resolve_component(dep_key)
+                            .map(|(_, _, _, c)| c.risk_tier);
+                        match risk {
+                            Some(RiskTier::Tier1Executable) if self.prompt_tier1 => {
+                                gated_key = Some((dep_key.clone(), RiskTier::Tier1Executable));
+                                break;
+                            }
+                            Some(RiskTier::Tier2Runtime) => {
+                                gated_key = Some((dep_key.clone(), RiskTier::Tier2Runtime));
+                                break;
+                            }
+                            _ => {
+                                if let Some(p) = self.active_project_mut() {
+                                    p.selected_ids.insert(dep_key.clone());
+                                    p.last_report = None;
+                                    p.last_multi_report = None;
+                                }
+                                staged += 1;
+                            }
+                        }
+                    }
+                    self.refresh_active_project_inventory();
+                    self.persist();
+                    if let Some((key, RiskTier::Tier1Executable)) = gated_key {
+                        self.overlay = OverlayModal::Tier1Approval(key);
+                    } else if let Some((key, RiskTier::Tier2Runtime)) = gated_key {
+                        self.overlay = OverlayModal::Tier2Bootstrap(key);
+                    } else {
+                        self.set_status(
+                            format!(
+                                "Staged {staged} recommended dependency(ies) for '{}'.",
+                                rec.root_id
+                            ),
+                            false,
+                        );
+                    }
+                }
+            }
+            Message::DismissDependencyRecommendations => {
+                self.pending_dep_recommendations = None;
+            }
+            Message::ToggleNamespaceCollidingSlugs => {
+                self.namespace_colliding_slugs = !self.namespace_colliding_slugs;
+                if let Some(p) = self.active_project_mut() {
+                    p.last_report = None;
+                    p.last_multi_report = None;
+                }
+                self.set_status(
+                    if self.namespace_colliding_slugs {
+                        "Cross-source slug collisions will be prefixed with <source_id>--"
+                    } else {
+                        "Cross-source slug collisions will block sync until resolved"
+                    },
+                    false,
+                );
             }
             Message::ApproveTier1(id) | Message::ApproveTier2(id) => {
                 self.toggle_component_unchecked(&id);

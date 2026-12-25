@@ -1163,6 +1163,10 @@ fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         }
     }
 
+    if let Some(rec) = &app.pending_dep_recommendations {
+        content = content.push(dependency_recommendation_banner(rec));
+    }
+
     let plugin_groups = app.multi_component_plugins();
     if !plugin_groups.is_empty() {
         content = content.push(multi_component_plugins_section(app, plugin_groups));
@@ -1187,6 +1191,7 @@ fn multi_component_plugins_section<'a>(
         let (src_id, plugin_id) = group_key
             .split_once("::")
             .unwrap_or(("", group_key.as_str()));
+        let group_tokens: usize = items.iter().map(|c| c.estimated_tokens).sum();
         let mut hdr_row = row![
             icons::icon(
                 icons::CHEVRON_DOWN,
@@ -1205,12 +1210,16 @@ fn multi_component_plugins_section<'a>(
                 None
             ),
             pill(
-                format!("{} components", items.len()),
+                format!("{} components · ~{group_tokens} tok", items.len()),
                 theme::TRACK_BG,
                 theme::FG_MUTED,
                 None,
             ),
             Space::new().width(Length::Fill),
+            button(text("Stage Group").size(10).color(theme::FG_SOFT))
+                .padding([3, 8])
+                .style(theme::secondary_button)
+                .on_press(Message::RequestStageGroup(group_key.clone())),
             text(if expanded { "Collapse" } else { "Cherry-Pick" })
                 .size(11)
                 .color(theme::LINK_BLUE),
@@ -1309,7 +1318,7 @@ fn multi_component_plugins_section<'a>(
     }
 
     column![
-        text("Multi-Component Plugins (Cherry-Pick)")
+        text("Grouped Packs & Sub-Plugins (Cherry-Pick)")
             .size(14)
             .color(theme::FG),
         container(card)
@@ -1318,6 +1327,232 @@ fn multi_component_plugins_section<'a>(
     ]
     .spacing(8)
     .into()
+}
+
+fn dependency_recommendation_banner(
+    rec: &crate::state::DependencyRecommendation,
+) -> Element<'_, Message> {
+    let dep_list = rec
+        .missing_deps
+        .iter()
+        .map(|(_, id, tok)| format!("{id} (~{tok} tok)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let budget_note = if rec.over_budget {
+        format!(
+            "OVER BUDGET: {} / {} tok",
+            rec.projected_total_tokens, rec.budget_limit
+        )
+    } else {
+        format!(
+            "Projected: {} / {} tok",
+            rec.projected_total_tokens, rec.budget_limit
+        )
+    };
+    let mut actions = row![
+        button(text("Stage Dependencies").size(11))
+            .padding([5, 10])
+            .style(theme::primary_button)
+            .on_press(Message::StageRecommendedDependencies),
+        button(text("Dismiss").size(11).color(theme::FG_MUTED))
+            .padding([5, 10])
+            .style(theme::ghost_button)
+            .on_press(Message::DismissDependencyRecommendations),
+    ]
+    .spacing(8);
+    if rec.over_budget {
+        actions = actions.push(pill(
+            "Over Budget",
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    }
+    container(
+        column![
+            row![
+                text(format!("Recommended dependencies for '{}'", rec.root_id))
+                    .size(13)
+                    .color(theme::FG),
+                Space::new().width(Length::Fill),
+                text(format!("+~{} tok · {budget_note}", rec.incremental_tokens))
+                    .size(11)
+                    .color(if rec.over_budget {
+                        theme::TIER2_RED
+                    } else {
+                        theme::FG_MUTED
+                    }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(dep_list).size(11).color(theme::FG_SOFT),
+            actions,
+        ]
+        .spacing(8),
+    )
+    .padding([10, 14])
+    .width(Length::Fill)
+    .style(theme::grouped_card_style)
+    .into()
+}
+
+fn cross_source_collision_banner(
+    collisions: &[pa_core::CrossSourceSlugCollision],
+    namespacing_enabled: bool,
+) -> Element<'static, Message> {
+    let mut lines = column![].spacing(4);
+    for col in collisions {
+        let map_hint = col
+            .namespaced_slugs
+            .iter()
+            .map(|(src, ns)| format!("{src} → {ns}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines = lines.push(
+            text(format!("• {} ({map_hint})", col.message))
+                .size(11)
+                .color(theme::FG_SOFT),
+        );
+    }
+    let btn_label = if namespacing_enabled {
+        "Using Source-ID Prefix (Click to Block)"
+    } else {
+        "Prefix Collisions with Source ID"
+    };
+    container(
+        column![
+            row![
+                pill(
+                    if namespacing_enabled {
+                        "NAMESPACED"
+                    } else {
+                        "COLLISION"
+                    },
+                    if namespacing_enabled {
+                        theme::PILL_GLOBAL.0
+                    } else {
+                        theme::PILL_DANGER.0
+                    },
+                    if namespacing_enabled {
+                        theme::PILL_GLOBAL.1
+                    } else {
+                        theme::PILL_DANGER.1
+                    },
+                    None,
+                ),
+                text(format!(
+                    "{} cross-source slug collision(s)",
+                    collisions.len()
+                ))
+                .size(13)
+                .color(theme::FG),
+                Space::new().width(Length::Fill),
+                button(text(btn_label).size(11))
+                    .padding([5, 10])
+                    .style(if namespacing_enabled {
+                        theme::secondary_button
+                    } else {
+                        theme::primary_button
+                    })
+                    .on_press(Message::ToggleNamespaceCollidingSlugs),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            lines,
+        ]
+        .spacing(8),
+    )
+    .padding([10, 14])
+    .width(Length::Fill)
+    .style(theme::grouped_card_style)
+    .into()
+}
+
+fn group_stage_modal<'a>(
+    viewport_w: f32,
+    preview: &'a crate::state::GroupStagePreview,
+) -> Element<'a, Message> {
+    let mut details = column![
+        text(format!(
+            "Stage {} compatible component(s) from '{}'",
+            preview.candidate_keys.len(),
+            preview.label
+        ))
+        .size(15)
+        .color(theme::FG),
+        text(format!(
+            "Token delta: +~{} tok · Projected: {} / {} tok",
+            preview.incremental_tokens, preview.projected_total_tokens, preview.budget_limit
+        ))
+        .size(12)
+        .color(if preview.over_budget {
+            theme::TIER2_RED
+        } else {
+            theme::FG_MUTED
+        }),
+    ]
+    .spacing(8);
+
+    if preview.over_budget {
+        details = details.push(pill(
+            "OVER TOKEN BUDGET — Review before staging",
+            theme::PILL_DANGER.0,
+            theme::PILL_DANGER.1,
+            None,
+        ));
+    }
+    if !preview.skipped_unsupported.is_empty() {
+        details = details.push(
+            text(format!(
+                "Skipping unsupported: {}",
+                preview.skipped_unsupported.join(", ")
+            ))
+            .size(11)
+            .color(theme::FG_MUTED),
+        );
+    }
+    if !preview.tier1_or_higher_ids.is_empty() {
+        details = details.push(
+            text(format!(
+                "Includes Tier 1/2 executable/runtime item(s): {}",
+                preview.tier1_or_higher_ids.join(", ")
+            ))
+            .size(11)
+            .color(theme::TIER1_AMBER),
+        );
+    }
+    if !preview.collision_ids.is_empty() {
+        details = details.push(
+            text(format!(
+                "Cross-source slug collision(s): {}",
+                preview.collision_ids.join(", ")
+            ))
+            .size(11)
+            .color(theme::TIER2_RED),
+        );
+    }
+
+    details = details.push(
+        row![
+            Space::new().width(Length::Fill),
+            button(text("Cancel").size(12))
+                .padding([7, 14])
+                .style(theme::secondary_button)
+                .on_press(Message::CloseOverlay),
+            button(text("Stage Group").size(12))
+                .padding([7, 14])
+                .style(theme::primary_button)
+                .on_press(Message::ConfirmStageGroup(preview.group_key.clone())),
+        ]
+        .spacing(8),
+    );
+
+    let width = (viewport_w - 48.0).clamp(320.0, 520.0);
+    container(details)
+        .padding(20)
+        .width(Length::Fixed(width))
+        .style(theme::modal_style(theme::BORDER))
+        .into()
 }
 
 fn standalone_skills_section<'a>(app: &'a Cockpit) -> Element<'a, Message> {
@@ -2880,6 +3115,13 @@ fn project_injected_view<'a>(
     .spacing(8);
 
     let mut page = column![header, summary_bar];
+    let cross_collisions = app.active_cross_source_collisions();
+    if !cross_collisions.is_empty() {
+        page = page.push(cross_source_collision_banner(
+            &cross_collisions,
+            app.namespace_colliding_slugs,
+        ));
+    }
     if !project.cached_inventory.collisions.is_empty() {
         page = page.push(collision_warnings_card(
             &project.cached_inventory.collisions,
@@ -3174,6 +3416,13 @@ fn diff_sync_view<'a>(app: &'a Cockpit, _budget: pa_core::BudgetSummary) -> Elem
         .spacing(10)
         .align_y(Alignment::Center),
     ];
+    let cross_collisions = app.active_cross_source_collisions();
+    if !cross_collisions.is_empty() {
+        page = page.push(cross_source_collision_banner(
+            &cross_collisions,
+            app.namespace_colliding_slugs,
+        ));
+    }
     if !project.cached_inventory.collisions.is_empty() {
         page = page.push(collision_warnings_card(
             &project.cached_inventory.collisions,
@@ -4114,6 +4363,7 @@ fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
             "Enable Once",
             Message::ApproveTier2(id.clone()),
         ),
+        OverlayModal::GroupStageConfirm(preview) => group_stage_modal(app.viewport_size.0, preview),
     };
 
     let backdrop_dismissible = matches!(

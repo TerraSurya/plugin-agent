@@ -946,3 +946,208 @@ fn regression_confirm_pending_discard_reloads_close_right_sidebar_and_clears_cro
     assert!(app.inspected_file.is_none());
     assert!(app.inspected_id.is_none());
 }
+
+#[test]
+fn large_pack_grouping_budget_guard_and_dependency_recommendations() {
+    let tmp = TempDir::new("large-pack-group-deps");
+    let src_root = tmp.path().join("mega-src");
+    let project_root = tmp.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+
+    // Marketplace catalog with sub-plugin pack-alpha containing two skills (one referencing the other)
+    // and one Tier 1 hook.
+    fs::create_dir_all(src_root.join(".claude-plugin")).unwrap();
+    fs::write(
+        src_root.join(".claude-plugin/marketplace.json"),
+        r#"{
+  "name": "mega-pack",
+  "plugins": [
+    {"name": "pack-alpha", "source": "./plugins/alpha"}
+  ]
+}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(src_root.join("plugins/alpha/skills/base-skill")).unwrap();
+    fs::write(
+        src_root.join("plugins/alpha/skills/base-skill/SKILL.md"),
+        format!(
+            "---\nname: base-skill\ndescription: Base helper\n---\n{}\n",
+            "word ".repeat(200)
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(src_root.join("plugins/alpha/skills/top-skill")).unwrap();
+    fs::write(
+        src_root.join("plugins/alpha/skills/top-skill/SKILL.md"),
+        "---\nname: top-skill\ndescription: Top skill\ndepends_on:\n  - base-skill\n---\nCalls base-skill.\n",
+    )
+    .unwrap();
+    fs::create_dir_all(src_root.join("plugins/alpha/hooks")).unwrap();
+    fs::write(
+        src_root.join("plugins/alpha/hooks/check.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo ok"}]}]}}"#,
+    )
+    .unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![config::SourceConfig {
+        id: "mega".into(),
+        provider: pa_core::ProviderKind::Local,
+        location: src_root.to_string_lossy().into_owned(),
+        git_ref: None,
+        pinned_sha: None,
+        enabled: true,
+    }];
+    app.reload_source_index();
+    let mut project = ProjectEntry::new(
+        "Large Pack Proj",
+        project_root.to_string_lossy().into_owned(),
+        false,
+    );
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project.budget_limit = 50; // intentionally low to trigger over-budget warning
+    app.projects.push(project);
+    app.active_project_idx = 0;
+
+    let groups = app.multi_component_plugins();
+    assert!(
+        groups
+            .iter()
+            .any(|(k, items)| k == "mega::pack-alpha" && items.len() == 3)
+    );
+
+    // Request staging the whole group opens GroupStageConfirm with over-budget & Tier 1 info
+    let _ = app.update(Message::RequestStageGroup("mega::pack-alpha".into()));
+    match &app.overlay {
+        OverlayModal::GroupStageConfirm(preview) => {
+            assert_eq!(preview.candidate_keys.len(), 3);
+            assert!(preview.over_budget);
+            assert!(preview.incremental_tokens > 50);
+            assert!(
+                preview
+                    .tier1_or_higher_ids
+                    .contains(&"hook:check".to_string())
+            );
+        }
+        other => panic!("expected GroupStageConfirm, got {other:?}"),
+    }
+    let _ = views::root_view(&app);
+
+    let _ = app.update(Message::ConfirmStageGroup("mega::pack-alpha".into()));
+    assert_eq!(app.active_project().unwrap().selected_ids.len(), 3);
+
+    // Clear and test single-skill staging -> dependency-closure recommendation banner
+    app.active_project_mut().unwrap().selected_ids.clear();
+    let _ = app.update(Message::RequestToggleComponent("mega::top-skill".into()));
+    let rec = app
+        .pending_dep_recommendations
+        .as_ref()
+        .expect("should recommend base-skill");
+    assert_eq!(rec.root_id, "top-skill");
+    assert!(rec.missing_deps.iter().any(|(_, id, _)| id == "base-skill"));
+    assert!(rec.incremental_tokens > 0);
+    assert!(rec.over_budget);
+    let _ = views::root_view(&app);
+
+    let _ = app.update(Message::StageRecommendedDependencies);
+    assert!(app.pending_dep_recommendations.is_none());
+    assert!(
+        app.active_project()
+            .unwrap()
+            .selected_ids
+            .contains("mega::base-skill")
+    );
+}
+
+#[test]
+fn cross_source_slug_collision_guard_and_tier1_hook_coexistence() {
+    let tmp = TempDir::new("cross-source-hooks");
+    let src_a = tmp.path().join("src-a");
+    let src_b = tmp.path().join("src-b");
+    let project_root = tmp.path().join("project");
+    fs::create_dir_all(src_a.join("hooks")).unwrap();
+    fs::create_dir_all(src_b.join("hooks")).unwrap();
+    fs::create_dir_all(&project_root).unwrap();
+
+    fs::write(
+        src_a.join("hooks/pre-check.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo from-a"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src_b.join("hooks/pre-check.json"),
+        r#"{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"echo from-b"}]}]}}"#,
+    )
+    .unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![
+        config::SourceConfig {
+            id: "alpha".into(),
+            provider: pa_core::ProviderKind::Local,
+            location: src_a.to_string_lossy().into_owned(),
+            git_ref: None,
+            pinned_sha: None,
+            enabled: true,
+        },
+        config::SourceConfig {
+            id: "beta".into(),
+            provider: pa_core::ProviderKind::Local,
+            location: src_b.to_string_lossy().into_owned(),
+            git_ref: None,
+            pinned_sha: None,
+            enabled: true,
+        },
+    ];
+    app.reload_source_index();
+    let mut project = ProjectEntry::new(
+        "Hook Proj",
+        project_root.to_string_lossy().into_owned(),
+        false,
+    );
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project.injection_mode = InjectionMode::TeamCommitted;
+    app.projects.push(project);
+    app.active_project_idx = 0;
+
+    // Both Tier 1 hooks require explicit approval before staging
+    let _ = app.update(Message::RequestToggleComponent(
+        "alpha::hook:pre-check".into(),
+    ));
+    assert!(matches!(app.overlay, OverlayModal::Tier1Approval(_)));
+    let _ = app.update(Message::ApproveTier1("alpha::hook:pre-check".into()));
+
+    let _ = app.update(Message::RequestToggleComponent(
+        "beta::hook:pre-check".into(),
+    ));
+    assert!(matches!(app.overlay, OverlayModal::Tier1Approval(_)));
+    let _ = app.update(Message::ApproveTier1("beta::hook:pre-check".into()));
+
+    let collisions = app.active_cross_source_collisions();
+    assert_eq!(collisions.len(), 1);
+    assert_eq!(collisions[0].kind, ComponentKind::Hook);
+    assert_eq!(collisions[0].slug, "hook:pre-check");
+
+    // Default FailOnCollision refuses sync without touching disk
+    app.run_injection(false);
+    assert!(app.status_is_error);
+    assert!(!project_root.join(".claude/settings.json").exists());
+
+    // Render diff view with collision banner
+    app.view = MainView::DiffAndSync;
+    let _ = views::root_view(&app);
+
+    // Enable source-ID prefix namespacing and apply sync
+    let _ = app.update(Message::ToggleNamespaceCollidingSlugs);
+    assert!(app.namespace_colliding_slugs);
+    app.run_injection(false);
+    assert!(!app.status_is_error, "sync failed: {}", app.status_message);
+
+    // Both hooks coexist safely inside .claude/settings.json with owned keys in lock.json
+    let settings = fs::read_to_string(project_root.join(".claude/settings.json")).unwrap();
+    assert!(settings.contains("from-a"));
+    assert!(settings.contains("from-b"));
+    let lock = load_lockfile(&project_root).unwrap();
+    assert!(lock.entries.contains_key("alpha--hook:pre-check"));
+    assert!(lock.entries.contains_key("beta--hook:pre-check"));
+}
