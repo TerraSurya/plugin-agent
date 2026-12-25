@@ -25,7 +25,7 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
   - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.
 - **Root rule symlinks:** Root `AGENTS.md` is canonical; `GEMINI.md` and `CLAUDE.md` symlink to `AGENTS.md`. Do not break them.
-- **Language policy:** Write all AI-agent responses, commits, Issues, PRs, Discussions, docs, and handoff notes in clear, concise English (even if the user sends a prompt in another language).
+- **Language policy:** Write all commits, Issues, PRs, Discussions, docs, and handoff notes in clear, concise English. For interactive chat discussions with the human, reply in the language the human uses (e.g., Indonesian, Japanese, English).
 
 ## 2. Strict 5-Mode Router & Next-Issue Rule
 
