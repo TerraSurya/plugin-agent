@@ -85,11 +85,22 @@ pub fn load_indexed_skills(
         if comp.kind != ComponentKind::Skill {
             continue;
         }
-        let src_file = canon_root.join(&comp.relative_path);
+        let mut src_file = canon_root.join(&comp.relative_path);
         let Ok(meta) = fs::symlink_metadata(&src_file) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            src_file = src_file.join("SKILL.md");
+            let Ok(skill_meta) = fs::symlink_metadata(&src_file) else {
+                continue;
+            };
+            if skill_meta.file_type().is_symlink() || !skill_meta.is_file() {
+                continue;
+            }
+        } else if !meta.is_file() {
             continue;
         }
         let Ok(canon_skill_md) = fs::canonicalize(&src_file) else {
@@ -143,7 +154,11 @@ pub fn load_indexed_skills(
             .filter(|r| r.as_str() != comp.id)
             .cloned()
             .collect();
-        let rel_path = comp.relative_path.to_string_lossy().replace('\\', "/");
+        let rel_path = canon_skill_md
+            .strip_prefix(&canon_root)
+            .unwrap_or(&comp.relative_path)
+            .to_string_lossy()
+            .replace('\\', "/");
 
         out.push(LoadedSkill {
             id: comp.id.clone(),

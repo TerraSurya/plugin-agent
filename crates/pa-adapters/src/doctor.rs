@@ -110,10 +110,11 @@ where
             runners_set.insert(r);
         }
         let key = format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             u.id.as_deref().unwrap_or(""),
             u.provider as u8,
-            u.url
+            u.url,
+            u.git_ref.as_deref().unwrap_or("")
         );
         if seen_upstreams.insert(key) {
             upstreams.push(u.clone());
@@ -490,6 +491,50 @@ mod tests {
         exec_perms.set_mode(0o755);
         fs::set_permissions(&non_exec, exec_perms).unwrap();
         assert_eq!(find_in_path_env("my-tool", dir.as_os_str()), Some(non_exec));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doctor_deduplicates_upstreams_including_ref() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pa-doctor-ref-dedup-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("plugin-source.json");
+        fs::write(
+            &manifest,
+            r#"{
+  "name": "ref-dedup-demo",
+  "upstreams": [
+    {"id": "a", "provider": "git", "url": "https://example.invalid/repo.git", "ref": "aaaaaaa", "riskTier": 0},
+    {"id": "b", "provider": "git", "url": "https://example.invalid/repo.git", "ref": "bbbbbbb", "riskTier": 0}
+  ],
+  "components": [
+    {"id": "c1", "kind": "rule", "path": "r1.md", "upstream": {"provider": "git", "url": "https://example.invalid/shared.git", "ref": "1111111", "riskTier": 0}},
+    {"id": "c2", "kind": "rule", "path": "r2.md", "upstream": {"provider": "git", "url": "https://example.invalid/shared.git", "ref": "2222222", "riskTier": 0}}
+  ]
+}"#,
+        )
+        .unwrap();
+
+        let report = run_plugin_doctor_with(
+            &manifest,
+            true,
+            |_| None,
+            |_| false,
+            |u| Ok(u.git_ref.clone().unwrap_or_default()),
+        )
+        .expect("doctor");
+        assert_eq!(report.updates.len(), 4);
+        let refs: Vec<&str> = report
+            .updates
+            .iter()
+            .filter_map(|u| u.pinned_ref.as_deref())
+            .collect();
+        assert_eq!(refs, vec!["aaaaaaa", "bbbbbbb", "1111111", "2222222"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

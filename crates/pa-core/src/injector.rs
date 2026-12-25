@@ -1218,13 +1218,13 @@ pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> Core
 }
 
 pub fn load_manifest(primary_folder: &Path) -> CoreResult<ProjectManifest> {
-    let path = primary_folder.join(MANIFEST_REL_PATH);
+    let path = validate_relative_path(primary_folder, MANIFEST_REL_PATH)?;
     let raw = fs::read_to_string(&path).map_err(|source| CoreError::Io { path, source })?;
     Ok(toml::from_str(&raw)?)
 }
 
 pub fn save_manifest(primary_folder: &Path, manifest: &ProjectManifest) -> CoreResult<PathBuf> {
-    let path = primary_folder.join(MANIFEST_REL_PATH);
+    let path = validate_relative_path(primary_folder, MANIFEST_REL_PATH)?;
     let body = toml::to_string_pretty(manifest)
         .map_err(|e| CoreError::InvalidFrontmatter(format!("failed serializing manifest: {e}")))?;
     atomic_write_bytes(&path, body.as_bytes())?;
@@ -1232,19 +1232,30 @@ pub fn save_manifest(primary_folder: &Path, manifest: &ProjectManifest) -> CoreR
 }
 
 pub fn load_lockfile(primary_folder: &Path) -> CoreResult<ProjectLockfile> {
-    let path = primary_folder.join(LOCKFILE_REL_PATH);
-    if !path.exists() {
-        return Ok(ProjectLockfile {
-            schema_version: 1,
-            entries: BTreeMap::new(),
-        });
+    let path = validate_relative_path(primary_folder, LOCKFILE_REL_PATH)?;
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(CoreError::PathGuard {
+                    path,
+                    message: "lockfile must be a regular non-symlink file".to_string(),
+                });
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ProjectLockfile {
+                schema_version: 1,
+                entries: BTreeMap::new(),
+            });
+        }
+        Err(source) => return Err(CoreError::Io { path, source }),
     }
     let raw = fs::read_to_string(&path).map_err(|source| CoreError::Io { path, source })?;
     Ok(serde_json::from_str(&raw)?)
 }
 
 pub fn save_lockfile(primary_folder: &Path, lockfile: &ProjectLockfile) -> CoreResult<PathBuf> {
-    let path = primary_folder.join(LOCKFILE_REL_PATH);
+    let path = validate_relative_path(primary_folder, LOCKFILE_REL_PATH)?;
     let body = serde_json::to_string_pretty(lockfile)?;
     atomic_write_bytes(&path, body.as_bytes())?;
     Ok(path)
@@ -2010,5 +2021,35 @@ mod tests {
         let mdc = "---\ndescription: rule\n---\nBody\n";
         let out_mdc = inject_cursor_mdc_globs(mdc, &["a: b".into()]);
         assert!(out_mdc.contains("globs: \"a: b\""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manifest_and_lockfile_reject_symlinked_metadata_dir_and_dangling_lock() {
+        use std::os::unix::fs::symlink;
+
+        let base = temp_dir("pa_meta_symlink_base");
+        let outside = base.join("outside");
+        let project = base.join("project");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        symlink(&outside, project.join(".plugin-agent")).unwrap();
+
+        assert!(load_manifest(&project).is_err());
+        assert!(save_manifest(&project, &ProjectManifest::default()).is_err());
+        assert!(load_lockfile(&project).is_err());
+        assert!(save_lockfile(&project, &ProjectLockfile::default()).is_err());
+
+        let project2 = base.join("project2");
+        fs::create_dir_all(project2.join(".plugin-agent")).unwrap();
+        symlink(
+            outside.join("nonexistent.json"),
+            project2.join(".plugin-agent/lock.json"),
+        )
+        .unwrap();
+        assert!(load_lockfile(&project2).is_err());
+        assert!(save_lockfile(&project2, &ProjectLockfile::default()).is_err());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

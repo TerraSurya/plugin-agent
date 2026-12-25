@@ -1548,3 +1548,122 @@ fn corrupt_config_pauses_persist_and_minimal_config_keeps_safe_defaults() {
 
     let _ = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let ws = std::env::temp_dir().join(format!("pa_cockpit_143_{nanos}"));
+    let proj_dir = ws.join("project");
+    let src_dir = ws.join("relative-plugins");
+    fs::create_dir_all(proj_dir.join(".git/info")).unwrap();
+    fs::create_dir_all(src_dir.join("skills/alpha")).unwrap();
+    fs::create_dir_all(src_dir.join("hooks")).unwrap();
+    fs::write(
+        src_dir.join("plugin-source.json"),
+        r#"{
+  "name": "cockpit-143",
+  "version": "0.1.0",
+  "description": "Fixture",
+  "targets": { "claude-code": {} },
+  "components": [
+    { "id": "alpha", "kind": "skill", "path": "skills/alpha/SKILL.md", "platforms": ["claude-code"] },
+    { "id": "hook-a", "kind": "hook", "path": "hooks/hook-a.json", "platforms": ["claude-code"] },
+    { "id": "hook-b", "kind": "hook", "path": "hooks/hook-b.json", "platforms": ["claude-code"] }
+  ]
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("skills/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Alpha skill\n---\nBody.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("hooks/hook-a.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo a"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("hooks/hook-b.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"echo b"}]}]}}"#,
+    )
+    .unwrap();
+
+    let cfg_path = ws.join("cockpit.toml");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources = vec![
+        crate::config::SourceConfig {
+            id: String::from("local"),
+            provider: ProviderKind::Local,
+            location: String::from("plugins"),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        crate::config::SourceConfig {
+            id: String::from("hooks-src"),
+            provider: ProviderKind::Local,
+            location: src_dir.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+    ];
+    let local_idx = pa_adapters::index_upstream_tree("local", "plugins", "main", None, &src_dir)
+        .expect("local index");
+    let hooks_idx = pa_adapters::index_upstream_tree("hooks-src", "local", "main", None, &src_dir)
+        .expect("hooks index");
+    let skill_key = make_selection_key("local", "alpha");
+    let hook_a_key = make_selection_key("hooks-src", "hook-a");
+    let hook_b_key = make_selection_key("hooks-src", "hook-b");
+    app.source_indices.insert(String::from("local"), local_idx);
+    app.source_indices
+        .insert(String::from("hooks-src"), hooks_idx);
+    // Intentionally insert a relative PathBuf for "local" to verify run_injection resolves it.
+    app.source_roots
+        .insert(String::from("local"), PathBuf::from("plugins"));
+    app.source_roots
+        .insert(String::from("hooks-src"), src_dir.clone());
+
+    let mut project =
+        crate::state::ProjectEntry::new("demo", proj_dir.to_string_lossy().into_owned(), false);
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project.injection_strategy = pa_core::InjectionStrategy::McpGateway;
+    project.selected_ids.insert(skill_key);
+    project.selected_ids.insert(hook_a_key);
+    project.selected_ids.insert(hook_b_key);
+    app.projects.push(project);
+    app.active_project_idx = 0;
+    app.run_injection(false);
+
+    assert!(
+        !app.status_is_error,
+        "unexpected injection error: {}",
+        app.status_message
+    );
+    let mcp_raw = fs::read_to_string(proj_dir.join(".mcp.json")).expect(".mcp.json");
+    assert!(mcp_raw.contains("plugin-agent-gateway"));
+    assert!(mcp_raw.contains("mcp-gateway"));
+    let expected_abs_root = std::fs::canonicalize("plugins").unwrap_or_else(|_| {
+        pa_core::normalize_lexical(&std::env::current_dir().unwrap().join("plugins"))
+    });
+    assert!(
+        mcp_raw.contains(&expected_abs_root.to_string_lossy().into_owned()),
+        "gateway --root must be absolute ({}), got: {mcp_raw}",
+        expected_abs_root.display()
+    );
+    let settings_raw = fs::read_to_string(proj_dir.join(".claude/settings.json")).unwrap();
+    assert!(
+        settings_raw.contains("echo a"),
+        "missing hook-a: {settings_raw}"
+    );
+    assert!(
+        settings_raw.contains("echo b"),
+        "missing hook-b: {settings_raw}"
+    );
+
+    let _ = fs::remove_dir_all(&ws);
+}

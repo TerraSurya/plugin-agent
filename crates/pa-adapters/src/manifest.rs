@@ -204,7 +204,20 @@ impl ParsedPluginMeta {
             } else {
                 parse_platforms(&comp.platforms)
             };
-            let risk_tier = comp.risk_tier.as_ref().and_then(parse_risk_tier);
+            let risk_tier = match comp.risk_tier.as_ref() {
+                None => None,
+                Some(val) => {
+                    Some(
+                        parse_risk_tier(val).ok_or_else(|| AdapterError::Unavailable {
+                            id: plugin_id.clone(),
+                            reason: format!(
+                                "component `{}` has invalid riskTier in plugin-source.json",
+                                comp.id
+                            ),
+                        })?,
+                    )
+                }
+            };
             let comp_upstream = match comp.upstream {
                 None => None,
                 Some(ComponentUpstreamRef::ById(ref_id)) => {
@@ -896,6 +909,12 @@ mod tests {
   "components": [{"id": "c", "kind": "unknown-kind", "path": "x.md"}]
 }"#;
         assert!(ParsedPluginMeta::parse_json(bad_kind, "bad-kind").is_err());
+
+        let bad_comp_tier = r#"{
+  "name": "bad-comp-tier",
+  "components": [{"id": "c", "kind": "rule", "path": "x.md", "riskTier": 99}]
+}"#;
+        assert!(ParsedPluginMeta::parse_json(bad_comp_tier, "bad-comp-tier").is_err());
 
         let bad_path = r#"{
   "name": "bad-path",

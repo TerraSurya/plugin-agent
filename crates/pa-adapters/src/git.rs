@@ -79,6 +79,7 @@ fn validate_git_repo_url(url: &str) -> AdapterResult<()> {
     if trimmed.is_empty()
         || trimmed.starts_with('-')
         || url.starts_with('-')
+        || trimmed.to_ascii_lowercase().starts_with("ext::")
         || url.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
     {
         return Err(AdapterError::Unavailable {
@@ -356,6 +357,7 @@ pub fn resolve_head_sha(repo_dir: &Path) -> AdapterResult<String> {
 fn run_git_os(args: &[&OsStr], label: &str) -> AdapterResult<String> {
     let output = Command::new("git")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "http:https:ssh:git:file")
         .stdin(std::process::Stdio::null())
         .args(args)
         .output()
@@ -699,6 +701,8 @@ mod tests {
     fn git_source_rejects_option_injection_and_handles_utf8_refs() {
         let tmp = unique_temp_dir("git_sec");
         assert!(GitSource::new("bad", "--upload-pack=sh -c id", "main", &tmp).is_err());
+        assert!(GitSource::new("bad", "ext::sh -c id", "main", &tmp).is_err());
+        assert!(GitSource::new("bad", "EXT::sh -c id", "main", &tmp).is_err());
         assert!(
             GitSource::new("bad", "https://example.invalid/repo.git", "--option", &tmp).is_err()
         );

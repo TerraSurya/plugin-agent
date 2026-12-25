@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use pa_adapters::{
     adapter_for, collect_component_config_patch, collect_component_emitted_files,
-    index_upstream_tree, resolve_head_sha,
+    combine_hook_patches, index_upstream_tree, resolve_head_sha,
 };
 use pa_core::{
     ComponentKind, DesiredInjection, InjectionMode, PlatformTarget,
@@ -42,6 +42,7 @@ pub fn inject(
 
     let mut desired = Vec::new();
     let mut desired_patches = Vec::new();
+    let mut desired_hook_patches = Vec::new();
     for skill_id in &skills {
         let comp = index
             .components
@@ -57,7 +58,11 @@ pub fn inject(
             {
                 patch.source_url = index.source_url.clone();
                 patch.commit_sha = index.commit_sha.clone().unwrap_or_default();
-                desired_patches.push(patch);
+                if comp.kind == ComponentKind::Hook {
+                    desired_hook_patches.push(patch);
+                } else {
+                    desired_patches.push(patch);
+                }
             }
         } else {
             let emitted = collect_component_emitted_files(
@@ -84,16 +89,24 @@ pub fn inject(
         }
     }
 
+    if !desired_hook_patches.is_empty() {
+        let combined = combine_hook_patches(&desired_hook_patches).map_err(|e| e.to_string())?;
+        desired_patches.extend(combined);
+    }
+
     let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;
     let prev_overlay = load_overlay_hashes(&project)?;
 
     let targeted_ids: BTreeSet<&str> = skills.iter().map(String::as_str).collect();
-    let mut targeted_rel_paths: BTreeSet<&str> = BTreeSet::new();
+    let mut targeted_file_paths: BTreeSet<&str> = BTreeSet::new();
     for item in &desired {
-        targeted_rel_paths.insert(item.target_rel_path.as_str());
+        targeted_file_paths.insert(item.target_rel_path.as_str());
     }
+    let mut targeted_config_keys: BTreeSet<(&str, &str)> = BTreeSet::new();
     for patch in &desired_patches {
-        targeted_rel_paths.insert(patch.target_rel_path.as_str());
+        for kp in &patch.patches {
+            targeted_config_keys.insert((patch.target_rel_path.as_str(), kp.key_path.as_str()));
+        }
     }
 
     let (lock_for_apply, overlay_for_apply) = if prune {
@@ -101,21 +114,25 @@ pub fn inject(
     } else {
         let mut scoped_lock = prev_lock.clone();
         scoped_lock.entries.retain(|_, entry| {
-            targeted_ids.contains(entry.component_id.as_str())
-                || entry
-                    .emitted_files
-                    .keys()
-                    .any(|rel| targeted_rel_paths.contains(rel.as_str()))
-                || entry
-                    .owned_config_keys
-                    .keys()
-                    .any(|rel| targeted_rel_paths.contains(rel.as_str()))
+            if targeted_ids.contains(entry.component_id.as_str()) {
+                return true;
+            }
+            entry
+                .emitted_files
+                .retain(|rel, _| targeted_file_paths.contains(rel.as_str()));
+            entry.owned_config_keys.retain(|rel, keys| {
+                keys.retain(|k| {
+                    targeted_config_keys.contains(&(rel.as_str(), k.key_path.as_str()))
+                });
+                !keys.is_empty()
+            });
+            !entry.emitted_files.is_empty() || !entry.owned_config_keys.is_empty()
         });
         let scoped_overlay: BTreeMap<String, String> = prev_overlay
             .iter()
-            .filter(|(k, _)| {
-                let base = k.split('#').next().unwrap_or(k.as_str());
-                targeted_rel_paths.contains(k.as_str()) || targeted_rel_paths.contains(base)
+            .filter(|(k, _)| match decode_overlay_config_key(k) {
+                Some((rel, kp)) => targeted_config_keys.contains(&(rel, kp)),
+                None => targeted_file_paths.contains(k.as_str()),
             })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
@@ -186,11 +203,42 @@ pub fn inject(
 
     if !prune {
         let mut merged_lock = prev_lock.clone();
-        for key in lock_for_apply.entries.keys() {
-            merged_lock.entries.remove(key);
+        for (key, scoped_entry) in &lock_for_apply.entries {
+            if let Some(existing) = merged_lock.entries.get_mut(key) {
+                for rel in scoped_entry.emitted_files.keys() {
+                    existing.emitted_files.remove(rel);
+                }
+                for (rel, keys) in &scoped_entry.owned_config_keys {
+                    if let Some(existing_keys) = existing.owned_config_keys.get_mut(rel) {
+                        let drop_paths: BTreeSet<&str> =
+                            keys.iter().map(|k| k.key_path.as_str()).collect();
+                        existing_keys.retain(|k| !drop_paths.contains(k.key_path.as_str()));
+                        if existing_keys.is_empty() {
+                            existing.owned_config_keys.remove(rel);
+                        }
+                    }
+                }
+                if existing.emitted_files.is_empty() && existing.owned_config_keys.is_empty() {
+                    merged_lock.entries.remove(key);
+                }
+            }
         }
         for (key, entry) in report.updated_lockfile.entries {
-            merged_lock.entries.insert(key, entry);
+            if let Some(existing) = merged_lock.entries.get_mut(&key) {
+                existing.commit_sha = entry.commit_sha;
+                existing.content_hash = entry.content_hash;
+                existing.risk_tier = entry.risk_tier;
+                existing.emitted_files.extend(entry.emitted_files);
+                for (rel, keys) in entry.owned_config_keys {
+                    let slot = existing.owned_config_keys.entry(rel).or_default();
+                    for new_key in keys {
+                        slot.retain(|k| k.key_path != new_key.key_path);
+                        slot.push(new_key);
+                    }
+                }
+            } else {
+                merged_lock.entries.insert(key, entry);
+            }
         }
         report.updated_lockfile = merged_lock;
 
