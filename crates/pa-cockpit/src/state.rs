@@ -8,21 +8,23 @@ use std::process::Command;
 use iced::Task;
 use iced::widget::{Id, operation, text_editor};
 use pa_adapters::{
-    DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
-    collect_component_config_patch, collect_component_emitted_files, index_upstream_tree,
-    infer_component_group_label, resolve_head_sha, scan_project_inventory, validate_source_id,
-    xdg_sources_cache_dir,
+    DEFAULT_ECC_REPO_URL, DiscoveredComponent, GatewaySavingsPreview, GitSource,
+    MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, UpstreamIndex, adapter_for, build_mcp_gateway_config_patch,
+    collect_component_config_patch, collect_component_emitted_files, estimate_gateway_savings,
+    index_upstream_tree, infer_component_group_label, resolve_head_sha, scan_project_inventory,
+    validate_source_id, xdg_sources_cache_dir,
 };
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
     ComponentSelection, CrossSourceSlugCollision, DesiredInjection, FolderRole, GraphPreview,
-    InjectionMode, InjectionReport, MemberFolderKind, MultiTargetInjectionReport,
-    NativeCollisionWarning, NativeComponentEntry, OwnedKeyEntry, PlatformTarget, ProjectInventory,
-    ProjectLockfile, ProviderKind, RiskTier, SlugCollisionStrategy, SyncActionKind, UpstreamSpec,
-    apply_multi_target_injection_with_patches, build_project_manifest, canonical_value_hash,
-    classify_member_folders, detect_cross_source_slug_collisions, detect_overlapping_scopes,
-    estimate_skill_dir_tokens, estimate_text_tokens, infer_config_format, load_lockfile,
-    merge_config_file, parse_skill_markdown, resolve_effective_slug, sha256_hex, summarize_budget,
+    InjectionMode, InjectionReport, InjectionStrategy, MemberFolderKind,
+    MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry, OwnedKeyEntry,
+    PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier,
+    SlugCollisionStrategy, SyncActionKind, UpstreamSpec, apply_multi_target_injection_with_patches,
+    build_project_manifest, canonical_value_hash, classify_member_folders,
+    detect_cross_source_slug_collisions, detect_overlapping_scopes, estimate_skill_dir_tokens,
+    estimate_text_tokens, infer_config_format, load_lockfile, merge_config_file,
+    parse_skill_markdown, resolve_effective_slug, sha256_hex, summarize_budget,
 };
 
 use crate::config::{
@@ -284,6 +286,7 @@ pub struct ProjectEntry {
     pub member_folders: Vec<String>,
     pub scope_glob: String,
     pub injection_mode: InjectionMode,
+    pub injection_strategy: InjectionStrategy,
     pub target_platform: PlatformTarget,
     pub selected_ids: BTreeSet<String>,
     pub budget_limit: usize,
@@ -304,6 +307,7 @@ impl ProjectEntry {
             member_folders: Vec::new(),
             scope_glob: String::new(),
             injection_mode: InjectionMode::TeamCommitted,
+            injection_strategy: InjectionStrategy::ManagedCopy,
             target_platform: PlatformTarget::Antigravity,
             selected_ids: BTreeSet::new(),
             budget_limit: DEFAULT_CONTEXT_LIMIT,
@@ -326,6 +330,7 @@ impl ProjectEntry {
             member_folders: p.member_folders,
             scope_glob: p.scope_glob,
             injection_mode: p.injection_mode,
+            injection_strategy: p.injection_strategy,
             target_platform: p.target_platform,
             selected_ids: p.selected_ids,
             budget_limit: if p.budget_limit == 0 {
@@ -417,6 +422,7 @@ impl ProjectEntry {
             member_folders: self.member_folders.clone(),
             scope_glob: self.scope_glob.clone(),
             injection_mode: self.injection_mode,
+            injection_strategy: self.injection_strategy,
             target_platform: self.target_platform,
             selected_ids: self.selected_ids.clone(),
             budget_limit: self.budget_limit,
@@ -594,6 +600,8 @@ pub enum Message {
     ToggleAllowSidebarFileEdits,
     ToggleTier1Prompt,
     ToggleIncludeTier3,
+    ToggleDefaultMcpGateway,
+    ToggleProjectMcpGateway(usize),
     SetConflictPolicyAsk(bool),
     BudgetLimitChanged(String),
     ProjectBudgetLimitChanged(usize, String),
@@ -684,6 +692,7 @@ pub struct Cockpit {
     // Settings
     pub settings_search: String,
     pub default_mode: InjectionMode,
+    pub default_strategy: InjectionStrategy,
     pub default_platform: PlatformTarget,
     pub prompt_tier1: bool,
     pub include_tier3: bool,
@@ -759,6 +768,7 @@ impl Cockpit {
             right_sidebar_open,
             right_sidebar_expanded,
             default_mode,
+            default_strategy,
             default_platform,
             prompt_tier1,
             include_tier3,
@@ -796,6 +806,7 @@ impl Cockpit {
                 cfg.right_sidebar_open,
                 cfg.right_sidebar_expanded,
                 cfg.default_mode,
+                cfg.default_strategy,
                 cfg.default_platform,
                 cfg.prompt_tier1,
                 cfg.include_tier3,
@@ -814,6 +825,7 @@ impl Cockpit {
                 true,
                 false,
                 InjectionMode::TeamCommitted,
+                InjectionStrategy::ManagedCopy,
                 PlatformTarget::Antigravity,
                 true,
                 false,
@@ -893,6 +905,7 @@ impl Cockpit {
             member_input: String::new(),
             settings_search: String::new(),
             default_mode,
+            default_strategy,
             default_platform,
             prompt_tier1,
             include_tier3,
@@ -939,6 +952,7 @@ impl Cockpit {
             right_sidebar_open: self.right_sidebar_open,
             right_sidebar_expanded: self.right_sidebar_expanded,
             default_mode: self.default_mode,
+            default_strategy: self.default_strategy,
             default_platform: self.default_platform,
             prompt_tier1: self.prompt_tier1,
             include_tier3: self.include_tier3,
@@ -1833,6 +1847,8 @@ impl Cockpit {
         let mut extra_warnings = Vec::new();
         let mut scope_items: Vec<(String, Vec<String>)> = Vec::new();
         let mut seen = BTreeSet::new();
+        let use_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
+        let mut gateway_skill_count = 0usize;
 
         for key in &resolved_keys {
             if !seen.insert(key.clone()) {
@@ -1855,10 +1871,18 @@ impl Cockpit {
                             scope_items.push((key.clone(), rep.paths));
                         }
                         extra_warnings.extend(rep.warnings);
+                        if use_gateway {
+                            gateway_skill_count += 1;
+                            continue;
+                        }
                         estimates.push(rep.estimate);
                         active
                     }
                     Err(_) => {
+                        if use_gateway {
+                            gateway_skill_count += 1;
+                            continue;
+                        }
                         let fallback = estimate_text_tokens(&comp.description);
                         extra_tier2_tokens += fallback;
                         fallback
@@ -1907,6 +1931,15 @@ impl Cockpit {
                     breakdown.skills_items.push((comp.id.clone(), tok));
                 }
             }
+        }
+
+        if use_gateway && gateway_skill_count > 0 {
+            extra_tier2_tokens += MCP_GATEWAY_FIXED_OVERHEAD_TOKENS;
+            breakdown.mcp_tokens += MCP_GATEWAY_FIXED_OVERHEAD_TOKENS;
+            breakdown.mcp_items.push((
+                String::from("plugin-agent-gateway (MCP Gateway)"),
+                MCP_GATEWAY_FIXED_OVERHEAD_TOKENS,
+            ));
         }
 
         // Include pre-existing NativeUnmanaged disk components so Estimated Context Cost
@@ -1998,6 +2031,49 @@ impl Cockpit {
         (preview, summary, breakdown)
     }
 
+    /// Estimates Copy-vs-MCP-Gateway token footprint across the active project's
+    /// resolved selected skills (including Tier 3 references when enabled).
+    pub fn active_gateway_savings_preview(&self) -> GatewaySavingsPreview {
+        let Some(project) = self.active_project() else {
+            return GatewaySavingsPreview::default();
+        };
+        if project.selected_ids.is_empty() || self.source_indices.is_empty() {
+            return GatewaySavingsPreview::default();
+        }
+        let (_, resolved_keys) = self.resolve_selected_with_deps(project);
+        let mut seen = BTreeSet::new();
+        let mut skill_tokens = 0usize;
+        let mut skill_count = 0usize;
+
+        for key in &resolved_keys {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let Some((_, src_root, _, comp)) = self.resolve_component(key) else {
+                continue;
+            };
+            if comp.kind != ComponentKind::Skill {
+                continue;
+            }
+            skill_count += 1;
+            let full_path = src_root.join(&comp.relative_path);
+            let tok = match estimate_skill_dir_tokens(&full_path) {
+                Ok(rep) => {
+                    rep.estimate.total_tokens
+                        + if self.include_tier3 {
+                            rep.estimate.tier3_references_tokens
+                        } else {
+                            0
+                        }
+                }
+                Err(_) => estimate_text_tokens(&comp.description),
+            };
+            skill_tokens += tok;
+        }
+
+        estimate_gateway_savings(skill_tokens, skill_count)
+    }
+
     pub fn run_injection(&mut self, dry_run: bool) {
         let Some(project) = self.active_project().cloned() else {
             return;
@@ -2072,6 +2148,8 @@ impl Cockpit {
 
         let mut desired = Vec::new();
         let mut desired_patches = Vec::new();
+        let mut gateway_roots: BTreeSet<PathBuf> = BTreeSet::new();
+        let use_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
         let mut upstreams_map: BTreeMap<String, UpstreamSpec> = BTreeMap::new();
         let mut selections = Vec::new();
 
@@ -2093,7 +2171,9 @@ impl Cockpit {
             let mut effective_comp = comp.clone();
             effective_comp.id = effective_slug.clone();
             let full_src = src_root.join(&comp.relative_path);
-            if adapter
+            if use_gateway && comp.kind == ComponentKind::Skill {
+                gateway_roots.insert(src_root.to_path_buf());
+            } else if adapter
                 .config_target_for(&primary_path, comp.kind)
                 .is_some()
             {
@@ -2171,6 +2251,41 @@ impl Cockpit {
                     commit_sha: idx.commit_sha.clone(),
                 }),
             });
+        }
+
+        if use_gateway && !gateway_roots.is_empty() {
+            let roots_vec: Vec<PathBuf> = gateway_roots.into_iter().collect();
+            match build_mcp_gateway_config_patch(
+                adapter.as_ref(),
+                &primary_path,
+                &roots_vec,
+                target_mode,
+                None,
+            ) {
+                Ok(gw_patch) => {
+                    let collision = gw_patch.patches.iter().any(|p| {
+                        desired_patches.iter().any(|existing| {
+                            existing.target_rel_path == gw_patch.target_rel_path
+                                && existing.patches.iter().any(|ep| ep.key_path == p.key_path)
+                        })
+                    });
+                    if collision {
+                        self.set_status(
+                            format!(
+                                "Cannot emit MCP gateway entry: duplicate key in `{}`",
+                                gw_patch.target_rel_path
+                            ),
+                            true,
+                        );
+                        return;
+                    }
+                    desired_patches.push(gw_patch);
+                }
+                Err(err) => {
+                    self.set_status(format!("Failed building MCP gateway config: {err}"), true);
+                    return;
+                }
+            }
         }
 
         let manifest = build_project_manifest(
@@ -2450,6 +2565,7 @@ impl Cockpit {
                 .to_string();
             let mut entry = ProjectEntry::new(&name, primary, false);
             entry.injection_mode = self.default_mode;
+            entry.injection_strategy = self.default_strategy;
             entry.target_platform = self.default_platform;
             entry.member_folders = self
                 .draft_folders
@@ -4148,6 +4264,28 @@ impl Cockpit {
             Message::ToggleIncludeTier3 => {
                 self.include_tier3 = !self.include_tier3;
                 self.persist();
+            }
+            Message::ToggleDefaultMcpGateway => {
+                self.default_strategy = match self.default_strategy {
+                    InjectionStrategy::McpGateway => InjectionStrategy::ManagedCopy,
+                    _ => InjectionStrategy::McpGateway,
+                };
+                self.persist();
+            }
+            Message::ToggleProjectMcpGateway(idx) => {
+                if let Some(p) = self.projects.get_mut(idx) {
+                    p.injection_strategy = match p.injection_strategy {
+                        InjectionStrategy::McpGateway => InjectionStrategy::ManagedCopy,
+                        _ => InjectionStrategy::McpGateway,
+                    };
+                    let mode_label = match p.injection_strategy {
+                        InjectionStrategy::McpGateway => "MCP Gateway (zero-file)",
+                        _ => "Managed Copy",
+                    };
+                    let name = p.name.clone();
+                    self.set_status(format!("{name}: strategy set to {mode_label}"), false);
+                    self.persist();
+                }
             }
             Message::SetConflictPolicyAsk(v) => {
                 self.conflict_ask = v;

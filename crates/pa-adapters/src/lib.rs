@@ -27,9 +27,10 @@ pub use manifest::{
     parse_risk_tier,
 };
 pub use platform::{
-    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter, OpenCodeAdapter,
-    PlatformAdapter, SupportLevel, adapter_for, collect_component_config_patch,
-    collect_component_emitted_files, sanitize_component_slug,
+    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter, GatewaySavingsPreview,
+    MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID, OpenCodeAdapter, PlatformAdapter,
+    SupportLevel, adapter_for, build_mcp_gateway_config_patch, collect_component_config_patch,
+    collect_component_emitted_files, estimate_gateway_savings, sanitize_component_slug,
 };
 pub use scanner::scan_project_inventory;
 pub use sniffer::{PluginFormat, SniffedPlugin, sniff_plugin_dir};
