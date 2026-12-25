@@ -6,14 +6,13 @@ use std::path::{Component, Path, PathBuf};
 
 use pa_core::{
     ComponentKind, PlatformTarget, ProviderKind, RiskTier, estimate_skill_tokens,
-    estimate_text_tokens, parse_skill_markdown, sha256_hex,
+    estimate_text_tokens, parse_skill_markdown, sha256_hex, validate_relative_path,
 };
 use serde::Deserialize;
 
+use crate::indexer::hash_directory_deterministic;
+use crate::inspector::ALLOWED_RUNNERS;
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, PluginUpstreamMeta};
-
-/// Allowed package invocation runners declared in `plugin-source.json`.
-const VALID_UPSTREAM_RUNNERS: &[&str] = &["npx", "uvx", "brew", "cargo", "pipx"];
 
 /// Raw upstream metadata object inside `plugin-source.json`.
 #[derive(Debug, Clone, Deserialize)]
@@ -176,11 +175,29 @@ impl ParsedPluginMeta {
 
         let mut declared_components = Vec::with_capacity(manifest.components.len());
         for comp in manifest.components {
-            let Some(kind) = parse_component_kind(&comp.kind) else {
-                continue;
-            };
+            if comp.id.trim().is_empty() {
+                return Err(AdapterError::Unavailable {
+                    id: plugin_id.clone(),
+                    reason: "component entry in plugin-source.json requires a non-empty `id`"
+                        .into(),
+                });
+            }
+            let kind =
+                parse_component_kind(&comp.kind).ok_or_else(|| AdapterError::Unavailable {
+                    id: plugin_id.clone(),
+                    reason: format!(
+                        "component `{}` has unknown kind `{}` in plugin-source.json",
+                        comp.id, comp.kind
+                    ),
+                })?;
             if !is_safe_relative_posix_path(&comp.path) {
-                continue;
+                return Err(AdapterError::Unavailable {
+                    id: plugin_id.clone(),
+                    reason: format!(
+                        "component `{}` has unsafe path `{}` in plugin-source.json",
+                        comp.id, comp.path
+                    ),
+                });
             }
             let platforms = if comp.platforms.is_empty() {
                 supported_platforms.clone()
@@ -249,7 +266,12 @@ impl ParsedPluginMeta {
         let fallback_upstream = self.default_upstream();
         let mut out = Vec::with_capacity(self.declared_components.len());
         for spec in &self.declared_components {
-            let candidate = plugin_dir.join(&spec.path);
+            let candidate = validate_relative_path(plugin_dir, &spec.path).map_err(|err| {
+                AdapterError::Unavailable {
+                    id: spec.id.clone(),
+                    reason: format!("unsafe declared component path `{}`: {err}", spec.path),
+                }
+            })?;
             let rel_path = candidate
                 .strip_prefix(source_root)
                 .unwrap_or(candidate.as_path())
@@ -344,13 +366,13 @@ fn parse_upstream_decl(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
     {
-        Some(r) if VALID_UPSTREAM_RUNNERS.contains(&r.as_str()) => Some(r),
+        Some(r) if ALLOWED_RUNNERS.contains(&r.as_str()) => Some(r),
         Some(r) => {
             return Err(AdapterError::Unavailable {
                 id: plugin_id.to_string(),
                 reason: format!(
                     "invalid upstream.runner `{r}` in plugin-source.json (expected one of {})",
-                    VALID_UPSTREAM_RUNNERS.join(", ")
+                    ALLOWED_RUNNERS.join(", ")
                 ),
             });
         }
@@ -397,21 +419,30 @@ fn inspect_declared_path(
         })
         .unwrap_or_else(|| spec.path.clone());
 
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        let hash = sha256_hex(spec.path.as_bytes());
-        let tok = estimate_text_tokens(&fallback_desc);
-        return Ok((fallback_desc, hash, tok, default_risk, Vec::new()));
-    };
+    let meta = fs::symlink_metadata(path).map_err(|err| AdapterError::Unavailable {
+        id: spec.id.clone(),
+        reason: format!(
+            "declared component path `{}` is unavailable: {err}",
+            spec.path
+        ),
+    })?;
 
     if meta.file_type().is_symlink() {
-        let hash = sha256_hex(spec.path.as_bytes());
-        let tok = estimate_text_tokens(&fallback_desc);
-        return Ok((fallback_desc, hash, tok, default_risk, Vec::new()));
+        return Err(AdapterError::Unavailable {
+            id: spec.id.clone(),
+            reason: format!(
+                "declared component path `{}` must not be a symlink",
+                spec.path
+            ),
+        });
     }
 
     if meta.is_dir() {
         let skill_md = path.join("SKILL.md");
-        if spec.kind == ComponentKind::Skill && skill_md.is_file() {
+        if spec.kind == ComponentKind::Skill
+            && fs::symlink_metadata(&skill_md)
+                .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+        {
             let raw = fs::read_to_string(&skill_md).map_err(|source| AdapterError::Io {
                 path: skill_md.clone(),
                 source,
@@ -423,23 +454,18 @@ fn inspect_declared_path(
             } else {
                 RiskTier::Tier0Declarative
             };
+            let dir_hash = hash_directory_deterministic(path)?;
             if let Ok(doc) = parse_skill_markdown(&raw) {
                 let tok = estimate_skill_tokens(&doc).total_tokens;
                 let desc = spec.description.clone().unwrap_or(doc.description);
-                return Ok((desc, sha256_hex(raw.as_bytes()), tok, risk, doc.depends_on));
+                return Ok((desc, dir_hash, tok, risk, doc.depends_on));
             }
             let tok = estimate_text_tokens(&raw);
-            return Ok((
-                fallback_desc,
-                sha256_hex(raw.as_bytes()),
-                tok,
-                risk,
-                Vec::new(),
-            ));
+            return Ok((fallback_desc, dir_hash, tok, risk, Vec::new()));
         }
-        let hash = sha256_hex(format!("{}:{}", spec.id, spec.path).as_bytes());
+        let dir_hash = hash_directory_deterministic(path)?;
         let tok = estimate_text_tokens(&fallback_desc);
-        return Ok((fallback_desc, hash, tok, default_risk, Vec::new()));
+        return Ok((fallback_desc, dir_hash, tok, default_risk, Vec::new()));
     }
 
     let bytes = fs::read(path).map_err(|source| AdapterError::Io {
@@ -449,20 +475,20 @@ fn inspect_declared_path(
     let text = String::from_utf8_lossy(&bytes);
     if spec.kind == ComponentKind::Skill
         && path.file_name().and_then(|n| n.to_str()) == Some("SKILL.md")
+        && let Some(parent) = path.parent()
     {
-        let has_scripts = path.parent().is_some_and(|parent| {
-            fs::symlink_metadata(parent.join("scripts"))
-                .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
-        });
+        let has_scripts = fs::symlink_metadata(parent.join("scripts"))
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir());
         let risk = if has_scripts {
             RiskTier::Tier1Executable
         } else {
             RiskTier::Tier0Declarative
         };
+        let dir_hash = hash_directory_deterministic(parent)?;
         if let Ok(doc) = parse_skill_markdown(&text) {
             let tok = estimate_skill_tokens(&doc).total_tokens;
             let desc = spec.description.clone().unwrap_or(doc.description);
-            return Ok((desc, sha256_hex(&bytes), tok, risk, doc.depends_on));
+            return Ok((desc, dir_hash, tok, risk, doc.depends_on));
         }
     }
 
@@ -863,6 +889,30 @@ mod tests {
   "upstream": {"provider": "npm", "url": "pkg-a", "runner": "curl", "riskTier": 2}
 }"#;
         assert!(ParsedPluginMeta::parse_json(bad_runner_json, "bad-runner").is_err());
+
+        // Invalid component kind / unsafe path / missing path rejected (not silently skipped)
+        let bad_kind = r#"{
+  "name": "bad-kind",
+  "components": [{"id": "c", "kind": "unknown-kind", "path": "x.md"}]
+}"#;
+        assert!(ParsedPluginMeta::parse_json(bad_kind, "bad-kind").is_err());
+
+        let bad_path = r#"{
+  "name": "bad-path",
+  "components": [{"id": "c", "kind": "rule", "path": "../escape.md"}]
+}"#;
+        assert!(ParsedPluginMeta::parse_json(bad_path, "bad-path").is_err());
+
+        let missing_comp = ParsedPluginMeta::parse_json(
+            r#"{"name":"miss","components":[{"id":"c","kind":"rule","path":"missing.md"}]}"#,
+            "miss",
+        )
+        .unwrap();
+        assert!(
+            missing_comp
+                .build_declared_components("local", &root, &plugin_dir)
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

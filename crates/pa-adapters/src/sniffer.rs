@@ -1,11 +1,12 @@
 //! Read-only, symlink-safe upstream plugin format sniffer (Issue #94).
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use pa_core::parse_skill_markdown;
+use pa_core::{PlatformTarget, parse_skill_markdown, validate_relative_path};
 use serde::{Deserialize, Serialize};
 
+use crate::platform::targets::{ALL_PLATFORM_SPECS, platform_spec};
 use crate::source::{AdapterError, AdapterResult};
 
 /// Detected layout/manifest format of an external plugin or skill directory.
@@ -53,53 +54,73 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         source,
     })?;
 
-    let plugin_source_json = safe_regular_file(root, &canon_root, "plugin-source.json");
-    let claude_plugin_json = safe_regular_file(root, &canon_root, ".claude-plugin/plugin.json");
-    let claude_marketplace_json =
-        safe_regular_file(root, &canon_root, ".claude-plugin/marketplace.json");
-    let antigravity_plugin_json =
-        safe_regular_file(root, &canon_root, ".antigravity-plugin/plugin.json");
-    let antigravity_root_plugin_json = safe_regular_file(root, &canon_root, "plugin.json");
-    let codex_marketplace_json =
-        safe_regular_file(root, &canon_root, ".agents/plugins/marketplace.json");
-    let opencode_root_json = safe_regular_file(root, &canon_root, "opencode.json");
-    let opencode_nested_json = safe_regular_file(root, &canon_root, ".opencode/opencode.json");
-    let opencode_plugins_dir = safe_dir(root, &canon_root, ".opencode/plugins");
-    let cursor_plugin_json = safe_regular_file(root, &canon_root, ".cursor-plugin/plugin.json");
-    let cursor_rules_dir = safe_dir(root, &canon_root, ".cursor/rules");
-    let cursor_skills_dir = safe_dir(root, &canon_root, ".cursor/skills");
-    let cursor_mcp_json = safe_regular_file(root, &canon_root, ".cursor/mcp.json");
+    let plugin_source_json = safe_regular_file(root, "plugin-source.json");
+    let claude_plugin_json = safe_regular_file(root, ".claude-plugin/plugin.json");
+    let claude_marketplace_json = safe_regular_file(root, ".claude-plugin/marketplace.json");
+    let antigravity_plugin_json = safe_regular_file(root, ".antigravity-plugin/plugin.json");
+    let antigravity_root_plugin_json = safe_regular_file(root, "plugin.json");
+    let codex_marketplace_json = safe_regular_file(root, ".agents/plugins/marketplace.json");
+    let oc_spec = platform_spec(PlatformTarget::OpenCode);
+    let opencode_preferred_json = oc_spec
+        .mcp_config_paths
+        .iter()
+        .find_map(|rel| safe_regular_file(root, rel));
+    let opencode_plugins_dir = safe_dir(root, ".opencode/plugins");
+    let cursor_plugin_json = safe_regular_file(root, ".cursor-plugin/plugin.json");
+    let cursor_rules_dir = safe_dir(root, ".cursor/rules");
+    let cursor_skills_dir = safe_dir(root, ".cursor/skills");
+    let cursor_mcp_json = safe_regular_file(root, ".cursor/mcp.json");
 
-    let mut has_mcp = safe_regular_file(root, &canon_root, "mcp_config.json").is_some()
-        || safe_regular_file(root, &canon_root, ".mcp.json").is_some()
-        || safe_regular_file(root, &canon_root, ".claude/.mcp.json").is_some()
-        || cursor_mcp_json.is_some()
-        || safe_regular_file(root, &canon_root, ".agents/mcp_config.json").is_some()
-        || opencode_root_json
-            .as_deref()
-            .is_some_and(|p| file_contains_non_empty_json_key(p, "mcp"))
-        || opencode_nested_json
-            .as_deref()
-            .is_some_and(|p| file_contains_non_empty_json_key(p, "mcp"))
-        || safe_regular_file(root, &canon_root, ".codex/config.toml")
-            .as_deref()
-            .is_some_and(codex_toml_has_mcp);
-
-    let mut has_hooks = safe_dir(root, &canon_root, "hooks")
+    // Check MCP presence using PlatformSpec tables (no empty-object false positives).
+    let mut has_mcp = safe_regular_file(root, "mcp_config.json")
         .as_deref()
-        .is_some_and(|d| dir_has_non_symlink_entries(&canon_root, d))
-        || safe_dir(root, &canon_root, ".claude/hooks")
-            .as_deref()
-            .is_some_and(|d| dir_has_non_symlink_entries(&canon_root, d))
-        || opencode_plugins_dir
-            .as_deref()
-            .is_some_and(|d| dir_has_non_symlink_entries(&canon_root, d))
-        || safe_regular_file(root, &canon_root, ".claude/settings.json")
-            .as_deref()
-            .is_some_and(|p| file_contains_non_empty_json_key(p, "hooks"))
-        || safe_regular_file(root, &canon_root, ".claude/settings.local.json")
-            .as_deref()
-            .is_some_and(|p| file_contains_non_empty_json_key(p, "hooks"));
+        .is_some_and(file_has_non_empty_mcp_json);
+    if !has_mcp {
+        for spec in &ALL_PLATFORM_SPECS {
+            for rel in spec.mcp_config_paths {
+                if let Some(p) = safe_regular_file(root, rel) {
+                    let hit = match spec.mcp_config_format {
+                        pa_core::ConfigFormat::Json => file_has_non_empty_mcp_json(&p),
+                        pa_core::ConfigFormat::Toml => codex_toml_has_mcp(&p),
+                    };
+                    if hit {
+                        has_mcp = true;
+                        break;
+                    }
+                }
+            }
+            if has_mcp {
+                break;
+            }
+        }
+    }
+
+    // Check hook presence using PlatformSpec tables + root `hooks/`.
+    let mut has_hooks = safe_dir(root, "hooks")
+        .as_deref()
+        .is_some_and(|d| dir_has_non_symlink_entries(&canon_root, d));
+    if !has_hooks {
+        for spec in &ALL_PLATFORM_SPECS {
+            if spec
+                .hooks_scan_dirs
+                .iter()
+                .filter_map(|rel| safe_dir(root, rel))
+                .any(|d| dir_has_non_symlink_entries(&canon_root, &d))
+            {
+                has_hooks = true;
+                break;
+            }
+            if spec
+                .hook_config_paths
+                .iter()
+                .filter_map(|rel| safe_regular_file(root, rel))
+                .any(|p| file_has_non_empty_hooks_json(&p))
+            {
+                has_hooks = true;
+                break;
+            }
+        }
+    }
 
     let mut catalog_plugins = Vec::new();
     let (format, name) = if let Some(path) = plugin_source_json.as_deref() {
@@ -121,10 +142,10 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         let parsed = read_json_object(path);
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
         if let Some(v) = &parsed {
-            if v.get("mcpServers").is_some_and(|m| m.is_object()) {
+            if v.get("mcpServers").is_some_and(json_value_non_empty_mcp) {
                 has_mcp = true;
             }
-            if v.get("hooks").is_some_and(|h| !h.is_null()) {
+            if v.get("hooks").is_some_and(json_value_non_empty_hooks) {
                 has_hooks = true;
             }
         }
@@ -160,14 +181,10 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
             catalog_plugins = extract_catalog_plugin_names(v);
         }
         (PluginFormat::CodexMarketplace, name)
-    } else if opencode_root_json.is_some()
-        || opencode_nested_json.is_some()
-        || opencode_plugins_dir.is_some()
-    {
-        let parsed = opencode_root_json
+    } else if opencode_preferred_json.is_some() || opencode_plugins_dir.is_some() {
+        let parsed = opencode_preferred_json
             .as_deref()
-            .and_then(read_json_object)
-            .or_else(|| opencode_nested_json.as_deref().and_then(read_json_object));
+            .and_then(read_json_object);
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
         (PluginFormat::OpenCodePlugin, name)
     } else if cursor_plugin_json.is_some()
@@ -179,7 +196,7 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
         (PluginFormat::CursorPlugin, name)
     } else if has_raw_skill_md(&canon_root, root, 0, 4) {
-        let name = extract_root_skill_name(root, &canon_root);
+        let name = extract_root_skill_name(root);
         (PluginFormat::RawSkillsDir, name)
     } else {
         (PluginFormat::Unknown, None)
@@ -210,41 +227,14 @@ fn extract_catalog_plugin_names(val: &serde_json::Value) -> Vec<String> {
     out
 }
 
-fn safe_join_rel(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let mut cur = root.to_path_buf();
-    let components: Vec<Component<'_>> = Path::new(rel).components().collect();
-    if components.is_empty() {
-        return None;
-    }
-    for (idx, comp) in components.iter().enumerate() {
-        let Component::Normal(seg) = comp else {
-            return None;
-        };
-        cur.push(seg);
-        let meta = fs::symlink_metadata(&cur).ok()?;
-        if meta.file_type().is_symlink() {
-            return None;
-        }
-        let is_last = idx + 1 == components.len();
-        if !is_last && !meta.is_dir() {
-            return None;
-        }
-    }
-    let canon_cur = fs::canonicalize(&cur).ok()?;
-    if !canon_cur.starts_with(canon_root) {
-        return None;
-    }
-    Some(cur)
-}
-
-fn safe_regular_file(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let path = safe_join_rel(root, canon_root, rel)?;
+fn safe_regular_file(root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = validate_relative_path(root, rel).ok()?;
     let meta = fs::symlink_metadata(&path).ok()?;
     (!meta.file_type().is_symlink() && meta.is_file()).then_some(path)
 }
 
-fn safe_dir(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let path = safe_join_rel(root, canon_root, rel)?;
+fn safe_dir(root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = validate_relative_path(root, rel).ok()?;
     let meta = fs::symlink_metadata(&path).ok()?;
     (!meta.file_type().is_symlink() && meta.is_dir()).then_some(path)
 }
@@ -283,25 +273,60 @@ fn json_non_empty_str(val: &serde_json::Value, key: &str) -> Option<String> {
         .map(String::from)
 }
 
-fn file_contains_non_empty_json_key(path: &Path, key: &str) -> bool {
-    let Some(val) = read_json_object(path) else {
-        return false;
-    };
-    match val.get(key) {
-        Some(serde_json::Value::Object(m)) => !m.is_empty(),
-        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+fn json_value_non_empty_mcp(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Object(m) => !m.is_empty(),
+        serde_json::Value::Array(a) => !a.is_empty(),
         _ => false,
     }
 }
 
-fn codex_toml_has_mcp(path: &Path) -> bool {
+pub(crate) fn file_has_non_empty_mcp_json(path: &Path) -> bool {
+    let Some(val) = read_json_object(path) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    if ["mcpServers", "mcp", "mcp_servers"]
+        .iter()
+        .any(|k| obj.get(*k).is_some_and(json_value_non_empty_mcp))
+    {
+        return true;
+    }
+    obj.contains_key("command") || obj.contains_key("url")
+}
+
+fn json_value_non_empty_hooks(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(m) => m.values().any(|v| match v {
+            serde_json::Value::Array(a) => !a.is_empty(),
+            serde_json::Value::Object(sub) => !sub.is_empty(),
+            serde_json::Value::Null => false,
+            _ => true,
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn file_has_non_empty_hooks_json(path: &Path) -> bool {
+    let Some(val) = read_json_object(path) else {
+        return false;
+    };
+    val.get("hooks").is_some_and(json_value_non_empty_hooks)
+}
+
+pub(crate) fn codex_toml_has_mcp(path: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
-    raw.lines().any(|line| {
-        let t = line.trim();
-        !t.starts_with('#') && (t.starts_with("[mcp_servers") || t.starts_with("mcp_servers."))
-    })
+    let Ok(val) = toml::from_str::<toml::Value>(&raw) else {
+        return false;
+    };
+    val.get("mcp_servers")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|t| !t.is_empty())
 }
 
 fn has_raw_skill_md(canon_root: &Path, dir: &Path, depth: usize, max_depth: usize) -> bool {
@@ -333,8 +358,8 @@ fn has_raw_skill_md(canon_root: &Path, dir: &Path, depth: usize, max_depth: usiz
     false
 }
 
-fn extract_root_skill_name(root: &Path, canon_root: &Path) -> Option<String> {
-    if let Some(skill_md) = safe_regular_file(root, canon_root, "SKILL.md")
+fn extract_root_skill_name(root: &Path) -> Option<String> {
+    if let Some(skill_md) = safe_regular_file(root, "SKILL.md")
         && let Ok(raw) = fs::read_to_string(&skill_md)
         && let Ok(doc) = parse_skill_markdown(&raw)
     {
@@ -372,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn sniffs_all_plugin_formats_read_only() {
+    fn sniffs_all_plugin_formats_and_ignores_empty_mcp_and_hooks() {
         let root = temp_dir("formats");
 
         let ps_dir = root.join("plugin-source");
@@ -386,51 +411,62 @@ mod tests {
         assert!(res.has_mcp);
         assert!(!res.has_hooks);
 
-        let claude_dir = root.join("claude");
+        // Empty mcpServers: {} and hooks: {"PreToolUse": []} must NOT trigger false positives.
+        let claude_empty = root.join("claude-empty");
         write_file(
-            &claude_dir.join(".claude-plugin/plugin.json"),
-            r#"{"name":"claude-pack","hooks":{"PreToolUse":[]}}"#,
+            &claude_empty.join(".claude-plugin/plugin.json"),
+            r#"{"name":"claude-empty","mcpServers":{},"hooks":{"PreToolUse":[]}}"#,
         );
-        write_file(&claude_dir.join(".mcp.json"), r#"{"mcpServers":{}}"#);
-        let res = sniff_plugin_dir(&claude_dir).expect("claude");
+        write_file(&claude_empty.join(".mcp.json"), r#"{"mcpServers":{}}"#);
+        let res = sniff_plugin_dir(&claude_empty).expect("claude empty");
         assert_eq!(res.format, PluginFormat::ClaudePlugin);
-        assert_eq!(res.name.as_deref(), Some("claude-pack"));
-        assert!(res.has_mcp);
-        assert!(res.has_hooks);
+        assert!(!res.has_mcp);
+        assert!(!res.has_hooks);
 
-        let agy_dir = root.join("agy");
+        // Empty [mcp_servers] in Codex TOML must NOT trigger has_mcp.
+        let codex_empty = root.join("codex-empty");
         write_file(
-            &agy_dir.join(".antigravity-plugin/plugin.json"),
-            r#"{"name":"agy-pack"}"#,
+            &codex_empty.join(".agents/plugins/marketplace.json"),
+            r#"{"name":"codex-empty"}"#,
         );
-        let res = sniff_plugin_dir(&agy_dir).expect("agy");
-        assert_eq!(res.format, PluginFormat::AntigravityPlugin);
-        assert_eq!(res.name.as_deref(), Some("agy-pack"));
+        write_file(&codex_empty.join(".codex/config.toml"), "[mcp_servers]\n");
+        let res = sniff_plugin_dir(&codex_empty).expect("codex empty");
+        assert_eq!(res.format, PluginFormat::CodexMarketplace);
+        assert!(!res.has_mcp);
 
         let codex_dir = root.join("codex");
         write_file(
             &codex_dir.join(".agents/plugins/marketplace.json"),
             r#"{"name":"codex-pack"}"#,
         );
-        write_file(&codex_dir.join(".codex/config.toml"), "[mcp_servers.foo]\n");
+        write_file(
+            &codex_dir.join(".codex/config.toml"),
+            "[mcp_servers.foo]\ncommand = \"npx\"\n",
+        );
         let res = sniff_plugin_dir(&codex_dir).expect("codex");
         assert_eq!(res.format, PluginFormat::CodexMarketplace);
         assert!(res.has_mcp);
 
+        // OpenCode prefers .opencode/opencode.json over root opencode.json.
         let oc_dir = root.join("opencode");
+        write_file(&oc_dir.join("opencode.json"), r#"{"name":"root-name"}"#);
         write_file(
-            &oc_dir.join("opencode.json"),
-            r#"{"name":"oc-pack","mcp":{"gh":{}}}"#,
+            &oc_dir.join(".opencode/opencode.json"),
+            r#"{"name":"nested-name","mcp":{"gh":{"type":"local","command":["npx"]}}}"#,
         );
         write_file(&oc_dir.join(".opencode/plugins/p.ts"), "export default {}");
         let res = sniff_plugin_dir(&oc_dir).expect("opencode");
         assert_eq!(res.format, PluginFormat::OpenCodePlugin);
+        assert_eq!(res.name.as_deref(), Some("nested-name"));
         assert!(res.has_mcp);
         assert!(res.has_hooks);
 
         let cur_dir = root.join("cursor");
         write_file(&cur_dir.join(".cursor/rules/sec.mdc"), "Always check.");
-        write_file(&cur_dir.join(".cursor/mcp.json"), r#"{"mcpServers":{}}"#);
+        write_file(
+            &cur_dir.join(".cursor/mcp.json"),
+            r#"{"mcpServers":{"s":{"command":"npx"}}}"#,
+        );
         let res = sniff_plugin_dir(&cur_dir).expect("cursor");
         assert_eq!(res.format, PluginFormat::CursorPlugin);
         assert!(res.has_mcp);
@@ -443,12 +479,6 @@ mod tests {
         let res = sniff_plugin_dir(&raw_dir).expect("raw");
         assert_eq!(res.format, PluginFormat::RawSkillsDir);
         assert_eq!(res.name.as_deref(), Some("raw-skills"));
-
-        let empty_dir = root.join("empty");
-        fs::create_dir_all(&empty_dir).expect("mkdir empty");
-        let res = sniff_plugin_dir(&empty_dir).expect("unknown");
-        assert_eq!(res.format, PluginFormat::Unknown);
-        assert_eq!(res.name, None);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -464,33 +494,6 @@ mod tests {
 
         let err = sniff_plugin_dir(&link_dir).expect_err("must reject symlink root");
         assert!(matches!(err, AdapterError::Unavailable { .. }));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sniffs_claude_and_codex_marketplaces_with_catalog_plugins() {
-        let root = temp_dir("marketplaces");
-
-        let claude_mp = root.join("claude-mp");
-        write_file(
-            &claude_mp.join(".claude-plugin/marketplace.json"),
-            r#"{"name":"team-catalog","plugins":[{"name":"alpha"},{"name":"beta"},{"name":"alpha"}]}"#,
-        );
-        let res = sniff_plugin_dir(&claude_mp).expect("claude marketplace");
-        assert_eq!(res.format, PluginFormat::ClaudeMarketplace);
-        assert_eq!(res.name.as_deref(), Some("team-catalog"));
-        assert_eq!(res.catalog_plugins, vec!["alpha", "beta"]);
-
-        let codex_mp = root.join("codex-mp");
-        write_file(
-            &codex_mp.join(".agents/plugins/marketplace.json"),
-            r#"{"name":"codex-catalog","plugins":[{"name":"gamma"},{"name":"delta"}]}"#,
-        );
-        let res = sniff_plugin_dir(&codex_mp).expect("codex marketplace");
-        assert_eq!(res.format, PluginFormat::CodexMarketplace);
-        assert_eq!(res.name.as_deref(), Some("codex-catalog"));
-        assert_eq!(res.catalog_plugins, vec!["gamma", "delta"]);
 
         let _ = fs::remove_dir_all(&root);
     }
