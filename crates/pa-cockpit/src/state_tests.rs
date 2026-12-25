@@ -1,0 +1,1550 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use pa_adapters::{DiscoveredComponent, UpstreamIndex};
+use pa_core::{
+    BudgetWarning, ComponentKind, ComponentOwnership, InjectionMode, NativeCollisionKind,
+    PlatformTarget, ProviderKind, RiskTier, load_lockfile, load_manifest,
+};
+
+use crate::config::{SourceConfig, expand_tilde, load_config};
+use crate::state::{
+    BreakdownCategory, Cockpit, ComponentSyncState, CreateProjectTab, InspectedTarget,
+    InventoryOriginFilter, InventoryPlatformFilter, MainView, Message, OverlayModal,
+    SettingsSection, folder_attribution_label, is_component_selected, make_selection_key,
+};
+
+struct TempConfigGuard {
+    path: PathBuf,
+}
+
+impl TempConfigGuard {
+    fn new(label: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "pa-cockpit-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        Self {
+            path: dir.join("cockpit.toml"),
+        }
+    }
+}
+
+impl Drop for TempConfigGuard {
+    fn drop(&mut self) {
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::remove_dir_all(parent);
+        }
+    }
+}
+
+#[test]
+fn expands_tilde_paths() {
+    let home = std::env::var("HOME").expect("HOME env");
+    assert_eq!(expand_tilde("~"), PathBuf::from(&home));
+    assert_eq!(
+        expand_tilde("~/projects/demo"),
+        PathBuf::from(&home).join("projects/demo")
+    );
+    assert_eq!(
+        expand_tilde("/tmp/absolute"),
+        PathBuf::from("/tmp/absolute")
+    );
+    assert_eq!(
+        expand_tilde("relative/path"),
+        PathBuf::from("relative/path")
+    );
+    assert_eq!(expand_tilde("~other/path"), PathBuf::from("~other/path"));
+}
+
+#[test]
+fn fresh_boot_has_no_demo_projects() {
+    let cfg = TempConfigGuard::new("fresh-boot");
+    let app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+    assert!(app.projects.is_empty());
+    assert_eq!(app.active_project_idx, 0);
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    assert!(
+        app.sources
+            .iter()
+            .any(|s| s.id == "ecc" && s.provider == ProviderKind::Git && s.enabled)
+    );
+}
+
+#[test]
+fn persists_and_reloads_cockpit_config() {
+    let cfg = TempConfigGuard::new("roundtrip");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-persist-a".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let _ = app.update(Message::TogglePinProject(0));
+    let _ = app.update(Message::ToggleSidebar);
+    let _ = app.update(Message::ScopeGlobChanged("crates/**".into()));
+    let _ = app.update(Message::SourcePathChanged("~/custom-plugins".into()));
+
+    assert!(cfg.path.is_file());
+    let saved = load_config(&cfg.path).expect("saved config");
+    assert_eq!(saved.projects.len(), 1);
+    assert!(saved.projects[0].pinned);
+    assert_eq!(saved.projects[0].scope_glob, "crates/**");
+    assert!(saved.sidebar_collapsed);
+    assert!(
+        saved
+            .sources
+            .iter()
+            .any(|s| s.id == "local" && s.location == "~/custom-plugins")
+    );
+
+    let reloaded = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    assert_eq!(reloaded.projects.len(), 1);
+    assert_eq!(reloaded.projects[0].name, "pa-persist-a");
+    assert!(reloaded.projects[0].pinned);
+    assert_eq!(reloaded.projects[0].scope_glob, "crates/**");
+    assert!(reloaded.sidebar_collapsed);
+    assert_eq!(reloaded.source_path, "~/custom-plugins");
+}
+
+#[test]
+fn switches_views_and_manages_pinned_projects() {
+    let cfg = TempConfigGuard::new("views-and-pins");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    assert!(app.projects.is_empty());
+
+    // Create two test projects
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-one".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-two".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    assert_eq!(app.projects.len(), 2);
+
+    // Pin project 0
+    let _ = app.update(Message::TogglePinProject(0));
+    assert!(app.projects[0].pinned);
+
+    let _ = app.update(Message::OpenPluginsInstalled);
+    assert_eq!(app.view, MainView::PluginsInstalled);
+
+    let _ = app.update(Message::SelectProject(0));
+    assert_eq!(app.view, MainView::ProjectOverview);
+
+    // Toggle pin via context menu
+    let _ = app.update(Message::OpenProjectContextMenu(0));
+    assert_eq!(app.overlay, OverlayModal::ProjectContextMenu(0));
+    let _ = app.update(Message::TogglePinProject(0));
+    assert!(!app.projects[0].pinned);
+    assert_eq!(app.overlay, OverlayModal::None);
+
+    // Delete confirm modal removes registration only
+    let before = app.projects.len();
+    let _ = app.update(Message::PromptDeleteProject(before - 1));
+    assert_eq!(app.overlay, OverlayModal::DeleteProjectConfirm(before - 1));
+    let _ = app.update(Message::ConfirmDeleteProject(before - 1));
+    assert_eq!(app.projects.len(), before - 1);
+}
+
+#[test]
+fn creates_project_via_modal_and_computes_stacked_context_cost() {
+    let cfg = TempConfigGuard::new("create-and-cost");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let plugins_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .join("plugins");
+
+    let _ = app.update(Message::SourcePathChanged(
+        plugins_dir.to_string_lossy().into_owned(),
+    ));
+    app.reload_all_sources();
+    assert!(
+        app.source_indices
+            .values()
+            .any(|i| !i.components.is_empty())
+    );
+
+    let _ = app.update(Message::OpenCreateProject);
+    assert_eq!(app.overlay, OverlayModal::CreateProject);
+    assert_eq!(app.create_tab, CreateProjectTab::LocalMachine);
+
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-v21-demo".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        "/tmp/pa-v21-member".into(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let created = app.active_project().expect("created project");
+    assert_eq!(created.name, "pa-v21-demo");
+    assert_eq!(created.member_folders, vec!["/tmp/pa-v21-member"]);
+    assert_eq!(app.view, MainView::ProjectOverview);
+
+    // Toggle breakdown accordion & run dry-run
+    let _ = app.update(Message::ToggleBreakdown(BreakdownCategory::Skills));
+    assert_eq!(app.expanded_breakdown, Some(BreakdownCategory::Skills));
+
+    let _ = app.update(Message::RequestToggleComponent("artcraft-gridcraft".into()));
+    let (_, budget, breakdown) = app.compute_preview();
+    assert!(budget.total_active_tokens > 0);
+    assert!(breakdown.skills_tokens > 0);
+
+    let _ = app.update(Message::ComputeDryRun);
+    assert!(
+        app.active_project()
+            .and_then(|p| p.last_report.as_ref())
+            .is_some_and(|r| r.dry_run && !r.written_files.is_empty())
+    );
+
+    let _ = app.update(Message::OpenSettings(SettingsSection::General));
+    assert_eq!(
+        app.overlay,
+        OverlayModal::Settings(SettingsSection::General)
+    );
+    let _ = app.update(Message::CloseOverlay);
+    assert_eq!(app.overlay, OverlayModal::None);
+}
+
+#[test]
+fn toggles_sidebar_and_handles_dismiss_and_shortcuts() {
+    use iced::keyboard::key::{Code, Named, Physical};
+    use iced::{event, keyboard};
+
+    let cfg = TempConfigGuard::new("sidebar-and-shortcuts");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    assert!(!app.sidebar_collapsed);
+    let _ = app.update(Message::ToggleSidebar);
+    assert!(app.sidebar_collapsed);
+    let _ = app.update(Message::ToggleSidebar);
+    assert!(!app.sidebar_collapsed);
+
+    // Esc closes overlay first, then inspector drawer
+    app.inspected_id = Some(InspectedTarget::Catalog("demo".into()));
+    let _ = app.update(Message::ToggleSettings);
+    assert_eq!(
+        app.overlay,
+        OverlayModal::Settings(SettingsSection::General)
+    );
+
+    let esc = super::map_shortcut(
+        &keyboard::Key::Named(Named::Escape),
+        Physical::Code(Code::Escape),
+        keyboard::Modifiers::empty(),
+        event::Status::Captured,
+    );
+    assert!(matches!(esc, Some(Message::DismissTop)));
+
+    // Virtual keyboards sending keycode 1 with a real logical key must not map to Escape.
+    let non_esc = super::map_shortcut(
+        &keyboard::Key::Character("a".into()),
+        Physical::Code(Code::Escape),
+        keyboard::Modifiers::empty(),
+        event::Status::Ignored,
+    );
+    assert!(non_esc.is_none());
+
+    let fallback_esc = super::map_shortcut(
+        &keyboard::Key::Unidentified,
+        Physical::Code(Code::Escape),
+        keyboard::Modifiers::empty(),
+        event::Status::Ignored,
+    );
+    assert!(matches!(fallback_esc, Some(Message::DismissTop)));
+    let _ = app.update(Message::DismissTop);
+    assert_eq!(app.overlay, OverlayModal::None);
+    assert_eq!(
+        app.inspected_id,
+        Some(InspectedTarget::Catalog("demo".into()))
+    );
+
+    let _ = app.update(Message::DismissTop);
+    assert_eq!(app.inspected_id, None);
+
+    // Standard desktop shortcuts (logical + physical + Wayland control-char fallback)
+    let ctrl_b = super::map_shortcut(
+        &keyboard::Key::Character("\u{02}".into()),
+        Physical::Code(Code::KeyB),
+        keyboard::Modifiers::COMMAND,
+        event::Status::Ignored,
+    );
+    assert!(matches!(ctrl_b, Some(Message::ToggleSidebar)));
+
+    let ctrl_comma = super::map_shortcut(
+        &keyboard::Key::Character(",".into()),
+        Physical::Code(Code::Comma),
+        keyboard::Modifiers::COMMAND,
+        event::Status::Ignored,
+    );
+    assert!(matches!(ctrl_comma, Some(Message::ToggleSettings)));
+
+    let ctrl_k = super::map_shortcut(
+        &keyboard::Key::Character("k".into()),
+        Physical::Code(Code::KeyK),
+        keyboard::Modifiers::COMMAND,
+        event::Status::Ignored,
+    );
+    assert!(matches!(ctrl_k, Some(Message::FocusSearch)));
+
+    // Alt+Left/Right navigation history
+    let _ = app.update(Message::OpenPluginsInstalled);
+    assert_eq!(app.view, MainView::PluginsInstalled);
+    let _ = app.update(Message::NavigateBack);
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    let _ = app.update(Message::NavigateForward);
+    assert_eq!(app.view, MainView::PluginsInstalled);
+}
+
+fn make_component(id: &str, kind: ComponentKind) -> DiscoveredComponent {
+    DiscoveredComponent {
+        id: id.to_string(),
+        source_id: String::from("test-src"),
+        kind,
+        risk_tier: RiskTier::Tier0Declarative,
+        description: format!("Test {id}"),
+        relative_path: PathBuf::from(format!("{id}/SKILL.md")),
+        content_hash: String::from("deadbeef"),
+        estimated_tokens: 100,
+        references: Vec::new(),
+        supported_platforms: Vec::new(),
+        plugin_id: None,
+        license: None,
+        upstream: None,
+    }
+}
+
+#[test]
+fn toggles_catalog_filter_and_filters_by_kind() {
+    let cfg = TempConfigGuard::new("catalog-filter");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    app.sources.push(SourceConfig {
+        id: String::from("test-src"),
+        provider: ProviderKind::Local,
+        location: String::from("/tmp/test-src"),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    });
+    app.source_roots
+        .insert(String::from("test-src"), PathBuf::from("/tmp/test-src"));
+    app.source_indices.clear();
+    app.source_indices.insert(
+        String::from("test-src"),
+        UpstreamIndex {
+            schema_version: 1,
+            source_id: String::from("test-src"),
+            source_url: String::from("https://example.invalid/repo.git"),
+            git_ref: String::from("main"),
+            commit_sha: Some(String::from("1234567890abcdef")),
+            detected_format: None,
+            catalog_plugins: Vec::new(),
+            components: vec![
+                make_component("skill-a", ComponentKind::Skill),
+                make_component("rule-a", ComponentKind::Rule),
+                make_component("agent-a", ComponentKind::Agent),
+                make_component("hook-a", ComponentKind::Hook),
+                make_component("cmd-a", ComponentKind::Command),
+                make_component("mcp-a", ComponentKind::McpServer),
+            ],
+        },
+    );
+
+    assert!(!app.catalog_filter_open);
+    let _ = app.update(Message::ToggleCatalogFilter);
+    assert!(app.catalog_filter_open);
+    assert_eq!(app.filtered_components().len(), 6);
+
+    let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Skill)));
+    assert_eq!(
+        app.filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["skill-a"]
+    );
+
+    let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Rule)));
+    assert_eq!(
+        app.filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["rule-a"]
+    );
+
+    let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Agent)));
+    assert_eq!(
+        app.filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["agent-a"]
+    );
+
+    let _ = app.update(Message::SetKindFilter(Some(ComponentKind::Hook)));
+    assert_eq!(
+        app.filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["hook-a", "cmd-a"]
+    );
+
+    let _ = app.update(Message::SetKindFilter(Some(ComponentKind::McpServer)));
+    assert_eq!(
+        app.filtered_components()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["mcp-a"]
+    );
+
+    let _ = app.update(Message::SetKindFilter(None));
+    assert_eq!(app.filtered_components().len(), 6);
+}
+
+#[test]
+fn quick_add_copy_budget_and_project_injected_view() {
+    let cfg = TempConfigGuard::new("controls-and-views");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+    // Toggling a component with 0 projects opens CreateProject instead of no-oping
+    let _ = app.update(Message::RequestToggleComponent("skill-a".into()));
+    assert_eq!(app.overlay, OverlayModal::CreateProject);
+    assert!(
+        app.status_message
+            .contains("Create a project before injecting")
+    );
+
+    // Create two projects
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-one".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-two".into()));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+    assert_eq!(app.active_project_idx, 1);
+
+    // QuickAddToProject selects target project and opens PluginsCatalog
+    let _ = app.update(Message::QuickAddToProject(0));
+    assert_eq!(app.active_project_idx, 0);
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    let saved = load_config(&cfg.path).expect("persisted config");
+    assert_eq!(saved.active_project_idx, 0);
+
+    // Open ProjectInjected view
+    let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectInjected));
+    assert_eq!(app.view, MainView::ProjectInjected);
+
+    // CopyComponentId updates status_message
+    let _ = app.update(Message::CopyComponentId("skill-alpha".into()));
+    assert_eq!(app.status_message, "Copied component ID 'skill-alpha'");
+
+    // BudgetLimitChanged updates global default input and persisted default
+    // without mutating the active project's custom budget_limit.
+    let orig_project_limit = app.active_project().expect("active").budget_limit;
+    let _ = app.update(Message::BudgetLimitChanged("32000".into()));
+    assert_eq!(app.budget_limit_input, "32000");
+    assert_eq!(
+        app.active_project().expect("active").budget_limit,
+        orig_project_limit
+    );
+    let saved = load_config(&cfg.path).expect("persisted budget");
+    assert_eq!(saved.default_budget_limit, 32_000);
+}
+
+fn write_test_file(path: &std::path::Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("mkdir parent");
+    }
+    fs::write(path, content).expect("write test file");
+}
+
+fn temp_workspace_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "pa-cockpit-ws-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir temp workspace");
+    dir
+}
+
+fn run_git_ok(repo: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .status()
+        .expect("spawn git");
+    assert!(
+        status.success(),
+        "git {args:?} failed in {}",
+        repo.display()
+    );
+}
+
+#[test]
+fn multi_source_catalog_and_source_filter_and_local_git_fetch() {
+    let ws = temp_workspace_dir("multi-source");
+    let cfg_path = ws.join("cockpit.toml");
+    let local_src = ws.join("local-src");
+    let origin_repo = ws.join("origin-git");
+    let cache_dir = ws.join("cache");
+
+    write_test_file(
+        &local_src.join("skills/local-skill/SKILL.md"),
+        "---\nname: local-skill\ndescription: Local test skill\n---\n# Local Skill\n",
+    );
+
+    write_test_file(
+        &origin_repo.join("skills/git-skill/SKILL.md"),
+        "---\nname: git-skill\ndescription: Git test skill\n---\n# Git Skill\n",
+    );
+    run_git_ok(&origin_repo, &["init", "-b", "main"]);
+    run_git_ok(
+        &origin_repo,
+        &["config", "user.email", "test@example.invalid"],
+    );
+    run_git_ok(&origin_repo, &["config", "user.name", "PA Test"]);
+    run_git_ok(&origin_repo, &["add", "."]);
+    run_git_ok(&origin_repo, &["commit", "-m", "initial skill"]);
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources.clear();
+    app.source_indices.clear();
+    app.source_roots.clear();
+
+    // Add local source
+    let _ = app.update(Message::ToggleNewSourceIsGit); // -> local
+    let _ = app.update(Message::NewSourceIdChanged("local-src".into()));
+    let _ = app.update(Message::NewSourceLocationChanged(
+        local_src.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddSource);
+
+    // Add local git origin source (fetched offline into temp cache dir)
+    let _ = app.update(Message::ToggleNewSourceIsGit); // -> git
+    let _ = app.update(Message::NewSourceIdChanged("git-src".into()));
+    let _ = app.update(Message::NewSourceLocationChanged(
+        origin_repo.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::NewSourceGitRefChanged("main".into()));
+    let _ = app.update(Message::AddSource);
+    assert!(app.status_message.contains("click Fetch"));
+
+    app.fetch_git_source_with_cache_root("git-src", &cache_dir);
+    assert!(app.status_message.contains("Fetched 'git-src'"));
+    assert!(
+        app.sources
+            .iter()
+            .find(|s| s.id == "git-src")
+            .is_some_and(|s| s.pinned_sha.is_some())
+    );
+
+    let all_ids: Vec<&str> = app
+        .filtered_components()
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert!(all_ids.contains(&"local-skill"));
+    assert!(all_ids.contains(&"git-skill"));
+
+    let _ = app.update(Message::SetSourceFilter(Some("local-src".into())));
+    let local_only: Vec<&str> = app
+        .filtered_components()
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(local_only, vec!["local-skill"]);
+
+    let _ = app.update(Message::SetSourceFilter(Some("git-src".into())));
+    let git_only: Vec<&str> = app
+        .filtered_components()
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(git_only, vec!["git-skill"]);
+
+    let _ = app.update(Message::SetSourceFilter(None));
+    assert_eq!(app.filtered_components().len(), 2);
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn blocks_unsupported_component_on_antigravity() {
+    let ws = temp_workspace_dir("unsupported-gate");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("src");
+    let project_dir = ws.join("project");
+    fs::create_dir_all(&project_dir).expect("mkdir project");
+    write_test_file(
+        &src_dir.join("commands/audit.md"),
+        "---\nname: audit\ndescription: Audit command\n---\nRun audit\n",
+    );
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        project_dir.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    // Antigravity default rejects commands
+    let (cmd_source, cmd_id) = {
+        let cmd_comp = app
+            .filtered_components()
+            .into_iter()
+            .find(|c| c.kind == ComponentKind::Command)
+            .expect("indexed command");
+        (cmd_comp.source_id.clone(), cmd_comp.id.clone())
+    };
+    let key = make_selection_key(&cmd_source, &cmd_id);
+    let _ = app.update(Message::RequestToggleComponent(key.clone()));
+    assert!(app.status_message.contains("unsupported on antigravity"));
+    assert!(
+        app.active_project()
+            .expect("active")
+            .selected_ids
+            .is_empty()
+    );
+
+    // Switching to Claude Code allows command selection (prompts Tier 1 approval when enabled)
+    let _ = app.update(Message::SelectPlatform(PlatformTarget::ClaudeCode));
+    let _ = app.update(Message::RequestToggleComponent(key.clone()));
+    if app.overlay == OverlayModal::Tier1Approval(key.clone()) {
+        let _ = app.update(Message::ApproveTier1(key.clone()));
+    }
+    assert!(is_component_selected(
+        app.active_project().expect("active"),
+        "local",
+        &cmd_id
+    ));
+
+    // Switching back to Antigravity refuses to sync, but allows removing it!
+    let _ = app.update(Message::SelectPlatform(PlatformTarget::Antigravity));
+    let _ = app.update(Message::ApplySync);
+    assert!(app.status_message.contains("Cannot sync"));
+    let _ = app.update(Message::RequestToggleComponent(key));
+    assert!(
+        app.active_project()
+            .expect("active")
+            .selected_ids
+            .is_empty()
+    );
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn hybrid_multifolder_sync_manifest_overlay_and_removal_to_zero() {
+    let ws = temp_workspace_dir("hybrid-multifolder");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("src");
+    let primary = ws.join("mono");
+    let subfolder = primary.join("apps/web");
+    let sibling = ws.join("sibling-repo");
+
+    fs::create_dir_all(primary.join(".git/info")).expect("mkdir primary .git");
+    fs::create_dir_all(&subfolder).expect("mkdir subfolder");
+    fs::create_dir_all(sibling.join(".git/info")).expect("mkdir sibling .git");
+
+    write_test_file(
+        &src_dir.join("skills/my-skill/SKILL.md"),
+        "---\nname: my-skill\ndescription: Hybrid skill\n---\n# Hybrid\n",
+    );
+    write_test_file(
+        &src_dir.join("skills/my-skill/references/guide.md"),
+        "# Reference Guide\n",
+    );
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        primary.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        subfolder.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        sibling.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let key = make_selection_key("local", "my-skill");
+    let _ = app.update(Message::RequestToggleComponent(key.clone()));
+
+    // TeamCommitted sync writes manifest.toml, lock.json, scoped primary, unscoped sibling, and references/
+    let _ = app.update(Message::ApplySync);
+    assert!(primary.join(".plugin-agent/manifest.toml").is_file());
+    assert!(primary.join(".plugin-agent/lock.json").is_file());
+    assert!(sibling.join(".plugin-agent/manifest.toml").is_file());
+    assert!(sibling.join(".plugin-agent/lock.json").is_file());
+
+    let primary_manifest = load_manifest(&primary).expect("primary manifest");
+    assert_eq!(primary_manifest.components.len(), 1);
+    assert_eq!(
+        primary_manifest.components[0].paths,
+        vec!["apps/web/**".to_string()]
+    );
+
+    let primary_skill =
+        fs::read_to_string(primary.join(".agents/skills/my-skill/SKILL.md")).expect("primary");
+    assert!(primary_skill.contains("apps/web/**"));
+    assert!(
+        primary
+            .join(".agents/skills/my-skill/references/guide.md")
+            .is_file()
+    );
+
+    let sibling_skill =
+        fs::read_to_string(sibling.join(".agents/skills/my-skill/SKILL.md")).expect("sibling");
+    assert!(!sibling_skill.contains("apps/web/**"));
+    assert!(
+        sibling
+            .join(".agents/skills/my-skill/references/guide.md")
+            .is_file()
+    );
+
+    // LocalOverlay populates excluded_overlay_paths and overlay_hashes
+    let _ = app.update(Message::SelectMode(InjectionMode::LocalOverlay));
+    let _ = app.update(Message::ApplySync);
+    let multi = app
+        .active_project()
+        .and_then(|p| p.last_multi_report.as_ref())
+        .expect("multi report");
+    assert_eq!(multi.targets.len(), 2);
+    assert!(
+        multi
+            .targets
+            .iter()
+            .all(|t| !t.report.excluded_overlay_paths.is_empty())
+    );
+    assert!(
+        !app.active_project()
+            .expect("active")
+            .overlay_hashes
+            .is_empty()
+    );
+
+    // Removal to zero deletes emitted files from both targets and clears lockfile/overlay hashes
+    let _ = app.update(Message::RequestToggleComponent(key));
+    assert!(
+        app.active_project()
+            .expect("active")
+            .selected_ids
+            .is_empty()
+    );
+    let _ = app.update(Message::ApplySync);
+    assert!(!primary.join(".agents/skills/my-skill/SKILL.md").exists());
+    assert!(
+        !primary
+            .join(".agents/skills/my-skill/references/guide.md")
+            .exists()
+    );
+    assert!(!sibling.join(".agents/skills/my-skill/SKILL.md").exists());
+    assert!(
+        !sibling
+            .join(".agents/skills/my-skill/references/guide.md")
+            .exists()
+    );
+    assert!(
+        load_lockfile(&primary)
+            .expect("primary lock")
+            .entries
+            .is_empty()
+    );
+    assert!(
+        load_lockfile(&sibling)
+            .expect("sibling lock")
+            .entries
+            .is_empty()
+    );
+    assert!(
+        load_manifest(&primary)
+            .expect("primary manifest after cleanup")
+            .components
+            .is_empty()
+    );
+    assert!(
+        load_manifest(&sibling)
+            .expect("sibling manifest after cleanup")
+            .components
+            .is_empty()
+    );
+    let primary_exclude =
+        fs::read_to_string(primary.join(".git/info/exclude")).expect("primary exclude");
+    assert!(!primary_exclude.contains("# BEGIN plugin-agent local overlay"));
+    assert!(!primary_exclude.contains("my-skill"));
+    let sibling_exclude =
+        fs::read_to_string(sibling.join(".git/info/exclude")).expect("sibling exclude");
+    assert!(!sibling_exclude.contains("# BEGIN plugin-agent local overlay"));
+    assert!(!sibling_exclude.contains("my-skill"));
+    assert!(
+        app.active_project()
+            .expect("active")
+            .overlay_hashes
+            .is_empty()
+    );
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn overlay_conflict_omits_untracked_and_retains_tracked_hash_on_removal() {
+    let ws = temp_workspace_dir("overlay-conflict");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("src");
+    let proj = ws.join("proj");
+    fs::create_dir_all(proj.join(".git/info")).expect("mkdir .git/info");
+
+    write_test_file(
+        &src_dir.join("skills/ov-skill/SKILL.md"),
+        "---\nname: ov-skill\ndescription: Overlay v1\n---\n# V1\n",
+    );
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        proj.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+    let _ = app.update(Message::SelectMode(InjectionMode::LocalOverlay));
+
+    let key = make_selection_key("local", "ov-skill");
+    let _ = app.update(Message::RequestToggleComponent(key.clone()));
+
+    let target_skill = proj.join(".agents/skills/ov-skill/SKILL.md");
+    let target_key = proj.to_string_lossy().into_owned();
+    let rel = ".agents/skills/ov-skill/SKILL.md";
+
+    // 1. Pre-existing untracked file on disk conflicts and must NOT be recorded in overlay_hashes.
+    write_test_file(&target_skill, "user pre-existing content\n");
+    let _ = app.update(Message::ApplySync);
+    assert_eq!(
+        fs::read_to_string(&target_skill).expect("read"),
+        "user pre-existing content\n"
+    );
+    assert!(
+        app.active_project()
+            .expect("active")
+            .overlay_hashes
+            .get(&target_key)
+            .and_then(|m| m.get(rel))
+            .is_none()
+    );
+
+    // 2. Remove pre-existing file, sync cleanly, then edit on disk and remove-to-zero.
+    fs::remove_file(&target_skill).expect("rm");
+    let _ = app.update(Message::ApplySync);
+    let tracked_hash = app
+        .active_project()
+        .expect("active")
+        .overlay_hashes
+        .get(&target_key)
+        .and_then(|m| m.get(rel))
+        .cloned()
+        .expect("tracked overlay hash");
+
+    write_test_file(&target_skill, "user local edit\n");
+    let _ = app.update(Message::RequestToggleComponent(key));
+    let _ = app.update(Message::ApplySync);
+    assert_eq!(
+        fs::read_to_string(&target_skill).expect("read edited"),
+        "user local edit\n"
+    );
+    assert_eq!(
+        app.active_project()
+            .expect("active")
+            .overlay_hashes
+            .get(&target_key)
+            .and_then(|m| m.get(rel))
+            .map(String::as_str),
+        Some(tracked_hash.as_str())
+    );
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn boot_with_config_path_isolates_git_cache_from_real_xdg() {
+    let ws = temp_workspace_dir("isolated-cache");
+    let cfg_path = ws.join("cockpit.toml");
+    let app = Cockpit::boot_with_config_path(Some(cfg_path));
+    assert_eq!(app.cache_root, Some(ws.join("sources-cache")));
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn compute_preview_counts_non_skill_tokens_and_overlapping_scopes() {
+    let ws = temp_workspace_dir("preview-tokens-overlap");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("src");
+    let proj_dir = ws.join("proj");
+    fs::create_dir_all(&proj_dir).expect("mkdir proj");
+
+    write_test_file(
+        &src_dir.join("skills/skill-one/SKILL.md"),
+        "---\nname: skill-one\ndescription: First skill\npaths:\n  - \"crates/**\"\n---\nBody text one\n",
+    );
+    write_test_file(
+        &src_dir.join("rules/rule-one.md"),
+        "---\nname: rule-one\ndescription: Overlapping rule\npaths:\n  - \"crates/**\"\n---\nAlways apply this rule across crates to verify token counting.\n",
+    );
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        proj_dir.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let skill_key = make_selection_key("local", "skill-one");
+    let rule_comp = app
+        .filtered_components()
+        .into_iter()
+        .find(|c| c.kind == ComponentKind::Rule)
+        .expect("indexed rule");
+    let rule_key = make_selection_key(&rule_comp.source_id, &rule_comp.id);
+
+    let _ = app.update(Message::RequestToggleComponent(skill_key));
+    let (_, _, bd_skill_only) = app.compute_preview();
+    let skill_tokens = bd_skill_only.skills_tokens;
+    assert!(skill_tokens > 0);
+
+    let _ = app.update(Message::RequestToggleComponent(rule_key));
+    let (_, summary, bd) = app.compute_preview();
+    assert!(bd.rules_tokens > 0);
+    assert!(summary.tier1_always_on_tokens >= bd.rules_tokens);
+    assert_eq!(
+        summary.total_active_tokens,
+        summary.tier1_always_on_tokens + summary.tier2_on_demand_tokens
+    );
+    assert!(summary.warnings.iter().any(|w| matches!(
+        w,
+        BudgetWarning::OverlappingScopes { shared_scope, .. } if shared_scope == "crates/**"
+    )));
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn settings_search_filters_sections() {
+    let cfg = TempConfigGuard::new("settings-search");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        "/tmp/pa-alpha-proj".into(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let _ = app.update(Message::SettingsSearchChanged("git".into()));
+    let m = crate::views::matching_settings_sections(&app);
+    assert!(!m.general);
+    assert!(m.safety.is_empty());
+    assert!(m.git_cache);
+    assert!(m.projects.is_empty());
+
+    let _ = app.update(Message::SettingsSearchChanged("alpha".into()));
+    let m = crate::views::matching_settings_sections(&app);
+    assert!(!m.general);
+    assert!(!m.git_cache);
+    assert_eq!(m.projects, vec![0]);
+
+    let _ = app.update(Message::SettingsSearchChanged("context".into()));
+    let m = crate::views::matching_settings_sections(&app);
+    assert_eq!(m.safety, vec![SettingsSection::TokenLimits]);
+
+    let _ = app.update(Message::SettingsSearchChanged("".into()));
+    let m = crate::views::matching_settings_sections(&app);
+    assert!(m.general && m.git_cache && m.safety.len() == 3 && m.projects == vec![0]);
+}
+
+#[test]
+fn set_active_project_switches_target_without_leaving_catalog() {
+    let cfg = TempConfigGuard::new("switch-target-catalog");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+    for folder in ["/tmp/pa-cat-proj-a", "/tmp/pa-cat-proj-b"] {
+        let _ = app.update(Message::OpenCreateProject);
+        let _ = app.update(Message::DraftFolderInputChanged(folder.into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+        let _ = app.update(Message::ConfirmCreateProject);
+    }
+
+    let _ = app.update(Message::OpenPluginsCatalog);
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    assert_eq!(app.active_project_idx, 1);
+
+    let _ = app.update(Message::SetActiveProject(0));
+    assert_eq!(app.view, MainView::PluginsCatalog);
+    assert_eq!(app.active_project_idx, 0);
+}
+
+#[test]
+fn component_sync_state_transitions_staged_synced_conflict() {
+    let cfg = TempConfigGuard::new("sync-state-badges");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let ws = std::env::temp_dir().join(format!(
+        "pa-cockpit-sync-state-{}-{nanos}",
+        std::process::id()
+    ));
+    let src_root = ws.join("plugins");
+    let skill_dir = src_root.join("skills/demo-skill");
+    let proj_dir = ws.join("target-proj");
+    fs::create_dir_all(&skill_dir).expect("skill dir");
+    fs::create_dir_all(&proj_dir).expect("proj dir");
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Demo skill for sync badge test\n---\n\n# Demo\n",
+    )
+    .expect("write skill");
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    app.sources = vec![SourceConfig {
+        id: "local".into(),
+        provider: ProviderKind::Local,
+        location: src_root.to_string_lossy().into_owned(),
+        git_ref: None,
+        pinned_sha: None,
+        enabled: true,
+    }];
+    app.reload_all_sources();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        proj_dir.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    // Before selection -> NotSelected
+    let proj = app.active_project().expect("active");
+    assert_eq!(
+        app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+        ComponentSyncState::NotSelected
+    );
+
+    // After staging in Catalog -> Staged (remains Staged even after Dry-Run)
+    let key = make_selection_key("local", "demo-skill");
+    let _ = app.update(Message::RequestToggleComponent(key));
+    let _ = app.update(Message::ComputeDryRun);
+    let proj = app.active_project().expect("active");
+    assert_eq!(
+        app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+        ComponentSyncState::Staged
+    );
+    assert_eq!(app.project_staged_and_conflict_counts(proj), (1, 0));
+
+    // After ApplySync -> Synced
+    let _ = app.update(Message::ApplySync);
+    let proj = app.active_project().expect("active");
+    assert_eq!(
+        app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+        ComponentSyncState::Synced
+    );
+    assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 0));
+
+    // Modify emitted file on disk -> Conflict
+    let emitted_skill = proj_dir.join(".agents/skills/demo-skill/SKILL.md");
+    assert!(emitted_skill.exists());
+    fs::write(&emitted_skill, "# Locally edited by user\n").expect("edit emitted");
+    let _ = app.update(Message::ComputeDryRun);
+    let proj = app.active_project().expect("active");
+    assert_eq!(
+        app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
+        ComponentSyncState::Conflict
+    );
+    assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 1));
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn viewport_resize_toast_dismiss_and_async_folder_picked() {
+    let cfg = TempConfigGuard::new("tiling-ergonomics");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+
+    assert_eq!(app.viewport_size, (1280.0, 800.0));
+    let _ = app.update(Message::WindowResized(720.0, 540.0));
+    assert_eq!(app.viewport_size, (720.0, 540.0));
+
+    assert!(!app.status_dismissed);
+    let _ = app.update(Message::DismissStatus);
+    assert!(app.status_dismissed);
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderPicked(Some(
+        "/tmp/pa-async-proj".into(),
+    )));
+    assert_eq!(app.draft_folders, vec!["/tmp/pa-async-proj"]);
+    assert!(!app.status_dismissed);
+    assert!(app.busy_task.is_none());
+
+    let _ = app.update(Message::ConfirmCreateProject);
+    let _ = app.update(Message::MemberFolderPicked(Some(
+        "/tmp/pa-async-sub".into(),
+    )));
+    assert_eq!(
+        app.active_project().expect("active").member_folders,
+        vec!["/tmp/pa-async-sub"]
+    );
+
+    let before_cache = crate::icons::cache_len_for_test();
+    let _: iced::Element<'_, Message> =
+        crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+    let after_first = crate::icons::cache_len_for_test();
+    let _: iced::Element<'_, Message> =
+        crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+    let after_second = crate::icons::cache_len_for_test();
+    assert!(after_first >= before_cache);
+    assert_eq!(after_first, after_second);
+}
+
+#[test]
+fn native_inventory_cost_collisions_filters_and_readonly_inspector() {
+    let ws = temp_workspace_dir("native-inventory-ui");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("catalog");
+    let primary = ws.join("mono");
+    let subfolder = primary.join("services/api");
+    let sibling = ws.join("sibling");
+
+    fs::create_dir_all(&subfolder).expect("mkdir sub");
+    fs::create_dir_all(&sibling).expect("mkdir sibling");
+
+    // Catalog skill that collides with a native skill of the same ID
+    write_test_file(
+        &src_dir.join("skills/shared-skill/SKILL.md"),
+        "---\nname: shared-skill\ndescription: Managed catalog version\n---\nCatalog body.\n",
+    );
+
+    // Pre-existing native components on disk
+    let agents_md_path = primary.join("AGENTS.md");
+    write_test_file(
+        &agents_md_path,
+        "# Root project instructions\nKeep it concise.\n",
+    );
+    write_test_file(
+        &primary.join(".agents/skills/shared-skill/SKILL.md"),
+        "---\nname: shared-skill\ndescription: Native version\npaths:\n  - \"crates/**\"\n---\nNative body.\n",
+    );
+    write_test_file(
+        &primary.join(".claude/hooks/guard.sh"),
+        "#!/bin/sh\necho guard\n",
+    );
+    write_test_file(
+        &primary.join(".mcp.json"),
+        r#"{"mcpServers":{"demo":{"command":"demo-mcp"}}}"#,
+    );
+    // Monorepo subfolder shadowing AGENTS.md
+    write_test_file(
+        &subfolder.join("AGENTS.md"),
+        "# API subfolder instructions\n",
+    );
+    // External sibling folder with a native skill
+    write_test_file(
+        &sibling.join(".codex/skills/ext-native/SKILL.md"),
+        "---\nname: ext-native\ndescription: External Codex skill\n---\nExternal body.\n",
+    );
+
+    let before_agents_bytes = fs::read(&agents_md_path).expect("read AGENTS.md");
+
+    // Boot with NO catalog sources first — native inventory cost must still count!
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path));
+    app.sources.clear();
+    app.source_indices.clear();
+    app.source_roots.clear();
+
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        primary.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        subfolder.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        sibling.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+
+    let proj = app.active_project().expect("created project");
+    assert!(proj.cached_inventory.native_unmanaged_count() >= 6);
+    assert!(
+        proj.cached_inventory
+            .collisions
+            .iter()
+            .any(|w| w.kind == NativeCollisionKind::MonorepoFolderOverlap)
+    );
+
+    let (_, budget_no_src, bd_no_src) = app.compute_preview();
+    assert!(budget_no_src.total_active_tokens > 0);
+    assert!(bd_no_src.rules_tokens > 0);
+    assert!(bd_no_src.skills_tokens > 0);
+    assert!(bd_no_src.hooks_tokens > 0);
+    assert!(bd_no_src.mcp_tokens > 0);
+    assert!(
+        bd_no_src
+            .rules_items
+            .iter()
+            .any(|(label, _)| label.contains("native"))
+    );
+
+    // Verify native Hook (Tier 1) and McpServer (Tier 2) badges metadata
+    let hook_entry = proj
+        .cached_inventory
+        .components
+        .iter()
+        .find(|c| c.relative_path == ".claude/hooks/guard.sh")
+        .expect("native hook");
+    assert_eq!(hook_entry.ownership, ComponentOwnership::NativeUnmanaged);
+    assert_eq!(hook_entry.risk_tier, RiskTier::Tier1Executable);
+
+    let mcp_entry = proj
+        .cached_inventory
+        .components
+        .iter()
+        .find(|c| c.relative_path == ".mcp.json")
+        .expect("native mcp");
+    assert_eq!(mcp_entry.ownership, ComponentOwnership::NativeUnmanaged);
+    assert_eq!(mcp_entry.risk_tier, RiskTier::Tier2Runtime);
+
+    let ext_entry = proj
+        .cached_inventory
+        .components
+        .iter()
+        .find(|c| c.relative_path == ".codex/skills/ext-native/SKILL.md")
+        .expect("external native skill");
+    assert_eq!(
+        folder_attribution_label(&ext_entry.folder_role),
+        "Member: sibling"
+    );
+
+    // Now add catalog source and stage colliding skill -> CatalogOverridesNative appears
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+    let key = make_selection_key("local", "shared-skill");
+    let _ = app.update(Message::RequestToggleComponent(key));
+
+    let proj = app.active_project().expect("active");
+    assert!(
+        proj.cached_inventory
+            .collisions
+            .iter()
+            .any(|w| w.kind == NativeCollisionKind::CatalogOverridesNative)
+    );
+
+    // Test inventory filters (Origin, Folder, Platform, Kind, Conflicts only)
+    let _ = app.update(Message::SetInventoryOriginFilter(
+        InventoryOriginFilter::Native,
+    ));
+    assert!(
+        app.filtered_project_inventory(app.active_project().expect("active"))
+            .iter()
+            .all(|c| c.ownership == ComponentOwnership::NativeUnmanaged)
+    );
+
+    let _ = app.update(Message::SetInventoryFolderFilter(Some(sibling.clone())));
+    assert_eq!(
+        app.filtered_project_inventory(app.active_project().expect("active"))
+            .len(),
+        1
+    );
+
+    let _ = app.update(Message::SetInventoryFolderFilter(None));
+    let _ = app.update(Message::SetInventoryPlatformFilter(
+        InventoryPlatformFilter::Platform(PlatformTarget::ClaudeCode),
+    ));
+    let cc_items = app.filtered_project_inventory(app.active_project().expect("active"));
+    assert!(
+        cc_items
+            .iter()
+            .all(|c| c.platform == Some(PlatformTarget::ClaudeCode))
+    );
+    assert!(cc_items.len() >= 2);
+
+    let _ = app.update(Message::SetInventoryKindFilter(Some(
+        ComponentKind::McpServer,
+    )));
+    let mcp_only = app.filtered_project_inventory(app.active_project().expect("active"));
+    assert_eq!(mcp_only.len(), 1);
+    assert_eq!(mcp_only[0].relative_path, ".mcp.json");
+
+    let _ = app.update(Message::ResetInventoryFilters);
+    let _ = app.update(Message::ToggleInventoryConflictsOnly);
+    let conflicts = app.filtered_project_inventory(app.active_project().expect("active"));
+    assert!(!conflicts.is_empty());
+    let _ = app.update(Message::ResetInventoryFilters);
+
+    // Inspect native component in read-only drawer & verify zero disk mutations
+    let _ = app.update(Message::InspectInventory {
+        folder_root: primary.clone(),
+        relative_path: String::from(".mcp.json"),
+    });
+    assert!(matches!(
+        &app.inspected_id,
+        Some(InspectedTarget::Inventory { relative_path, .. }) if relative_path == ".mcp.json"
+    ));
+    assert!(app.resolve_inspected_inventory().is_some());
+
+    // Exercise OpenContainingFolder safely in tests
+    let _ = app.update(Message::OpenContainingFolder(primary.join(".mcp.json")));
+    assert!(app.status_message.contains("Opening"));
+
+    // Smoke-build views for ProjectInjected / ProjectOverview / DiffAndSync with drawer open
+    let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectInjected));
+    let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+    let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectOverview));
+    let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+    let _ = app.update(Message::OpenProjectSub(0, MainView::DiffAndSync));
+    let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+
+    // Verify read-only invariant: native AGENTS.md was untouched
+    let after_agents_bytes = fs::read(&agents_md_path).expect("re-read AGENTS.md");
+    assert_eq!(before_agents_bytes, after_agents_bytes);
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn platform_filter_cherry_pick_and_standalone_skill_detach() {
+    let ws = temp_workspace_dir("cherry-pick-standalone");
+    let cfg_path = ws.join("cockpit.toml");
+    let src_dir = ws.join("sources");
+    let plugin_dir = src_dir.join("mega-plugin");
+
+    write_test_file(
+        &plugin_dir.join("plugin-source.json"),
+        r#"{
+  "name": "mega-plugin",
+  "version": "1.0.0",
+  "description": "Multi-component plugin",
+  "license": "MIT",
+  "supported_platforms": ["antigravity", "claude-code"],
+  "components": [
+{
+  "id": "alpha-skill",
+  "kind": "skill",
+  "path": "skills/alpha-skill/SKILL.md",
+  "platforms": ["antigravity", "claude-code"]
+},
+{
+  "id": "cc-only-hook",
+  "kind": "hook",
+  "path": "hooks/check.sh",
+  "platforms": ["claude-code"],
+  "riskTier": 1
+}
+  ],
+  "targets": {
+"antigravity": {},
+"claude-code": {}
+  }
+}"#,
+    );
+    write_test_file(
+        &plugin_dir.join("skills/alpha-skill/SKILL.md"),
+        "---\nname: alpha-skill\ndescription: Alpha skill\n---\n\n# Alpha\n",
+    );
+    write_test_file(&plugin_dir.join("hooks/check.sh"), "#!/bin/sh\nexit 0\n");
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg_path.clone()));
+    app.sources = vec![SourceConfig {
+        id: String::from("local"),
+        provider: ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+
+    // Both components visible without platform filter
+    assert_eq!(app.filtered_components().len(), 2);
+    let groups = app.multi_component_plugins();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].1.len(), 2);
+
+    // Filter to Antigravity: only alpha-skill matches
+    let _ = app.update(Message::SetCatalogPlatformFilter(Some(
+        PlatformTarget::Antigravity,
+    )));
+    let agy_ids: Vec<&str> = app
+        .filtered_components()
+        .into_iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(agy_ids, vec!["alpha-skill"]);
+
+    // Filter to Claude Code: both match
+    let _ = app.update(Message::SetCatalogPlatformFilter(Some(
+        PlatformTarget::ClaudeCode,
+    )));
+    assert_eq!(app.filtered_components().len(), 2);
+
+    // Clear filter & expand plugin for cherry-picking
+    let _ = app.update(Message::SetCatalogPlatformFilter(None));
+    let group_key = make_selection_key("local", "mega-plugin");
+    let _ = app.update(Message::ToggleExpandPlugin(group_key.clone()));
+    assert!(app.expanded_plugins.contains(&group_key));
+
+    // Save standalone skill (default: PinnedUpstream)
+    let skill_key = make_selection_key("local", "alpha-skill");
+    let _ = app.update(Message::SaveStandaloneSkill {
+        key: skill_key,
+        detach: false,
+    });
+    assert_eq!(app.standalone_skills.len(), 1);
+    assert!(app.standalone_skills[0].origin.is_pinned());
+    assert!(app.standalone_skills[0].local_path.is_none());
+
+    // Detach / Fork to local copy
+    let _ = app.update(Message::DetachStandaloneSkill {
+        id: String::from("alpha-skill"),
+        source_id: String::from("local"),
+    });
+    assert_eq!(app.standalone_skills.len(), 1);
+    assert!(app.standalone_skills[0].origin.is_detached());
+    let local_copy = app.standalone_skills[0]
+        .local_path
+        .as_ref()
+        .expect("detached copy path");
+    assert!(std::path::Path::new(local_copy).is_file());
+
+    // Persists across reload
+    let reloaded = Cockpit::boot_with_config_path(Some(cfg_path));
+    assert_eq!(reloaded.standalone_skills.len(), 1);
+    assert!(reloaded.standalone_skills[0].origin.is_detached());
+
+    // Smoke render catalog view with expanded cherry-pick and standalone sections
+    let _: iced::Element<'_, Message> = crate::views::root_view(&app);
+
+    // Remove standalone skill
+    let _ = app.update(Message::RemoveStandaloneSkill {
+        id: String::from("alpha-skill"),
+        source_id: String::from("local"),
+    });
+    assert!(app.standalone_skills.is_empty());
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn corrupt_config_pauses_persist_and_minimal_config_keeps_safe_defaults() {
+    let ws = std::env::temp_dir().join(format!(
+        "pa_cockpit_cfg_safety_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&ws).expect("mkdir");
+
+    // 1. Corrupt TOML must surface error and refuse to overwrite on persist()
+    let corrupt_path = ws.join("corrupt.toml");
+    let original = "schema_version = [broken\n";
+    fs::write(&corrupt_path, original).expect("write corrupt");
+
+    let mut app = Cockpit::boot_with_config_path(Some(corrupt_path.clone()));
+    assert!(app.config_load_error.is_some());
+    assert!(app.status_is_error);
+    assert!(app.status_message.contains("auto-save paused"));
+
+    let _ = app.update(Message::ToggleSidebar);
+    app.persist();
+    let after = fs::read_to_string(&corrupt_path).expect("read corrupt after persist");
+    assert_eq!(after, original);
+
+    // 2. Minimal TOML omitting prompt_tier1, conflict_ask, and schema_version
+    let minimal_path = ws.join("minimal.toml");
+    fs::write(&minimal_path, "default_budget_limit = 9000\n").expect("write minimal");
+    let parsed = crate::config::load_config_checked(&minimal_path)
+        .expect("parse minimal")
+        .expect("exists");
+    assert_eq!(parsed.schema_version, crate::config::CONFIG_SCHEMA_VERSION);
+    assert!(parsed.prompt_tier1);
+    assert!(parsed.conflict_ask);
+
+    let _ = fs::remove_dir_all(&ws);
+}
