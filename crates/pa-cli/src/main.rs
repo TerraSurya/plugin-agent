@@ -1,7 +1,8 @@
 mod mcp_gateway;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -13,10 +14,10 @@ use pa_adapters::{
 use pa_core::{
     BudgetWarning, ComponentKind, DesiredInjection, HubEntry, InjectionMode, PlatformTarget,
     ProviderKind, ReduceOptions, RetrievalRequest, RouterOptions, SkillCandidate,
-    apply_project_injection_with_patches, compile_hub_router, detect_overlapping_scopes,
-    estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile, parse_skill_markdown,
-    reduce_skill_markdown, retrieve_within_budget, save_lockfile, split_oversized_skill,
-    summarize_budget,
+    apply_project_injection_with_patches, canonical_value_hash, compile_hub_router,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
+    parse_skill_markdown, reduce_skill_markdown, retrieve_within_budget, save_lockfile, sha256_hex,
+    split_oversized_skill, summarize_budget, sync_git_info_exclude,
 };
 
 #[derive(Debug, Parser)]
@@ -104,6 +105,9 @@ enum Commands {
         /// Include executable files under `scripts/` for selected skills.
         #[arg(long)]
         include_scripts: bool,
+        /// Remove previously managed files/entries not listed in this invocation.
+        #[arg(long)]
+        prune: bool,
         /// Preview diff without modifying files on disk.
         #[arg(long)]
         dry_run: bool,
@@ -206,10 +210,19 @@ enum Commands {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let json_mode = cli.json;
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err}");
+            if json_mode {
+                let payload = serde_json::json!({
+                    "ok": false,
+                    "error": err,
+                });
+                eprintln!("{payload}");
+            } else {
+                eprintln!("error: {err}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -293,7 +306,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     summary.over_budget
                 );
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(if summary.over_budget {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
         }
         Commands::Index {
             path,
@@ -359,6 +376,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             scopes,
             overlay,
             include_scripts,
+            prune,
             dry_run,
         } => {
             let platform: PlatformTarget = target.parse()?;
@@ -378,7 +396,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 let comp = index
                     .components
                     .iter()
-                    .find(|c| &c.id == skill_id)
+                    .find(|c| c.kind == ComponentKind::Skill && &c.id == skill_id)
+                    .or_else(|| index.components.iter().find(|c| &c.id == skill_id))
                     .ok_or_else(|| format!("component `{skill_id}` not found in source index"))?;
                 let src_file = source.join(&comp.relative_path);
                 if adapter.config_target_for(&project, comp.kind).is_some() {
@@ -421,18 +440,133 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
 
             let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;
-            let report = apply_project_injection_with_patches(
+            let prev_overlay = load_overlay_hashes(&project)?;
+
+            let targeted_ids: BTreeSet<&str> = skills.iter().map(String::as_str).collect();
+            let mut targeted_rel_paths: BTreeSet<&str> = BTreeSet::new();
+            for item in &desired {
+                targeted_rel_paths.insert(item.target_rel_path.as_str());
+            }
+            for patch in &desired_patches {
+                targeted_rel_paths.insert(patch.target_rel_path.as_str());
+            }
+
+            let (lock_for_apply, overlay_for_apply) = if prune {
+                (prev_lock.clone(), prev_overlay.clone())
+            } else {
+                let mut scoped_lock = prev_lock.clone();
+                scoped_lock.entries.retain(|_, entry| {
+                    targeted_ids.contains(entry.component_id.as_str())
+                        || entry
+                            .emitted_files
+                            .keys()
+                            .any(|rel| targeted_rel_paths.contains(rel.as_str()))
+                        || entry
+                            .owned_config_keys
+                            .keys()
+                            .any(|rel| targeted_rel_paths.contains(rel.as_str()))
+                });
+                let scoped_overlay: BTreeMap<String, String> = prev_overlay
+                    .iter()
+                    .filter(|(k, _)| {
+                        let base = k.split('#').next().unwrap_or(k.as_str());
+                        targeted_rel_paths.contains(k.as_str()) || targeted_rel_paths.contains(base)
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                (scoped_lock, scoped_overlay)
+            };
+
+            let mut report = apply_project_injection_with_patches(
                 &project,
-                &prev_lock,
-                &std::collections::BTreeMap::new(),
+                &lock_for_apply,
+                &overlay_for_apply,
                 &desired,
                 &desired_patches,
                 dry_run,
             )
             .map_err(|e| e.to_string())?;
 
-            if !dry_run && !overlay {
-                save_lockfile(&project, &report.updated_lockfile).map_err(|e| e.to_string())?;
+            let skipped_set: BTreeSet<&str> = report
+                .skipped_conflicts
+                .iter()
+                .map(String::as_str)
+                .collect();
+
+            let mut next_overlay = if prune {
+                BTreeMap::new()
+            } else {
+                let mut merged = prev_overlay.clone();
+                for k in overlay_for_apply.keys() {
+                    merged.remove(k);
+                }
+                merged
+            };
+            for item in &desired {
+                if item.mode != InjectionMode::LocalOverlay {
+                    continue;
+                }
+                if skipped_set.contains(item.target_rel_path.as_str()) {
+                    if let Some(prev_hash) = prev_overlay.get(&item.target_rel_path) {
+                        next_overlay.insert(item.target_rel_path.clone(), prev_hash.clone());
+                    }
+                    continue;
+                }
+                next_overlay.insert(
+                    item.target_rel_path.clone(),
+                    sha256_hex(&item.rendered_bytes()),
+                );
+            }
+            for patch in &desired_patches {
+                if patch.mode != InjectionMode::LocalOverlay {
+                    continue;
+                }
+                for kp in &patch.patches {
+                    let compound = format!("{}#{}", patch.target_rel_path, kp.key_path);
+                    if skipped_set.contains(compound.as_str()) {
+                        if let Some(prev_hash) = prev_overlay.get(&compound) {
+                            next_overlay.insert(compound, prev_hash.clone());
+                        }
+                        continue;
+                    }
+                    if let Ok(hash) = canonical_value_hash(patch.format, &kp.serialized_value) {
+                        next_overlay.insert(compound, hash);
+                    }
+                }
+            }
+
+            if !prune {
+                let mut merged_lock = prev_lock.clone();
+                for key in lock_for_apply.entries.keys() {
+                    merged_lock.entries.remove(key);
+                }
+                for (key, entry) in report.updated_lockfile.entries {
+                    merged_lock.entries.insert(key, entry);
+                }
+                report.updated_lockfile = merged_lock;
+
+                let mut merged_excludes: BTreeSet<String> =
+                    report.excluded_overlay_paths.iter().cloned().collect();
+                for key in prev_overlay.keys() {
+                    if !overlay_for_apply.contains_key(key) && !key.contains('#') {
+                        merged_excludes.insert(key.clone());
+                    }
+                }
+                let exclude_vec: Vec<String> = merged_excludes.into_iter().collect();
+                report.excluded_overlay_paths = exclude_vec;
+            }
+
+            if !dry_run {
+                if !overlay || prune || report.updated_lockfile != prev_lock {
+                    save_lockfile(&project, &report.updated_lockfile).map_err(|e| e.to_string())?;
+                }
+                if overlay || prune || !prev_overlay.is_empty() {
+                    save_overlay_hashes(&project, &next_overlay)?;
+                    if !prune && has_git_info_dir(&project) {
+                        sync_git_info_exclude(&project, &report.excluded_overlay_paths)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
             }
 
             if cli.json {
@@ -451,7 +585,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     report.excluded_overlay_paths.len()
                 );
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(if report.skipped_conflicts.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
         Commands::Preview {
             source,
@@ -473,7 +611,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let mut scopes = Vec::new();
 
             for skill_id in &graph_preview.resolved_order {
-                if let Some(comp) = index.components.iter().find(|c| &c.id == skill_id) {
+                if let Some(comp) = index
+                    .components
+                    .iter()
+                    .find(|c| c.kind == ComponentKind::Skill && &c.id == skill_id)
+                {
                     let report = estimate_skill_dir_tokens(&source.join(&comp.relative_path))
                         .map_err(|e| e.to_string())?;
                     warnings.extend(report.warnings.clone());
@@ -854,27 +996,18 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
 
             let src_refs_dir = src_dir.join("references");
-            let mut reserved_names = std::collections::BTreeSet::new();
-            let mut existing_refs: Vec<(String, PathBuf)> = Vec::new();
+            let mut reserved_names = BTreeSet::new();
+            let mut existing_refs: Vec<(PathBuf, PathBuf)> = Vec::new();
             if let Ok(meta) = fs::symlink_metadata(&src_refs_dir)
                 && meta.is_dir()
                 && !meta.file_type().is_symlink()
-                && let Ok(read_dir) = fs::read_dir(&src_refs_dir)
             {
-                let mut ref_paths: Vec<PathBuf> = read_dir
-                    .filter_map(|e| e.ok().map(|entry| entry.path()))
-                    .collect();
-                ref_paths.sort();
-                for ref_path in ref_paths {
-                    let Ok(entry_meta) = fs::symlink_metadata(&ref_path) else {
-                        continue;
-                    };
-                    if entry_meta.file_type().is_symlink() || !entry_meta.is_file() {
-                        continue;
-                    }
-                    if let Some(file_name) = ref_path.file_name().and_then(|n| n.to_str()) {
+                collect_regular_files_recursive(&src_refs_dir, &src_refs_dir, &mut existing_refs);
+                for (rel_path, _) in &existing_refs {
+                    if rel_path.components().count() == 1
+                        && let Some(file_name) = rel_path.file_name().and_then(|n| n.to_str())
+                    {
                         reserved_names.insert(file_name.to_string());
-                        existing_refs.push((file_name.to_string(), ref_path));
                     }
                 }
             }
@@ -903,12 +1036,25 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let mut written_refs = Vec::new();
             if result.split || !existing_refs.is_empty() {
                 let out_refs = out_canon.join("references");
+                refuse_symlink_destination(&out_refs)?;
                 fs::create_dir_all(&out_refs).map_err(|e| {
                     format!("failed creating references dir {}: {e}", out_refs.display())
                 })?;
 
-                for (file_name, src_ref_path) in &existing_refs {
-                    let dest_ref = out_refs.join(file_name);
+                for (rel_path, src_ref_path) in &existing_refs {
+                    let mut cur = out_refs.clone();
+                    if let Some(parent_rel) = rel_path.parent() {
+                        for comp in parent_rel.components() {
+                            if let Component::Normal(seg) = comp {
+                                cur.push(seg);
+                                refuse_symlink_destination(&cur)?;
+                                fs::create_dir_all(&cur).map_err(|e| {
+                                    format!("failed creating directory {}: {e}", cur.display())
+                                })?;
+                            }
+                        }
+                    }
+                    let dest_ref = out_refs.join(rel_path);
                     refuse_symlink_destination(&dest_ref)?;
                     fs::copy(src_ref_path, &dest_ref).map_err(|e| {
                         format!(
@@ -983,6 +1129,156 @@ fn resolve_regular_skill_file(path: &std::path::Path) -> Result<PathBuf, String>
     Ok(src_file)
 }
 
+fn resolve_git_common_dir(project: &Path) -> Option<PathBuf> {
+    let dot_git = project.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    if dot_git.is_file() {
+        let raw = fs::read_to_string(&dot_git).ok()?;
+        let gitdir_raw = raw.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("gitdir:")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+        let gitdir = {
+            let p = PathBuf::from(gitdir_raw);
+            if p.is_absolute() { p } else { project.join(p) }
+        };
+        let common_dir = {
+            let commondir_file = gitdir.join("commondir");
+            if commondir_file.is_file() {
+                let common_raw = fs::read_to_string(&commondir_file).ok()?;
+                let p = PathBuf::from(common_raw.trim());
+                if p.is_absolute() { p } else { gitdir.join(p) }
+            } else {
+                gitdir
+            }
+        };
+        if common_dir.is_dir() {
+            return Some(common_dir);
+        }
+    }
+    None
+}
+
+fn has_git_info_dir(project: &Path) -> bool {
+    resolve_git_common_dir(project).is_some()
+}
+
+fn resolve_overlay_state_path(project: &Path) -> PathBuf {
+    resolve_git_common_dir(project)
+        .unwrap_or_else(|| project.join(".git"))
+        .join("info")
+        .join("plugin-agent-overlay.json")
+}
+
+fn load_overlay_hashes(project: &Path) -> Result<BTreeMap<String, String>, String> {
+    let path = resolve_overlay_state_path(project);
+    let raw = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) => {
+            return Err(format!(
+                "failed reading overlay state {}: {err}",
+                path.display()
+            ));
+        }
+    };
+    serde_json::from_str(&raw)
+        .map_err(|err| format!("failed parsing overlay state {}: {err}", path.display()))
+}
+
+fn save_overlay_hashes(project: &Path, hashes: &BTreeMap<String, String>) -> Result<(), String> {
+    let path = resolve_overlay_state_path(project);
+    if hashes.is_empty() {
+        match fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                return Err(format!(
+                    "failed removing overlay state {}: {err}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "failed creating overlay state dir {}: {err}",
+                parent.display()
+            )
+        })?;
+    }
+    let body = serde_json::to_string_pretty(hashes)
+        .map_err(|err| format!("failed serializing overlay state: {err}"))?;
+    let tmp_name = format!(
+        "{}.{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("plugin-agent-overlay.json"),
+        std::process::id()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    fs::write(&tmp_path, body).map_err(|err| {
+        format!(
+            "failed writing temp overlay state {}: {err}",
+            tmp_path.display()
+        )
+    })?;
+    fs::rename(&tmp_path, &path).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("failed replacing overlay state {}: {err}", path.display())
+    })
+}
+
+fn collect_regular_files_recursive(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = read_dir
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+    for entry_path in entries {
+        let Ok(meta) = fs::symlink_metadata(&entry_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_regular_files_recursive(base, &entry_path, out);
+        } else if meta.is_file()
+            && let Ok(rel) = entry_path.strip_prefix(base)
+        {
+            out.push((rel.to_path_buf(), entry_path));
+        }
+    }
+}
+
+fn lexical_normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !path.is_absolute() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    out
+}
+
 fn prepare_out_dir(
     src_dir: &std::path::Path,
     out_dir: &std::path::Path,
@@ -1000,24 +1296,35 @@ fn prepare_out_dir(
         Ok(())
     };
 
-    if out_dir.exists() {
-        let out_canon = fs::canonicalize(out_dir)
-            .map_err(|e| format!("failed resolving output dir {}: {e}", out_dir.display()))?;
-        check_out_target(&out_canon)?;
-    } else if let Some(ancestor) = out_dir.ancestors().skip(1).find(|p| p.exists()) {
+    refuse_symlink_destination(out_dir)?;
+
+    let abs_out = if out_dir.is_relative() {
+        std::env::current_dir()
+            .map_err(|e| format!("failed reading current directory: {e}"))?
+            .join(out_dir)
+    } else {
+        out_dir.to_path_buf()
+    };
+    let norm_out = lexical_normalize_path(&abs_out);
+
+    if let Some(ancestor) = norm_out.ancestors().find(|p| p.exists()) {
         let anc_canon = fs::canonicalize(ancestor).map_err(|e| {
             format!(
                 "failed resolving output ancestor {}: {e}",
                 ancestor.display()
             )
         })?;
-        check_out_target(&anc_canon)?;
+        let predicted = match norm_out.strip_prefix(ancestor) {
+            Ok(suffix) if !suffix.as_os_str().is_empty() => anc_canon.join(suffix),
+            _ => anc_canon,
+        };
+        check_out_target(&predicted)?;
     }
 
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed creating output dir {}: {e}", out_dir.display()))?;
-    let out_canon = fs::canonicalize(out_dir)
-        .map_err(|e| format!("failed resolving output dir {}: {e}", out_dir.display()))?;
+    fs::create_dir_all(&norm_out)
+        .map_err(|e| format!("failed creating output dir {}: {e}", norm_out.display()))?;
+    let out_canon = fs::canonicalize(&norm_out)
+        .map_err(|e| format!("failed resolving output dir {}: {e}", norm_out.display()))?;
     check_out_target(&out_canon)?;
     Ok(out_canon)
 }
@@ -1370,5 +1677,295 @@ A long historical explanation that should be dropped in aggressive mode.
             }
             other => panic!("expected McpGateway command, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn cli_inject_preserves_existing_locked_skills_and_persists_overlay_hashes() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("pa-cli-123-inj-{}-{nanos}", std::process::id()));
+        let src = root.join("src");
+        let project = root.join("project");
+        fs::create_dir_all(project.join(".git/info")).unwrap();
+        for (name, body) in [
+            ("skill-a", "Alpha v1.\n"),
+            ("skill-b", "Beta v1.\n"),
+            ("skill-c", "Gamma v1.\n"),
+        ] {
+            let dir = src.join("skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Desc {name}.\n---\n{body}"),
+            )
+            .unwrap();
+        }
+
+        // 1. Inject skill-a, then skill-b (additive default preserves skill-a)
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-a",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-b",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert!(project.join(".agents/skills/skill-a/SKILL.md").is_file());
+        assert!(project.join(".agents/skills/skill-b/SKILL.md").is_file());
+        let lock = load_lockfile(&project).unwrap();
+        assert!(lock.entries.values().any(|e| e.component_id == "skill-a"));
+        assert!(lock.entries.values().any(|e| e.component_id == "skill-b"));
+
+        // 2. Inject skill-c as LocalOverlay: keeps skill-a/b and writes overlay hashes + exclude
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-c",
+                "--overlay",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert!(project.join(".agents/skills/skill-a/SKILL.md").is_file());
+        assert!(project.join(".agents/skills/skill-b/SKILL.md").is_file());
+        assert!(project.join(".agents/skills/skill-c/SKILL.md").is_file());
+        let exclude = fs::read_to_string(project.join(".git/info/exclude")).unwrap();
+        assert!(exclude.contains(".agents/skills/skill-c/SKILL.md"));
+        assert!(resolve_overlay_state_path(&project).is_file());
+
+        // 3. Update skill-c upstream and re-run --overlay (must update cleanly, no false conflict)
+        fs::write(
+            src.join("skills/skill-c/SKILL.md"),
+            "---\nname: skill-c\ndescription: Desc skill-c.\n---\nGamma v2.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-c",
+                "--overlay",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert!(
+            fs::read_to_string(project.join(".agents/skills/skill-c/SKILL.md"))
+                .unwrap()
+                .contains("Gamma v2.")
+        );
+
+        // 4. Local edit conflict on skill-a returns ExitCode::FAILURE
+        fs::write(
+            project.join(".agents/skills/skill-a/SKILL.md"),
+            "user local edit\n",
+        )
+        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-a",
+            ]))
+            .unwrap(),
+            ExitCode::FAILURE
+        );
+
+        // 5. Explicit --prune removes untouched locked & overlay entries cleanly
+        // Restore skill-a first so prune removes it without conflict
+        let _ = fs::remove_file(project.join(".agents/skills/skill-a/SKILL.md"));
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "inject",
+                "--project",
+                project.to_str().unwrap(),
+                "--source",
+                src.to_str().unwrap(),
+                "--skill",
+                "skill-b",
+                "--prune",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert!(!project.join(".agents/skills/skill-c/SKILL.md").exists());
+        assert!(project.join(".agents/skills/skill-b/SKILL.md").is_file());
+        let lock_after = load_lockfile(&project).unwrap();
+        assert_eq!(lock_after.entries.len(), 1);
+        assert!(
+            lock_after
+                .entries
+                .values()
+                .any(|e| e.component_id == "skill-b")
+        );
+        assert!(!resolve_overlay_state_path(&project).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_budget_returns_failure_exit_code_when_over_budget() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("pa-cli-123-bgt-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let skill = root.join("SKILL.md");
+        fs::write(
+            &skill,
+            "---\nname: budget-demo\ndescription: Token budget test skill.\n---\nBody text with several tokens.\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "budget",
+                "--limit",
+                "1",
+                skill.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::FAILURE
+        );
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "budget",
+                "--limit",
+                "10000",
+                skill.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_prepare_out_dir_blocks_nested_inside_source_and_allows_parent_escape() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("pa-cli-123-out-{}-{nanos}", std::process::id()));
+        let src = root.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+
+        // Non-existent nested subdir inside src must be rejected WITHOUT creating it
+        let inside = src.join("new-dir").join("nested");
+        let err = prepare_out_dir(&src, &inside).unwrap_err();
+        assert!(err.contains("refusing to write"));
+        assert!(!src.join("new-dir").exists());
+
+        // Path traversing out of src via `..` must succeed instead of false-rejecting ancestor
+        let outside = src.join("sub").join("..").join("..").join("escaped-out");
+        let resolved = prepare_out_dir(&src, &outside).expect("outside path allowed");
+        assert_eq!(
+            resolved,
+            fs::canonicalize(root.join("escaped-out")).unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_compile_router_refuses_symlinked_references_and_copies_nested_refs() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("pa-cli-123-ref-{}-{nanos}", std::process::id()));
+        let src = root.join("src-skill");
+        let out_ok = root.join("out-ok");
+        let out_bad = root.join("out-bad");
+        let external = root.join("external");
+        fs::create_dir_all(src.join("references/nested")).unwrap();
+        fs::create_dir_all(&out_bad).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(
+            src.join("SKILL.md"),
+            "---\nname: nested-ref-skill\ndescription: Nested ref test.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(src.join("references/nested/guide.md"), "nested guide\n").unwrap();
+
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "compile-router",
+                src.to_str().unwrap(),
+                "--out",
+                out_ok.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            fs::read_to_string(out_ok.join("references/nested/guide.md")).unwrap(),
+            "nested guide\n"
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&external, out_bad.join("references")).unwrap();
+            let err = run(Cli::parse_from([
+                "pa",
+                "compile-router",
+                src.to_str().unwrap(),
+                "--out",
+                out_bad.to_str().unwrap(),
+            ]))
+            .unwrap_err();
+            assert!(err.contains("symlink"));
+            assert!(!external.join("nested").exists());
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
