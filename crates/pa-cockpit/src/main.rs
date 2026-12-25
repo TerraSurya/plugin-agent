@@ -578,10 +578,15 @@ mod tests {
         let _ = app.update(Message::CopyComponentId("skill-alpha".into()));
         assert_eq!(app.status_message, "Copied component ID 'skill-alpha'");
 
-        // BudgetLimitChanged updates input, active project, and persisted default
+        // BudgetLimitChanged updates global default input and persisted default
+        // without mutating the active project's custom budget_limit.
+        let orig_project_limit = app.active_project().expect("active").budget_limit;
         let _ = app.update(Message::BudgetLimitChanged("32000".into()));
         assert_eq!(app.budget_limit_input, "32000");
-        assert_eq!(app.active_project().expect("active").budget_limit, 32_000);
+        assert_eq!(
+            app.active_project().expect("active").budget_limit,
+            orig_project_limit
+        );
         let saved = load_config(&cfg.path).expect("persisted budget");
         assert_eq!(saved.default_budget_limit, 32_000);
     }
@@ -1596,7 +1601,10 @@ mod tests {
         assert!(app.standalone_skills[0].local_path.is_none());
 
         // Detach / Fork to local copy
-        let _ = app.update(Message::DetachStandaloneSkill(String::from("alpha-skill")));
+        let _ = app.update(Message::DetachStandaloneSkill {
+            id: String::from("alpha-skill"),
+            source_id: String::from("local"),
+        });
         assert_eq!(app.standalone_skills.len(), 1);
         assert!(app.standalone_skills[0].origin.is_detached());
         let local_copy = app.standalone_skills[0]
@@ -1614,7 +1622,10 @@ mod tests {
         let _: iced::Element<'_, Message> = crate::views::root_view(&app);
 
         // Remove standalone skill
-        let _ = app.update(Message::RemoveStandaloneSkill(String::from("alpha-skill")));
+        let _ = app.update(Message::RemoveStandaloneSkill {
+            id: String::from("alpha-skill"),
+            source_id: String::from("local"),
+        });
         assert!(app.standalone_skills.is_empty());
 
         let _ = fs::remove_dir_all(&ws);
