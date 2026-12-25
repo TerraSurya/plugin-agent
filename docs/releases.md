@@ -1,14 +1,14 @@
-# Build dan rilis Plugin Agent di GitHub
+# Building and Releasing Plugin Agent on GitHub
 
-## PR dan pratinjau
+## PR Checks and Previews
 
-Ajukan perubahan sumber melalui PR ke `main`. Workflow **Plugin checks** menjalankan job `builders`, `zotero-cite`, dan `orchestra`. Pastikan ketiganya hijau pada revisi terakhir PR, tinjau diff, dan gunakan squash merge. Jadikan ketiganya required checks bila fitur GitHub tersedia. Pada repo privat ini, API ruleset dan branch protection saat penyiapan mengembalikan HTTP 403 karena paket akun. Pemeriksaan sebelum merge dilakukan oleh maintainer.
+Submit all source changes through a Pull Request targeting `main` (public repository with the active `Protect main` ruleset). The **Plugin checks** workflow runs four jobs: `builders`, `zotero-cite`, `orchestra`, and `rust`. Ensure all four checks pass on the latest PR revision, review the diff, and merge using merge commits (`gh pr merge --merge`; branch deletion is optional).
 
-Workflow PR mengarsipkan hasil build sebagai `plugin-packages-preview`. Untuk menguji format distribusi yang sama dengan rilis, pilih **Actions → Plugin release → Run workflow → main**. Unduh artifact `plugin-release-assets` dari run itu. Job draft dilewati pada pratinjau.
+PR runs archive built packages as `plugin-packages-preview`. To test the same packaging layout used for releases, run **Actions → Plugin release → Run workflow → main** and download the `plugin-release-assets` artifact (the draft release job is skipped for previews).
 
-## Verifikasi dan pasang paket
+## Verify and Install Packages
 
-Jalankan dari direktori hasil ekstraksi artifact atau setelah mengunduh semua aset dari rilis GitHub.
+Run the following from the extracted artifact directory or after downloading all assets from a GitHub Release:
 
 ```sh
 sha256sum --check SHA256SUMS
@@ -17,26 +17,37 @@ tar -xzf plugin-agent-codex-local.tar.gz
 codex plugin marketplace add ./codex-local
 ```
 
-`COMMIT_SHA` harus sama dengan commit sumber run. Gunakan file `plugin-agent-<target>.tar.gz` yang sesuai. Jalankan petunjuk instalasi target pada [README repo](../README.md#pasang-paket-yang-dibangun) dengan mengganti `dist/plugins/` menjadi direktori ekstraksi. Marketplace Codex berada di `.agents/plugins/marketplace.json` di dalam direktori `codex-local/`.
+`COMMIT_SHA` must match the source commit for that run. Extract the matching `plugin-agent-<target>.tar.gz` archive and follow the installation instructions in [README.md](../README.md) (replacing `dist/plugins/` with the extracted path). The Codex marketplace lives at `.agents/plugins/marketplace.json` inside `codex-local/`.
 
-Paket OpenPLC & Factory I/O tidak menyertakan salinan kode server MCP pihak ketiga. Ikuti [panduan Factory I/O](../plugins/openplc-factoryio/files/README.md) untuk meng-clone dan membangun server MCP secara lokal serta konfigurasi simulator.
+The OpenPLC & Factory I/O package does not bundle third-party MCP server source code. Follow the [Factory I/O guide](../plugins/openplc-factoryio/files/README.md) to clone and build that server locally and configure the simulator.
 
-Untuk Zotero Cite, jalankan `agy plugin install ./antigravity/zotero-cite` dari checkout commit atau tag yang sama, lalu [siapkan runtime MCP](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). Untuk Orchestra, ikuti [panduan instalasi native](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) dari checkout itu. Gunakan [renderer Orchestra](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md#installing-from-a-different-checkout) jika checkout berada di lokasi lain. [Issue portabilitas Orchestra #5](https://github.com/TerraSurya/plugin-agent/issues/5)
+For Zotero Cite, run `agy plugin install ./antigravity/zotero-cite` from the same commit or tag checkout and follow the [MCP runtime setup](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). For Orchestra, follow the [native installation guide](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) from that checkout (see [issue #5](https://github.com/TerraSurya/plugin-agent/issues/5) for relocatable launcher verification).
 
-## Rilis dengan tag
+## SemVer Policy & Release Process
 
-1. Sebelum membuat tag pertama, periksa hak redistribusi seluruh isi repositori. Snapshot pihak ketiga OpenPLC MCP dan direktori `archive/` telah dihapus dari `main` dan dibersihkan dari riwayat Git sebelum rilis publik. Pertahankan `source-redistribution-approved=true` di [kebijakan rilis](../.github/release-policy) selama tidak ada kode pihak ketiga tanpa izin yang masuk kembali. [Arsip GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
-2. Pilih commit di riwayat `origin/main` dengan workflow **Plugin checks** sukses. Gunakan tag `vMAJOR.MINOR.PATCH`. Naikkan tag project terpisah dari versi masing-masing plugin. Contoh untuk commit terbaru yang sudah diperiksa.
+Project tags follow **`vMAJOR.MINOR.PATCH`** (`vX.Y.Z`) independently of individual plugin versions in `plugin-source.json`:
 
+- **MAJOR (`x`):** Breaking changes to public contracts (manifest/lockfile/CLI/MCP schemas without migration) or graduating to `1.0.0`.
+- **MINOR (`y`):** Backwards-compatible features mapped to a **Feature Milestone** (`v0.4.0`, `v0.5.0`, ...).
+- **PATCH (`z`):** Bug fixes, security patches, regressions, and minor polish **batched into a Patch Milestone** (never per PR).
+
+### Steps to Cut a Milestone Release
+
+1. **Pass the 5-Point Milestone Completion Audit:** Re-check the Milestone's **Charter Issue** (`[Milestone] vX.Y.Z Charter & Release Gate`), linked open Discussions, non-issue deliverables (docs, release preview), and Human Verification Gate.
+   - Do **not** drop unverified items silently. If the owner explicitly chooses to release while manual checks remain pending (e.g., [issue #6](https://github.com/TerraSurya/plugin-agent/issues/6)), list every pending item under a **Pending Human Verification** section in the draft release notes and keep those Issues open in Project #1 `Needs Verification`.
+2. **Verify redistribution policy:** Keep `source-redistribution-approved=true` in [`.github/release-policy`](../.github/release-policy) as long as no unapproved third-party code is committed.
+3. **Open a Release-Prep PR (`chore/release-vX.Y.Z`):**
+   - Bump `[workspace.package] version` in [`Cargo.toml`](../Cargo.toml) to `X.Y.Z` (never embed version bumps in feature PRs).
+   - Commit as `chore(release): prepare vX.Y.Z`, reference the Charter (`Refs #<charter>`), wait for all 4 CI jobs, and merge with `--merge` after owner approval.
+4. **Create and push the annotated tag** (owner approval required). [`tools/check-release-ref.sh`](../tools/check-release-ref.sh) verifies the tag format, `origin/main` ancestry, redistribution policy, and exact match against `Cargo.toml`'s `[workspace.package] version`:
    ```sh
    git fetch origin main --tags
-   git tag -a v1.0.0 origin/main -m 'Plugin Agent v1.0.0'
-   git push origin refs/tags/v1.0.0
+   git tag -a vX.Y.Z origin/main -m "Plugin Agent vX.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
-
-3. Workflow tag menjalankan ulang tiga job CI, membangun paket, memeriksa checksum, dan membuat draft. Bandingkan `COMMIT_SHA` dengan commit tag dan uji hasil ekstraksi. Gunakan [issue #6](https://github.com/TerraSurya/plugin-agent/issues/6) untuk mencatat uji OAuth, aplikasi desktop, atau simulator yang bergantung pada akses eksternal. Publikasikan draft secara manual setelah pengecekan selesai.
-4. Jika job draft gagal, periksa apakah draft sudah terbentuk sebelum mencoba lagi. Jika sudah ada, cocokkan aset dengan artifact dari run yang sama dan selesaikan draft tersebut secara manual. Biarkan tag dan aset rilis yang sudah terbit tetap menunjuk revisi aslinya.
+5. **Verify and publish the draft release:** The tag workflow re-runs all 4 CI jobs, builds packages, verifies `SHA256SUMS`, and creates a draft GitHub Release. Compare `COMMIT_SHA` with the tagged commit, confirm any carried-over **Pending Human Verification** items are documented in the release notes, and publish manually.
+6. **Close the Milestone Charter and Milestone** only after owner confirmation.
 
 ## Rollback
 
-Pasang ulang paket dari rilis terakhir yang lulus verifikasi dan cocokkan `SHA256SUMS` sebelum ekstraksi. Untuk plugin native, gunakan checkout tag lama. Revert sumber dan pin yang menyebabkan regresi lewat PR, lalu terbitkan tag patch baru dari `main` setelah CI berhasil. Untuk perubahan MCP remote, gunakan konfigurasi kompatibel yang masih didukung penyedia atau nonaktifkan sementara sambil melacak perbaikannya.
+Reinstall packages from the latest verified release after checking `SHA256SUMS`. For native plugins, check out the previous tag. Revert regressing changes via a normal PR against `main`, then ship a new Patch Milestone tag once CI passes.

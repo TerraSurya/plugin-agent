@@ -1,24 +1,25 @@
-name: Rencanakan tugas
-description: Implementasi, pengujian, desain, atau dokumentasi dengan hasil terukur.
+name: Task
+description: Implementation, testing, design, or documentation work with measurable output.
 type: Task
 body:
   - type: markdown
     attributes:
       value: |
-        Cocok untuk sub-issue atau tugas yang siap diambil oleh manusia maupun AI agent lintas platform (beri label `agent-ready` jika spek sudah matang).
+        Ideal for scoped work ready for humans or AI agents (attach existing label `agent-ready` once the spec is complete).
+        Assign the target **Milestone** and link this Issue in the Milestone Charter.
   - type: textarea
     id: scope
     attributes:
-      label: Hasil apa yang diperlukan?
-      description: Jelaskan keluaran konkret yang harus selesai.
+      label: What deliverable is required?
+      description: Describe the concrete output that must be finished.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
-      label: Bagaimana hasil diverifikasi?
-      description: Sertakan perintah uji, audit, atau kriteria penerimaan.
+      label: How will completion be verified?
+      description: Include test/audit commands and note whether manual `[Human Verification]` is required.
   - type: input
     id: blockers
     attributes:
-      label: Issue induk, prasyarat, atau keputusan yang masih diperlukan
+      label: Parent Issue, prerequisites (`blockedBy`), or linked Discussion/Charter

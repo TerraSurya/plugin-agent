@@ -1,25 +1,25 @@
-name: Laporkan gangguan
-description: Fitur gagal, hasil berbeda dari harapan, atau terjadi regresi.
+name: Bug Report
+description: A feature failed, behaved unexpectedly, or regressed.
 type: Bug
 body:
   - type: markdown
     attributes:
       value: |
-        Saat mengelompokkan issue di Project **Plugin Agent Development**, pilih **Module** sesuai komponen utama yang terdampak.
-        Samarkan path/informasi pribadi dan **jangan** sertakan token atau kredensial.
+        When organizing in Project **Plugin Agent Development**, select the matching **Module** and target **Milestone** (then link it inside the Milestone Charter Issue).
+        Redact personal paths/details and **never** include tokens or credentials.
   - type: textarea
     id: result
     attributes:
-      label: Apa yang terjadi dan apa yang kamu harapkan?
+      label: What happened and what did you expect?
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Bagaimana cara mengulanginya?
-      description: Sertakan perintah, target platform, dan bukti yang aman dibagikan.
+      label: Steps to reproduce
+      description: Include commands, target platform, and sanitized evidence.
   - type: input
     id: environment
     attributes:
-      label: Versi dan lingkungan yang relevan
-      placeholder: Contoh — Antigravity, Claude Code, Codex, OpenCode, OS, commit SHA
+      label: Relevant version and environment
+      placeholder: Example — Antigravity, Claude Code, Codex, OpenCode, Cursor, OS, commit SHA

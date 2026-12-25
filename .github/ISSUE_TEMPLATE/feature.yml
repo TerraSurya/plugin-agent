@@ -1,24 +1,24 @@
-name: Usulkan fitur
-description: Kemampuan baru atau peningkatan perilaku untuk Plugin Agent atau Cockpit.
+name: Feature Request
+description: New capability or enhancement for Plugin Agent or pa-cockpit.
 type: Feature
 body:
   - type: markdown
     attributes:
       value: |
-        Untuk brainstorming terbuka atau perbandingan opsi, gunakan **GitHub Discussions** terlebih dahulu.
-        Saat mengelompokkan issue di Project **Plugin Agent Development**, pilih **Module** yang sesuai.
+        For open-ended brainstorming or comparing options, start a **GitHub Discussion** first and link it here.
+        Assign the matching **Module**, target **Milestone**, and add this Issue to the Milestone Charter.
   - type: textarea
     id: need
     attributes:
-      label: Siapa yang mengalami kendala dan apa yang perlu berubah?
+      label: Who faces the problem and what should change?
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: Bagaimana pengguna bisa menilai hasilnya?
-      description: Berikan satu contoh alur atau kriteria penerimaan.
+      label: Acceptance criteria
+      description: Describe one concrete workflow or measurable outcome.
   - type: input
     id: scope
     attributes:
-      label: Batasan, target platform, atau issue/discussion terkait
+      label: Constraints, target platforms, or linked Issue/Discussion/Milestone Charter

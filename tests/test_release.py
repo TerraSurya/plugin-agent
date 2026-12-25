@@ -39,7 +39,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("redistribution", blocked.stderr)
         policy.write_text("source-redistribution-approved=true\n")
+        cargo_toml = self.root / "Cargo.toml"
+        cargo_toml.write_text('[workspace.package]\nversion = "1.2.3"\n')
         self.assertEqual(self.verify_ref("refs/tags/v1.2.3").returncode, 0)
+        self.git("tag", "v1.2.5")
+        mismatch = self.verify_ref("refs/tags/v1.2.5")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("Cargo.toml", mismatch.stderr)
         self.assertNotEqual(self.verify_ref("refs/tags/v1.2.3-preview").returncode, 0)
         self.git("checkout", "-qb", "topic")
         self.git("commit", "--allow-empty", "-qm", "unmerged commit")

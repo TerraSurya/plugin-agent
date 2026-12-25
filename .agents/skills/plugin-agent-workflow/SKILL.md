@@ -31,21 +31,33 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 
 Identify the exact mode from the user's request. Never silently cross from a read-only or record-only mode into code edits, commits, or PRs.
 
-### Next-Issue Selection Algorithm *(when user says "continue", "lanjut", or "next issue")*
-Never pick an arbitrary `Todo` issue. Always select the next issue deterministically using this exact order:
+### Milestone-Centric Work Selection & Audit Gate *(when user says "continue", "lanjut", or "next issue")*
+Never pick an arbitrary `Todo` issue and never assume a Milestone is finished just because `open_issues == 0`. Always route deterministically:
 
-1. **Fetch full state (Mode A):** Read open Milestones, open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), and Project #1 `Status` + `Order`.
-2. **Active Milestone gate:** Restrict candidates to the **lowest semver `OPEN` Milestone** with `open_issues > 0`. Never pick from a future milestone or `NO_MILESTONE` unless explicitly instructed.
-3. **Readiness gate:** Keep only issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred` or `needs-decision` labels.
-4. **Sequence & tie-breakers:** Sort remaining candidates by:
-   1. Project #1 `Order` ascending (nulls last; numbered in steps of `10`: `10, 20, 30, ...`)
+1. **Fetch full state (Mode A):** Read open Milestones, Charter Issues (`[Milestone] v* Charter`), open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), open Discussions, and Project #1 `Status` + `Order`.
+2. **Global Human Verification Banner (mandatory):** Always list all open `needs-verification` Issues across all Milestones under **`Pending Human Verification (N items)`** so deferred manual checks remain visible and never get forgotten.
+3. **Active Milestone gate:** Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by owner-deferred `Needs Verification` items (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
+4. **Readiness gate:** Keep only non-Charter issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred`, `needs-decision`, or `needs-verification` labels.
+5. **Sequence & tie-breakers:** Sort remaining candidates by:
+   1. Project #1 `Order` ascending (nulls last; Charter = `5`, work items in steps of `10`: `10, 20, 30, ...`)
    2. Account Issue Field `Priority` (`Critical` > `High` > `Medium` > `Low`)
    3. Account Issue Field `Effort` (`XS` < `S` < `M` < `L` < `XL`)
    4. Issue number ascending
-5. **Verification check:** If the top candidate carries `needs-verification` (or multiple candidates tie), report the top 1–2 candidates with reasons and ask owner confirmation before coding.
+6. **5-Point Milestone Completion Audit *(mandatory when zero ready non-Charter Issues remain)*:** Do **not** auto-advance or close the Milestone. Run and report:
+   1. **Scope vs. Charter checklist:** Confirm every agreed deliverable in the Milestone Charter has a merged PR, a resolved Discussion, or an explicit deferral decision.
+   2. **Linked Discussions check:** Confirm no open Discussion linked to the Milestone carries unresolved `needs-decision` / `needs-design` blockers.
+   3. **Non-issue deliverables check:** Verify docs (`docs/README.md`, user guides, release notes), `Cargo.toml` `[workspace.package] version` sync, and a green `Plugin release` preview run on `main`.
+   4. **Pending Human Verification check:** Verify zero unchecked `[Human Verification]` boxes remain (or confirm explicit owner carry-over/waiver).
+   5. **Owner Sign-Off:** Emit a structured **Milestone Audit Report** (`Ready to Release` | `Gaps Found` | `Pending Human Verification`) and stop for explicit owner confirmation.
+
+### Human Verification Gate (Non-Negotiable)
+When the owner chooses to continue to a later Milestone while manual checks remain pending:
+- AI agents may mark code/CI complete, set Project #1 `Status` to **`Needs Verification`** (`b6929afb`), keep the `needs-verification` label, and post a test checklist with evidence.
+- **AI agents must NEVER:** close a `needs-verification` Issue, remove the `needs-verification` label, check off a `[Human Verification]` box in a Charter Issue, or close a Milestone containing unverified items without explicit owner confirmation.
+- If the owner explicitly waives or carries pending items across a release tag, list every pending item explicitly under **Pending Human Verification** in the release notes and keep them tracked in an open `Needs Verification` Issue / Charter.
 
 ### Mode A — Read-Only Status / Audit / Discussion
-*Zero local edits. Zero GitHub writes.*
+*Zero local edits. Zero GitHub writes. Always surface Milestone Charter progress and a top-level `Pending Human Verification (N items)` banner.*
 
 ```bash
 git status -sb
@@ -77,8 +89,13 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    gh api graphql -f query='mutation { setIssueFieldValue(input: { issueId: "<ISSUE_NODE_ID>", issueFields: [ { fieldId: "IFSS_kgDOAxan4A", singleSelectOptionId: "<PRIORITY_OPT_ID>" }, { fieldId: "IFSS_kgDOAxan4Q", singleSelectOptionId: "<EFFORT_OPT_ID>" } ] }) { issue { number } } }'
    ```
    Do not duplicate `Priority` or `Effort` as labels or Project-only fields.
-5. Add the issue to Project #1 (`PVT_kwHOEGj8e84Bw0N7`) with `addProjectV2ItemById`, then set `Status`, `Module`, `Target Release`, and **`Order`** (`PVTF_lAHOEGj8e84Bw0N7zhuu_rA`, numeric in steps of `10`, e.g. `10, 20, 30`; use `900+` for deferred/no-milestone backlog) via `updateProjectV2ItemFieldValue`.
+5. Add the issue to Project #1 (`PVT_kwHOEGj8e84Bw0N7`) with `addProjectV2ItemById`, then set `Status`, `Module`, `Target Release`, and **`Order`** (`PVTF_lAHOEGj8e84Bw0N7zhuu_rA`, numeric: Charter = `5`, work items in steps of `10`, e.g. `10, 20, 30`; use `900+` for deferred/no-milestone backlog) via `updateProjectV2ItemFieldValue`.
 6. When the issue depends on another issue, wire native **`blockedBy`** via GraphQL `addBlockedBy(input: { issueId: "<ISSUE_NODE_ID>", blockingIssueId: "<BLOCKING_ISSUE_NODE_ID>" })` instead of prose-only notes.
+
+**Open a new Milestone (always create a Milestone Charter Issue):**
+1. Create the Milestone (`vX.Y.Z - <Short Title>`).
+2. Immediately create one `Task` Charter Issue titled `[Milestone] vX.Y.Z Charter & Release Gate` (using `.github/ISSUE_TEMPLATE/milestone-charter.yml` structure) with all 6 mandatory metadata items (`Order: 5`, `Module: Tooling`, labels `documentation` and `needs-verification`, `Target Release: vX.Y.Z`).
+3. Record all linked Discussions, scoped Issues, non-issue deliverables, version sync steps, and `[Human Verification]` checkboxes inside the Charter.
 
 **Create a Discussion (RFCs, ideas, Q&A, polls, announcements, showcase):**
 1. Pick the category matching the topic using the Section 3 Discussion Categories table (never default blindly to `Ideas`).
@@ -147,7 +164,11 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      --template PULL_REQUEST_TEMPLATE.md
    ```
 6. Watch CI: `gh pr checks <PR> --repo TerraSurya/plugin-agent --watch`.
-7. **Stop and ask the owner** before running `gh pr merge` (or tagging/releasing).
+7. **Stop and ask the owner** before running `gh pr merge --merge` (canonical merge-commit strategy; branch deletion optional) or tagging/releasing.
+
+**Release-Prep PR flow (once per Milestone release, after 5-Point Audit passes):**
+- Branch `chore/release-vX.Y.Z` off `main`, update `[workspace.package] version` in `Cargo.toml` to `X.Y.Z` and release notes, commit `chore(release): prepare vX.Y.Z`, open PR (`Refs #<charter>` — do **not** `Closes` the Charter), and stop for owner approval before merge + annotated tag `vX.Y.Z`.
+- Never embed version numbers in regular feature/fix commit messages or PR titles; reserve patch (`z`) strictly for batched bugfix Milestones (never per PR).
 
 *Local-only variant:* If the user explicitly requests local-only work, stay on a local branch (or local edits) and run zero `git push` or `gh` write commands.
 
@@ -163,10 +184,11 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 
 - **Repository ID:** `R_kgDOWTa3Mg`
 - **Project #1 (`Plugin Agent Development`):** `PVT_kwHOEGj8e84Bw0N7`
-  - `Status` (`PVTSSF_lAHOEGj8e84Bw0N7zhuu_nk`): `Todo` (`f75ad846`), `In Progress` (`47fc9ee4`), `Done` (`98236657`)
+  - `Status` (`PVTSSF_lAHOEGj8e84Bw0N7zhuu_nk`): `Todo` (`a85b718b`), `In Progress` (`0bbd9ae5`), `Needs Verification` (`b6929afb`), `Done` (`a8f82b47`)
   - `Module` (`PVTSSF_lAHOEGj8e84Bw0N7zhuu_s0`): `Core`, `Cockpit UI`, `ECC Adapter`, `Skill Injector`, `Token Optimizer`, `MCP Gateway`, `Platform Sync`, `Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Plugins`, `Documentation`, `Tooling`
-  - `Order` (number): `PVTF_lAHOEGj8e84Bw0N7zhuu_rA` — sequence within a milestone in steps of `10` (`10, 20, 30, ...`; `900+` for deferred/backlog)
+  - `Order` (number): `PVTF_lAHOEGj8e84Bw0N7zhuu_rA` — Charter = `5`; sequence within a milestone in steps of `10` (`10, 20, 30, ...`; `900+` for deferred/backlog)
   - `Target Release` (text): `PVTF_lAHOEGj8e84Bw0N7zhuu_tk`
+  - **Safe field-option update rule:** When calling GraphQL `updateProjectV2Field`, always include the existing `id` of every retained option so GitHub does not regenerate option IDs or clear card statuses.
 - **Account Issue Fields (shared across `TerraSurya`):**
   - `Priority` (`IFSS_kgDOAxan4A`): `Critical` (`IFSSO_kgDOBWiv7w`), `High` (`IFSSO_kgDOBWiv8A`), `Medium` (`IFSSO_kgDOBWiv8Q`), `Low` (`IFSSO_kgDOBWiv8g`)
   - `Effort` (`IFSS_kgDOAxan4Q`): `XS` (`IFSSO_kgDOBWiv8w`), `S` (`IFSSO_kgDOBWiv9A`), `M` (`IFSSO_kgDOBWiv9Q`), `L` (`IFSSO_kgDOBWiv9g`), `XL` (`IFSSO_kgDOBWiv9w`)
@@ -178,7 +200,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
   - `Q&A` (`DIC_kwDOWTa3Ms4DOIJ0`) — Technical or usage questions expecting a single accepted answer.
   - `Show and tell` (`DIC_kwDOWTa3Ms4DOIJ2`) — Plugin demos, `pa-cockpit` UI showcases, and experiments.
 - **Discussion Close Reasons (`DiscussionCloseReason`):** `RESOLVED` (locked decisions shipped or fully promoted to Issues), `OUTDATED` (superseded/obsolete), `DUPLICATE` (covered by another Discussion).
-- **Milestones (re-verify via Mode A):** Open: `#3 v0.2.0`, `#4 v0.3.0`. Closed: `#1 v0.0.1`, `#2 v0.1.0`, `#5 v0.1.1`, `#6 v0.1.2`.
+- **Milestones (re-verify via Mode A):** Open: `#3 v0.2.0` (`Pending Human Verification`, Charter `#118`), `#4 v0.3.0` (Charter `#119`), `#7 v0.4.0` (Charter `#120`). Closed: `#1 v0.0.1`, `#2 v0.1.0`, `#5 v0.1.1`, `#6 v0.1.2`.
+- **SemVer (`x.y.z`) Policy:** `x` = breaking public contracts or `1.0.0` graduation; `y` = backwards-compatible Feature Milestone; `z` = batched Patch Milestone (never per PR). `Cargo.toml` `[workspace.package] version` is synced once per Milestone release via a Release-Prep PR and checked on tag pushes by `tools/check-release-ref.sh`.
 - **Verified Labels (29 — existing labels only):** `accessibility`, `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `dependencies`, `github_actions`, `javascript`, `architecture`, `agent-ready`, `needs-decision`, `needs-design`, `needs-reproduction`, `needs-verification`, `deferred`, `experimental`, `breaking-change`, `regression`, `technical-debt`, `performance`, `security`, `ui`, `ux`, `rfc`.
 - **Label Policy:** Never run `gh label create` unilaterally. If a label is missing, attach the closest existing label and propose `name`, `description`, `color`, and rationale to the owner first.
 
@@ -186,5 +209,5 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 
 - **Public repo privacy:** Never commit or post secrets, tokens, personal emails, private desktop screenshots, or machine-local home paths.
 - **Protected `main`:** Never commit/push directly to `main` or force-push any branch.
-- **Explicit owner approval required for:** `gh pr merge`, git tags, GitHub Releases, closing issues as `not_planned`, closing Discussions (`closeDiscussion`), `gh label create`, and destructive host/repo operations.
+- **Explicit owner approval required for:** `gh pr merge --merge`, git tags, GitHub Releases, closing issues as `not_planned`, closing `needs-verification` Issues or removing `needs-verification`, checking `[Human Verification]` Charter boxes, closing Milestones or Discussions (`closeDiscussion`), `gh label create`, and destructive host/repo operations.
 - **PR metadata rule:** Always use `--milestone`, existing `--label`, `--assignee "@me"`, and `PULL_REQUEST_TEMPLATE.md`; link issues via `Closes #<N>` without adding duplicate PR cards to Project #1.
