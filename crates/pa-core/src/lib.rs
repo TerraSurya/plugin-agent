@@ -25,9 +25,10 @@ pub use injector::{
     plan_project_injection, save_lockfile, save_manifest, sync_git_info_exclude,
 };
 pub use inventory::{
-    ComponentOwnership, FolderRole, NativeCollisionKind, NativeCollisionWarning,
-    NativeComponentEntry, ProjectInventory, classify_ownership, detect_native_collisions,
-    extract_frontmatter_paths,
+    ComponentOwnership, CrossSourceSlugCollision, FolderRole, NativeCollisionKind,
+    NativeCollisionWarning, NativeComponentEntry, ProjectInventory, SlugCollisionStrategy,
+    classify_ownership, detect_cross_source_slug_collisions, detect_native_collisions,
+    extract_frontmatter_paths, resolve_effective_slug,
 };
 pub use merge::{
     ConfigFileMergeResult, ConfigFormat, ConfigKeyPatch, DesiredConfigPatch, PlannedKeyMerge,

@@ -94,6 +94,79 @@ impl ProjectInventory {
     }
 }
 
+/// Resolution strategy when two distinct sources declare the same `(kind, slug)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SlugCollisionStrategy {
+    /// Block sync and surface the collision until the user resolves it explicitly.
+    #[default]
+    FailOnCollision,
+    /// Prefix colliding slugs deterministically as `<source_id>--<slug>`.
+    PrefixWithSourceId,
+}
+
+/// Warning describing a slug collision across two or more distinct upstream sources.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrossSourceSlugCollision {
+    pub kind: ComponentKind,
+    pub slug: String,
+    pub sources: Vec<String>,
+    pub namespaced_slugs: Vec<(String, String)>,
+    pub message: String,
+}
+
+/// Detects `(kind, slug)` collisions across distinct `source_id`s.
+/// Input tuples are `(source_id, kind, slug)`.
+pub fn detect_cross_source_slug_collisions(
+    selections: &[(String, ComponentKind, String)],
+) -> Vec<CrossSourceSlugCollision> {
+    let mut grouped: BTreeMap<(ComponentKind, String), BTreeSet<String>> = BTreeMap::new();
+    for (source_id, kind, slug) in selections {
+        grouped
+            .entry((*kind, slug.clone()))
+            .or_default()
+            .insert(source_id.clone());
+    }
+
+    let mut out = Vec::new();
+    for ((kind, slug), sources_set) in grouped {
+        if sources_set.len() < 2 {
+            continue;
+        }
+        let sources: Vec<String> = sources_set.into_iter().collect();
+        let namespaced_slugs: Vec<(String, String)> = sources
+            .iter()
+            .map(|src| (src.clone(), format!("{src}--{slug}")))
+            .collect();
+        let message = format!(
+            "{kind:?} slug `{slug}` collides across sources: {}",
+            sources.join(", ")
+        );
+        out.push(CrossSourceSlugCollision {
+            kind,
+            slug,
+            sources,
+            namespaced_slugs,
+            message,
+        });
+    }
+    out
+}
+
+/// Computes the effective emitted slug under the chosen [`SlugCollisionStrategy`].
+pub fn resolve_effective_slug(
+    source_id: &str,
+    slug: &str,
+    colliding: bool,
+    strategy: SlugCollisionStrategy,
+) -> String {
+    if colliding && strategy == SlugCollisionStrategy::PrefixWithSourceId {
+        format!("{source_id}--{slug}")
+    } else {
+        slug.to_string()
+    }
+}
+
 /// Classifies a project-relative POSIX path against `.plugin-agent/lock.json` and overlay hashes.
 pub fn classify_ownership(
     relative_path: &str,
@@ -441,6 +514,90 @@ mod tests {
             warnings
                 .iter()
                 .any(|w| w.kind == NativeCollisionKind::MonorepoFolderOverlap)
+        );
+    }
+
+    #[test]
+    fn detects_cross_source_slug_collisions_and_namespaces_deterministically() {
+        let selections = vec![
+            (
+                "ecc".to_string(),
+                ComponentKind::Skill,
+                "review".to_string(),
+            ),
+            (
+                "team".to_string(),
+                ComponentKind::Skill,
+                "review".to_string(),
+            ),
+            // Same slug, different kind -> no collision
+            ("ecc".to_string(), ComponentKind::Rule, "review".to_string()),
+            // Same source duplicate -> no collision
+            (
+                "ecc".to_string(),
+                ComponentKind::Skill,
+                "unique-a".to_string(),
+            ),
+            (
+                "ecc".to_string(),
+                ComponentKind::Skill,
+                "unique-a".to_string(),
+            ),
+            // Hooks colliding across two sources
+            (
+                "alpha".to_string(),
+                ComponentKind::Hook,
+                "pre-check".to_string(),
+            ),
+            (
+                "beta".to_string(),
+                ComponentKind::Hook,
+                "pre-check".to_string(),
+            ),
+        ];
+
+        let collisions = detect_cross_source_slug_collisions(&selections);
+        assert_eq!(collisions.len(), 2);
+
+        let skill_col = collisions
+            .iter()
+            .find(|c| c.kind == ComponentKind::Skill && c.slug == "review")
+            .expect("skill collision");
+        assert_eq!(skill_col.sources, vec!["ecc", "team"]);
+        assert_eq!(
+            skill_col.namespaced_slugs,
+            vec![
+                ("ecc".into(), "ecc--review".into()),
+                ("team".into(), "team--review".into()),
+            ]
+        );
+
+        assert_eq!(
+            resolve_effective_slug(
+                "ecc",
+                "review",
+                true,
+                SlugCollisionStrategy::FailOnCollision
+            ),
+            "review"
+        );
+        assert_eq!(
+            resolve_effective_slug(
+                "ecc",
+                "review",
+                true,
+                SlugCollisionStrategy::PrefixWithSourceId
+            ),
+            "ecc--review"
+        );
+        assert_eq!(
+            resolve_effective_slug(
+                "ecc",
+                "unique-a",
+                false,
+                SlugCollisionStrategy::PrefixWithSourceId
+            ),
+            "unique-a"
         );
     }
 }

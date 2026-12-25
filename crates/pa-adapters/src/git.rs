@@ -49,6 +49,48 @@ pub fn validate_source_id(id: &str) -> AdapterResult<()> {
     }
 }
 
+/// Grouped view of components belonging to a sub-plugin or folder category.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentGroup {
+    pub group_id: String,
+    pub label: String,
+    pub source_id: String,
+    pub component_ids: Vec<String>,
+    pub total_tokens: usize,
+    pub has_tier1_or_higher: bool,
+}
+
+/// Infers a logical sub-plugin or folder category label for grouping large indexed sources.
+pub fn infer_component_group_label(comp: &DiscoveredComponent) -> String {
+    if let Some(pid) = comp.plugin_id.as_deref().map(str::trim)
+        && !pid.is_empty()
+    {
+        return pid.to_string();
+    }
+    let rel = comp.relative_path.to_string_lossy().replace('\\', "/");
+    let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() >= 2 && parts[0] == "plugins" {
+        return parts[1].to_string();
+    }
+    if parts.len() >= 4
+        && matches!(
+            parts[0],
+            "skills" | "rules" | "agents" | "commands" | "hooks"
+        )
+    {
+        return format!("{}/{}", parts[0], parts[1]);
+    }
+    if parts.len() >= 2
+        && matches!(
+            parts[0],
+            "skills" | "rules" | "agents" | "commands" | "hooks"
+        )
+    {
+        return parts[0].to_string();
+    }
+    "general".to_string()
+}
+
 /// Pinned index generated for an upstream Git repository checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpstreamIndex {
@@ -59,10 +101,37 @@ pub struct UpstreamIndex {
     pub commit_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_format: Option<PluginFormat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_plugins: Vec<String>,
     pub components: Vec<DiscoveredComponent>,
 }
 
 impl UpstreamIndex {
+    /// Groups indexed components deterministically by `(source_id, group_label)`.
+    pub fn component_groups(&self) -> Vec<ComponentGroup> {
+        let mut map: BTreeMap<(String, String), ComponentGroup> = BTreeMap::new();
+        for comp in &self.components {
+            let label = infer_component_group_label(comp);
+            let group_id = format!("{}::{label}", comp.source_id);
+            let entry = map
+                .entry((comp.source_id.clone(), label.clone()))
+                .or_insert_with(|| ComponentGroup {
+                    group_id,
+                    label,
+                    source_id: comp.source_id.clone(),
+                    component_ids: Vec::new(),
+                    total_tokens: 0,
+                    has_tier1_or_higher: false,
+                });
+            entry.component_ids.push(comp.id.clone());
+            entry.total_tokens += comp.estimated_tokens;
+            if comp.risk_tier != RiskTier::Tier0Declarative {
+                entry.has_tier1_or_higher = true;
+            }
+        }
+        map.into_values().collect()
+    }
+
     /// Builds a [`SkillGraph`] from all indexed `Skill` components and their
     /// explicit + detected cross-skill references (filtered to known skill IDs).
     pub fn to_skill_graph(&self) -> SkillGraph {
@@ -446,7 +515,27 @@ pub fn index_upstream_tree(
 
     components.sort_by(|a, b| a.id.cmp(&b.id).then(a.relative_path.cmp(&b.relative_path)));
 
-    let detected_format = sniff_plugin_dir(root).ok().map(|s| s.format);
+    let sniffed = sniff_plugin_dir(root).ok();
+    let detected_format = sniffed.as_ref().map(|s| s.format);
+    let catalog_plugins = sniffed
+        .as_ref()
+        .map(|s| s.catalog_plugins.clone())
+        .unwrap_or_default();
+
+    let marketplace_dirs = load_marketplace_plugin_dirs(root);
+    if !marketplace_dirs.is_empty() {
+        for comp in &mut components {
+            if comp.plugin_id.is_some() {
+                continue;
+            }
+            let rel_posix = comp.relative_path.to_string_lossy().replace('\\', "/");
+            if let Some((_, plugin_name)) = marketplace_dirs.iter().find(|(prefix, _)| {
+                rel_posix == *prefix || rel_posix.starts_with(&format!("{prefix}/"))
+            }) {
+                comp.plugin_id = Some(plugin_name.clone());
+            }
+        }
+    }
 
     Ok(UpstreamIndex {
         schema_version: 1,
@@ -455,19 +544,76 @@ pub fn index_upstream_tree(
         git_ref: git_ref.to_string(),
         commit_sha,
         detected_format,
+        catalog_plugins,
         components,
     })
 }
 
+fn load_marketplace_plugin_dirs(root: &Path) -> Vec<(String, String)> {
+    let mut mappings = Vec::new();
+    for rel in [
+        ".claude-plugin/marketplace.json",
+        ".agents/plugins/marketplace.json",
+    ] {
+        let candidate = root.join(rel);
+        let ok = fs::symlink_metadata(&candidate)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file());
+        if !ok {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&candidate) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(entries) = val.get("plugins").and_then(|p| p.as_array()) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(name) = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let raw_src = match entry.get("source") {
+                Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                Some(serde_json::Value::Object(obj)) => obj.get("path").and_then(|p| p.as_str()),
+                _ => None,
+            };
+            let dir_rel = raw_src
+                .unwrap_or(name)
+                .trim()
+                .trim_start_matches("./")
+                .trim_end_matches('/')
+                .replace('\\', "/");
+            if !dir_rel.is_empty() && !dir_rel.starts_with('/') && !dir_rel.contains("..") {
+                mappings.push((dir_rel, name.to_string()));
+            }
+        }
+    }
+    // Match longest directory prefix first.
+    mappings.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.0.cmp(&b.0)));
+    mappings
+}
+
 fn classify_auxiliary_component(rel_posix: &str) -> Option<(ComponentKind, RiskTier)> {
     let lower = rel_posix.to_ascii_lowercase();
-    if lower.starts_with("rules/") && lower.ends_with(".md") {
+    let effective = if let Some(rest) = lower.strip_prefix("plugins/") {
+        rest.split_once('/').map(|(_, tail)| tail).unwrap_or(&lower)
+    } else {
+        lower.as_str()
+    };
+    if effective.starts_with("rules/") && effective.ends_with(".md") {
         Some((ComponentKind::Rule, RiskTier::Tier0Declarative))
-    } else if lower.starts_with("agents/") && lower.ends_with(".md") {
+    } else if effective.starts_with("agents/") && effective.ends_with(".md") {
         Some((ComponentKind::Agent, RiskTier::Tier0Declarative))
-    } else if lower.starts_with("commands/") && lower.ends_with(".md") {
+    } else if effective.starts_with("commands/") && effective.ends_with(".md") {
         Some((ComponentKind::Command, RiskTier::Tier1Executable))
-    } else if lower.starts_with("hooks/") {
+    } else if effective.starts_with("hooks/") {
         Some((ComponentKind::Hook, RiskTier::Tier1Executable))
     } else {
         None
@@ -794,5 +940,69 @@ mod tests {
         assert_eq!(ids, vec!["legit"]);
 
         let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn groups_marketplace_subplugins_and_folder_categories() {
+        let root = unique_temp_dir("pa_git_grouping");
+        write_file(
+            &root.join(".claude-plugin/marketplace.json"),
+            r#"{
+  "name": "mega-pack",
+  "plugins": [
+    {"name": "pack-rust", "source": "./plugins/rust"},
+    {"name": "pack-web", "source": {"source": "local", "path": "./plugins/web"}}
+  ]
+}"#,
+        );
+        write_file(
+            &root.join("plugins/rust/skills/cargo-check/SKILL.md"),
+            "---\nname: cargo-check\ndescription: Rust check\n---\nBody\n",
+        );
+        write_file(
+            &root.join("plugins/rust/skills/clippy-fix/SKILL.md"),
+            "---\nname: clippy-fix\ndescription: Clippy fix\n---\nBody\n",
+        );
+        write_file(
+            &root.join("plugins/web/skills/css-grid/SKILL.md"),
+            "---\nname: css-grid\ndescription: CSS grid\n---\nBody\n",
+        );
+        // Ungrouped skills fall back to folder category grouping
+        write_file(
+            &root.join("skills/security/audit-a/SKILL.md"),
+            "---\nname: audit-a\ndescription: Sec A\n---\nBody\n",
+        );
+        write_file(
+            &root.join("skills/security/audit-b/SKILL.md"),
+            "---\nname: audit-b\ndescription: Sec B\n---\nBody\n",
+        );
+
+        let idx = index_upstream_tree("mega", "local", "main", None, &root).expect("index");
+        assert_eq!(idx.catalog_plugins, vec!["pack-rust", "pack-web"]);
+
+        let rust_comp = idx
+            .components
+            .iter()
+            .find(|c| c.id == "cargo-check")
+            .expect("cargo-check");
+        assert_eq!(rust_comp.plugin_id.as_deref(), Some("pack-rust"));
+
+        let web_comp = idx
+            .components
+            .iter()
+            .find(|c| c.id == "css-grid")
+            .expect("css-grid");
+        assert_eq!(web_comp.plugin_id.as_deref(), Some("pack-web"));
+
+        let groups = idx.component_groups();
+        let group_labels: Vec<&str> = groups.iter().map(|g| g.label.as_str()).collect();
+        assert!(group_labels.contains(&"pack-rust"));
+        assert!(group_labels.contains(&"pack-web"));
+        assert!(group_labels.contains(&"skills/security"));
+
+        let rust_group = groups.iter().find(|g| g.label == "pack-rust").unwrap();
+        assert_eq!(rust_group.component_ids.len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
