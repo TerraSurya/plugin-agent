@@ -37,9 +37,9 @@ Project tags follow **`vMAJOR.MINOR.PATCH`** (`vX.Y.Z`) independently of individ
    - Do **not** drop unverified items silently. If the owner explicitly chooses to release while manual checks remain pending (e.g., [issue #6](https://github.com/TerraSurya/plugin-agent/issues/6)), list every pending item under a **Pending Human Verification** section in the draft release notes and keep those Issues open in Project #1 `Needs Verification`.
 2. **Verify redistribution policy:** Keep `source-redistribution-approved=true` in [`.github/release-policy`](../.github/release-policy) as long as no unapproved third-party code is committed.
 3. **Open a Release-Prep PR (`chore/release-vX.Y.Z`):**
-   - Bump `[workspace.package] version` in [`Cargo.toml`](../Cargo.toml) to `X.Y.Z` (never embed version bumps in feature PRs).
+   - Bump `[workspace.package] version` in [`Cargo.toml`](../Cargo.toml) to `X.Y.Z` and run `cargo check --workspace` (or `cargo update -w`) so `Cargo.lock` workspace crate entries stay synced with `Cargo.toml` (never embed version bumps in feature PRs).
    - Commit as `chore(release): prepare vX.Y.Z`, reference the Charter (`Refs #<charter>`), wait for all 4 CI jobs, and merge with `--merge` after owner approval.
-4. **Create and push the annotated tag** (owner approval required). [`tools/check-release-ref.sh`](../tools/check-release-ref.sh) verifies the tag format, `origin/main` ancestry, redistribution policy, and exact match against `Cargo.toml`'s `[workspace.package] version`:
+4. **Create and push the annotated tag** (owner approval required). [`tools/check-release-ref.sh`](../tools/check-release-ref.sh) verifies the tag format, `origin/main` ancestry, redistribution policy, and exact match against both `Cargo.toml`'s `[workspace.package] version` and workspace crate entries in `Cargo.lock`:
    ```sh
    git fetch origin main --tags
    git tag -a vX.Y.Z origin/main -m "Plugin Agent vX.Y.Z"
@@ -47,6 +47,10 @@ Project tags follow **`vMAJOR.MINOR.PATCH`** (`vX.Y.Z`) independently of individ
    ```
 5. **Verify and publish the draft release:** The tag workflow re-runs all 4 CI jobs, builds packages, verifies `SHA256SUMS`, and creates a draft GitHub Release. Compare `COMMIT_SHA` with the tagged commit, confirm any carried-over **Pending Human Verification** items are documented in the release notes, and publish manually.
 6. **Close the Milestone Charter and Milestone** only after owner confirmation.
+
+## Release Scope & Rust Binaries
+
+GitHub Releases (`release.yml`) currently package canonical multi-target plugin archives (`plugin-agent-<target>.tar.gz`), `COMMIT_SHA`, and `SHA256SUMS`. Native Rust binaries (`pa` and `pa-cockpit`) are built from source via `cargo build --release --workspace --locked` while cross-platform release matrix packaging (Linux GUI/Wayland/X11, macOS, Windows signing) awaits a dedicated follow-up decision.
 
 ## Rollback
 

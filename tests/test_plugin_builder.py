@@ -290,7 +290,7 @@ class BuilderTests(unittest.TestCase):
         )
         replies = [json.loads(response) for response in child.stdout.splitlines()]
         self.assertFalse(replies[0]["result"]["isError"])
-        self.assertTrue(replies[1]["result"]["isError"])
+        self.assertEqual(replies[1]["error"]["code"], -32602)
         self.assertTrue(replies[2]["result"]["isError"])
         source = self.root / "plugins/mcp-skill/plugin-source.json"
         manifest = json.loads(source.read_text())
@@ -1031,6 +1031,67 @@ class BuilderTests(unittest.TestCase):
         resps = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
         for resp in resps:
             self.assertTrue(resp["result"]["isError"], resp)
+
+
+    def test_issue_129_crlf_fenced_links_build_all_replace_and_mcp_protocol(self):
+        # CRLF frontmatter and fenced code block containing fake relative markdown link
+        self.write(
+            "skills/sample/SKILL.md",
+            "---\r\nname: sample\r\ndescription: CRLF skill.\r\n---\r\n\r\n"
+            "```markdown\r\n[ignored](does-not-exist.md)\r\n```\r\n\r\nBody guidance.\r\n",
+        )
+        pkg = self.build("opencode")
+        oc_cfg = json.loads((pkg / "opencode.json").read_text(encoding="utf-8"))
+        self.assertEqual(oc_cfg["name"], "demo")
+        self.assertIsInstance(oc_cfg["permissions"], list)
+
+        # build-all --replace succeeds on second invocation
+        out = self.root / "batch"
+        for _ in range(2):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(BUILDER), "--workspace", str(self.root),
+                 "build-all", "--output-root", str(out), "--replace"],
+                capture_output=True, text=True, check=True, timeout=30,
+            )
+            self.assertTrue(json.loads(proc.stdout)["ok"])
+
+        # Dangling --upstream-ref without --upstream-provider / --upstream-url fails cleanly
+        dangling = subprocess.run(
+            [sys.executable, "-B", str(BUILDER), "--workspace", str(self.root),
+             "init", "dangling", "--target", "cursor", "--upstream-ref", "main"],
+            capture_output=True, text=True, check=False, timeout=15,
+        )
+        self.assertNotEqual(dangling.returncode, 0)
+        self.assertIn("--upstream-provider", json.loads(dangling.stdout)["error"])
+
+        # add-target syncs components[].platforms
+        init_plugin(self.root, "multi-plat", ["antigravity"])
+        add_proc = subprocess.run(
+            [sys.executable, "-B", str(BUILDER), "--workspace", str(self.root),
+             "add-target", "multi-plat", "--target", "cursor"],
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        self.assertTrue(json.loads(add_proc.stdout)["ok"])
+        mp_manifest = json.loads((self.root / "plugins/multi-plat/plugin-source.json").read_text())
+        self.assertIn("cursor", mp_manifest["supported_platforms"])
+        self.assertIn("cursor", mp_manifest["components"][0]["platforms"])
+
+        # MCP server validates jsonrpc == "2.0", id type, and returns -32602 for invalid params
+        mcp_script = REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"
+        requests = "\n".join([
+            json.dumps({"id": 1, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "sniff_plugin", "arguments": {"path": 123}}}),
+        ]) + "\n"
+        mcp_proc = subprocess.run(
+            [sys.executable, "-B", str(mcp_script), "--workspace", str(REPO)],
+            input=requests, capture_output=True, text=True, check=True, timeout=15,
+        )
+        resps = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
+        self.assertEqual(resps[0]["error"]["code"], -32600)
+        self.assertEqual(resps[1]["error"]["code"], -32600)
+        self.assertEqual(resps[2]["error"]["code"], -32602)
 
 
 if __name__ == "__main__":

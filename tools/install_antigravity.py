@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,9 +12,16 @@ import tempfile
 from plugin_builder import build_plugin, identifier, read_json, write_json
 
 
+def _strip_jsonc(raw: str) -> str:
+    """Strips // line comments, /* */ block comments, and trailing commas outside strings."""
+    pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/')
+    stripped = pattern.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw)
+    return re.sub(r",(\s*[}\]])", r"\1", stripped)
+
+
 def installed_plugins() -> dict:
-    result = subprocess.check_output(["agy", "plugin", "list", "--json"], text=True)
-    return {entry["name"]: entry for entry in json.loads(result)}
+    result = subprocess.check_output(["agy", "plugin", "list", "--json"], text=True, timeout=60)
+    return {entry["name"]: entry for entry in json.loads(_strip_jsonc(result))}
 
 
 def list_plugins(installed: dict) -> None:
@@ -32,7 +40,7 @@ def uninstall(plugin_id: str, installed: dict, dry_run: bool) -> None:
     if dry_run:
         print(f"Ready to uninstall {plugin_id}.")
         return
-    subprocess.run(["agy", "plugin", "uninstall", plugin_id], check=True)
+    subprocess.run(["agy", "plugin", "uninstall", plugin_id], check=True, timeout=60)
     if plugin_id in installed_plugins():
         raise ValueError(f"Antigravity still lists {plugin_id} after uninstalling")
 
@@ -59,20 +67,25 @@ def install_package(source_id: str, plugin_id: str, installed: dict, *, update: 
         if manifest["name"] != plugin_id:
             manifest["name"] = plugin_id
             write_json(manifest_file, manifest)
-        subprocess.run(["agy", "plugin", "validate", str(package), "--strict"], check=True)
+        subprocess.run(["agy", "plugin", "validate", str(package), "--strict"], check=True, timeout=60)
 
         if dry_run:
             action = "update" if update else "install"
             print(f"Ready to {action} {plugin_id} ({manifest.get('displayName', plugin_id)}).")
             return
-        subprocess.run(["agy", "plugin", "install", str(package)], check=True)
+        subprocess.run(["agy", "plugin", "install", str(package)], check=True, timeout=120)
         current = installed_plugins().get(plugin_id)
         if current is None:
             raise ValueError(f"Antigravity did not list {plugin_id} after installing")
         installed_manifest = read_json(Path(current["path"]) / "plugin.json")
         if installed_manifest != manifest:
             raise ValueError(f"Installed manifest for {plugin_id} differs from the generated package")
-        if previous is not None and current["enabled"] != previous["enabled"]:
+        if (
+            previous is not None
+            and "enabled" in previous
+            and "enabled" in current
+            and current["enabled"] != previous["enabled"]
+        ):
             raise ValueError(f"Antigravity changed the enabled state of {plugin_id} during update")
         action = "Updated" if update else "Installed"
         print(f"{action} {plugin_id} at {current['path']}.")
@@ -102,7 +115,7 @@ def main() -> int:
             source_id = identifier(args.plugin)
             plugin_id = identifier(args.plugin_id) if args.plugin_id is not None else source_id
             install_package(source_id, plugin_id, installed, update=args.action == "update", dry_run=args.dry_run)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"Antigravity {args.action} failed: {exc}", file=sys.stderr)
         return 1
     return 0

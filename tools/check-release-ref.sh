@@ -33,11 +33,11 @@ fi
 
 tag_version="${ref#refs/tags/v}"
 cargo_version="$(awk '
-  /^\[workspace\.package\]$/ { in_section = 1; next }
-  /^\[/ { in_section = 0 }
-  in_section && /^version[[:space:]]*=/ {
-    gsub(/^version[[:space:]]*=[[:space:]]*"/, "")
-    gsub(/".*$/, "")
+  /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_section = 1; next }
+  /^[[:space:]]*\[/ { in_section = 0 }
+  in_section && /^[[:space:]]*version[[:space:]]*=/ {
+    sub(/^[[:space:]]*version[[:space:]]*=[[:space:]]*"/, "")
+    sub(/".*$/, "")
     print
     exit
   }
@@ -51,4 +51,27 @@ fi
 if [[ "$cargo_version" != "$tag_version" ]]; then
   echo "Tag version ($tag_version) does not match Cargo.toml [workspace.package] version ($cargo_version). Run a Release-Prep PR first." >&2
   exit 1
+fi
+
+if [[ -f Cargo.lock ]]; then
+  mismatched="$(awk -v expected="$tag_version" '
+    /^\[\[package\]\]$/ { pkg = ""; ver = ""; next }
+    /^name = "(pa-core|pa-adapters|pa-cli|pa-cockpit)"$/ {
+      pkg = $0
+      sub(/^name = "/, "", pkg)
+      sub(/"$/, "", pkg)
+      next
+    }
+    pkg != "" && /^version = "/ {
+      ver = $0
+      sub(/^version = "/, "", ver)
+      sub(/"$/, "", ver)
+      if (ver != expected) print pkg "=" ver
+      pkg = ""
+    }
+  ' Cargo.lock)"
+  if [[ -n "$mismatched" ]]; then
+    echo "Cargo.lock workspace crate version(s) do not match tag $tag_version: $mismatched" >&2
+    exit 1
+  fi
 fi

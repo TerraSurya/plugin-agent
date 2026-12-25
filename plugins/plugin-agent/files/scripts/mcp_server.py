@@ -224,7 +224,7 @@ def _run_workspace_command(
     if not script.is_relative_to(workspace) or not script.is_file():
         raise ValueError(f"Configured plugin-agent workspace is missing {script_name}: {workspace}")
 
-    command = [sys.executable, str(script)]
+    command = [sys.executable, "-B", str(script)]
     if script_name == BUILD_SCRIPT:
         command.extend(("--workspace", str(workspace)))
     proc = subprocess.run(
@@ -270,7 +270,8 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
             flags.append("--strict")
         if not args.get("run_tests", True):
             flags.append("--no-tests")
-        payload, _ = _run_workspace_command(workspace, AUDIT_SCRIPT, flags)
+        payload, status = _run_workspace_command(workspace, AUDIT_SCRIPT, flags)
+        is_error = status != 0
     elif name == "get_architecture_guide":
         payload = {"guide": _architecture_guide()}
     elif name == "add_target":
@@ -356,6 +357,63 @@ def _send(msg: dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
+def _is_valid_req_id(value: Any) -> bool:
+    return (isinstance(value, str)) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _handle_line(line: str, workspace: Path | None) -> dict[str, Any] | None:
+    try:
+        req = json.loads(line)
+    except json.JSONDecodeError as exc:
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}
+
+    if not isinstance(req, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    has_id = "id" in req
+    req_id = req.get("id")
+    if has_id and not _is_valid_req_id(req_id):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request id"}}
+    if req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
+        err_id = req_id if has_id else None
+        return {"jsonrpc": "2.0", "id": err_id, "error": {"code": -32600, "message": "Invalid request"}}
+    method = req["method"]
+    if not has_id:
+        return None
+
+    try:
+        if method == "initialize":
+            result: Any = {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "plugin-agent", "version": "0.2.0"},
+            }
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            params = req.get("params")
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "tools/call requires a tool name."}}
+            arguments = params.get("arguments", {})
+            if not isinstance(arguments, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Tool arguments must be an object."}}
+            try:
+                _validate_arguments(params["name"], arguments)
+            except ValueError as exc:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
+            result = _call_tool(params["name"], arguments, workspace)
+        else:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        if method != "tools/call":
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
+        result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+    except Exception as exc:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"Internal error: {exc}"}}
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -380,48 +438,9 @@ def main() -> int:
     for line in sys.stdin:
         if not line.strip():
             continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError as exc:
-            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
-            continue
-
-        if not isinstance(req, dict) or not isinstance(req.get("method"), str):
-            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}})
-            continue
-        req_id = req.get("id")
-        method = req["method"]
-        if "id" not in req:
-            continue
-
-        try:
-            if method == "initialize":
-                result: Any = {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "plugin-agent", "version": "0.2.0"},
-                }
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": TOOLS}
-            elif method == "tools/call":
-                params = req.get("params")
-                if not isinstance(params, dict) or not isinstance(params.get("name"), str):
-                    raise ValueError("tools/call requires a tool name.")
-                arguments = params.get("arguments", {})
-                if not isinstance(arguments, dict):
-                    raise ValueError("Tool arguments must be an object.")
-                result = _call_tool(params["name"], arguments, workspace)
-            else:
-                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
-                continue
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            if method != "tools/call":
-                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
-                continue
-            result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
-        _send({"jsonrpc": "2.0", "id": req_id, "result": result})
+        response = _handle_line(line, workspace)
+        if response is not None:
+            _send(response)
     return 0
 
 
