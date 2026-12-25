@@ -9,6 +9,7 @@ Peta cepat dokumentasi di `docs/` agar manusia dan AI agent dapat langsung membe
 | [`cockpit-guide.md`](cockpit-guide.md) | User guide for `pa-cockpit`: 5-step workflow, `Team-Committed` vs `Local Overlay`, status badges (`Staged`/`Synced`/`Conflict`), context cost, Risk Tiers, shortcuts, and troubleshooting. |
 | [`design/`](design/) | Single-file FigCraft Source of Truth (`plugin-agent.figcraft`), exported `tokens.json`, `figcraft.connect.json`, dan panduan `design/README.md`. |
 | [`releases.md`](releases.md) | Panduan artifact CI, GitHub Releases, dan rollback. |
+| [`token-optimizer.md`](token-optimizer.md) | Deterministic token optimization pipeline: dependency-graph retrieval (`pa retrieve`), planned compression, routing, and local MCP gateway. |
 | [`upstream-maintenance.md`](upstream-maintenance.md) | Panduan pemeliharaan skill, MCP, CLI, atau aset dari upstream eksternal. |
 
 ## Architecture Decisions & Planning Hub (GitHub)

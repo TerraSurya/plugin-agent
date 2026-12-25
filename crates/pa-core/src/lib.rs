@@ -10,6 +10,7 @@ pub mod injector;
 pub mod inventory;
 pub mod merge;
 pub mod model;
+pub mod retrieval;
 pub mod skill;
 pub mod sync;
 pub mod tokens;
@@ -39,6 +40,10 @@ pub use model::{
     ComponentKind, ComponentOrigin, ComponentSelection, InjectionMode, InjectionStrategy,
     LockEntry, OwnedKeyEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace,
     ProviderKind, RiskTier, UpstreamSpec,
+};
+pub use retrieval::{
+    RetrievalRequest, RetrievalResult, SkillCandidate, lexical_scores, personalized_pagerank,
+    retrieve_within_budget,
 };
 pub use skill::{SkillDocument, parse_skill_markdown};
 pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};

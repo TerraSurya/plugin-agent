@@ -9,9 +9,10 @@ use pa_adapters::{
     run_plugin_doctor, sniff_plugin_dir,
 };
 use pa_core::{
-    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget, ProviderKind,
-    apply_project_injection_with_patches, detect_overlapping_scopes, estimate_skill_dir_tokens,
-    estimate_skill_tokens, load_lockfile, parse_skill_markdown, save_lockfile, summarize_budget,
+    BudgetWarning, ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, ProviderKind,
+    RetrievalRequest, SkillCandidate, apply_project_injection_with_patches,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
+    parse_skill_markdown, retrieve_within_budget, save_lockfile, summarize_budget,
 };
 
 #[derive(Debug, Parser)]
@@ -142,6 +143,17 @@ enum Commands {
         /// Query upstream refs/versions read-only without mutating files.
         #[arg(long)]
         check_updates: bool,
+    },
+    /// Retrieve relevant skills and complete prerequisite closures within a token budget.
+    Retrieve {
+        /// Directory containing indexed skills (e.g. `plugins` or an upstream checkout).
+        path: PathBuf,
+        /// Search query scored against skill names and descriptions.
+        #[arg(long)]
+        query: String,
+        /// Maximum active token budget for selected skill closures.
+        #[arg(long)]
+        budget: usize,
     },
 }
 
@@ -566,6 +578,98 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::Retrieve {
+            path,
+            query,
+            budget,
+        } => {
+            let commit_sha = resolve_head_sha(&path).ok();
+            let index = index_upstream_tree("retrieve", "local", "main", commit_sha, &path)
+                .map_err(|e| e.to_string())?;
+
+            let mut candidates = Vec::new();
+            let mut token_by_id = std::collections::BTreeMap::new();
+            for comp in &index.components {
+                if comp.kind != ComponentKind::Skill {
+                    continue;
+                }
+                let src_file = path.join(&comp.relative_path);
+                let parsed = fs::read_to_string(&src_file)
+                    .ok()
+                    .and_then(|raw| parse_skill_markdown(&raw).ok());
+                let name = parsed
+                    .as_ref()
+                    .map(|doc| doc.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| comp.id.clone());
+                let description = parsed
+                    .as_ref()
+                    .map(|doc| doc.description.clone())
+                    .filter(|d| !d.trim().is_empty())
+                    .unwrap_or_else(|| comp.description.clone());
+                let depends_on: Vec<String> = comp
+                    .references
+                    .iter()
+                    .filter(|r| r.as_str() != comp.id)
+                    .cloned()
+                    .collect();
+                token_by_id.insert(comp.id.clone(), comp.estimated_tokens);
+                candidates.push(SkillCandidate {
+                    id: comp.id.clone(),
+                    name,
+                    description,
+                    depends_on,
+                    tokens: comp.estimated_tokens,
+                });
+            }
+
+            let req = RetrievalRequest::new(query, budget);
+            let result = retrieve_within_budget(&candidates, &req).map_err(|e| e.to_string())?;
+
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "selected={} total_tokens={}/{} dropped={} missing_deps={}",
+                    result.selected.len(),
+                    result.total_tokens,
+                    budget,
+                    result.dropped.len(),
+                    result.missing_dependencies.len()
+                );
+                if !result.selected.is_empty() {
+                    println!("order: {}", result.selected.join(" -> "));
+                }
+                let selected_set: std::collections::BTreeSet<&str> =
+                    result.selected.iter().map(String::as_str).collect();
+                let dropped_set: std::collections::BTreeSet<&str> =
+                    result.dropped.iter().map(String::as_str).collect();
+                if !result.scores.is_empty() {
+                    println!("{:<28} {:>8} {:>7}  status", "skill", "score", "tokens");
+                    for (id, score) in &result.scores {
+                        let status = if selected_set.contains(id.as_str()) {
+                            "selected"
+                        } else if dropped_set.contains(id.as_str()) {
+                            "dropped"
+                        } else {
+                            "skipped"
+                        };
+                        let tok = token_by_id.get(id).copied().unwrap_or(0);
+                        println!("{id:<28} {score:>8.4} {tok:>7}  {status}");
+                    }
+                }
+                if !result.missing_dependencies.is_empty() {
+                    println!("missing dependencies:");
+                    for (skill, dep) in &result.missing_dependencies {
+                        println!("  - {skill} -> {dep}");
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -645,6 +749,43 @@ mod tests {
             "--json",
             "doctor",
             dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_runs_retrieve_command_with_dependencies() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pa-cli-108-{}-{nanos}", std::process::id()));
+        let base_dir = dir.join("skills").join("base-rules");
+        let async_dir = dir.join("skills").join("rust-async");
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::create_dir_all(&async_dir).unwrap();
+        fs::write(
+            base_dir.join("SKILL.md"),
+            "---\nname: base-rules\ndescription: Core coding baseline\n---\nFollow core rules.\n",
+        )
+        .unwrap();
+        fs::write(
+            async_dir.join("SKILL.md"),
+            "---\nname: rust-async\ndescription: Async tokio runtime guide\ndepends_on:\n  - base-rules\n---\nUse async safely.\n",
+        )
+        .unwrap();
+
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "retrieve",
+            dir.to_str().unwrap(),
+            "--query",
+            "tokio async",
+            "--budget",
+            "500",
         ]))
         .unwrap();
 
