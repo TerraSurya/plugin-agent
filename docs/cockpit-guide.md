@@ -1,10 +1,16 @@
 # Plugin Agent Cockpit (`pa-cockpit`) User Guide
 
-`pa-cockpit` is the desktop manager for discovering, staging, auditing, and syncing AI agent components (Skills, Rules, Agents, Hooks, Commands, and MCP servers) into your projects across Antigravity, Claude Code, Codex, and OpenCode.
+`pa-cockpit` is the desktop manager for discovering, staging, auditing, editing, and syncing AI agent components (Skills, Rules, Agents, Hooks, Commands, and MCP servers) into your projects across Antigravity, Claude Code, Codex, OpenCode, and Cursor.
 
 ---
 
-## 1. The 5-Step Workflow
+## 1. The 3-Pane Workspace & 5-Step Workflow
+
+`pa-cockpit` uses a 3-pane desktop layout:
+
+- **Left Sidebar:** Top switcher & navigation controls (`Toggle Sidebar`, `Back`, `Forward`, `Search`), primary actions (`+ New Project`, `Sync & Diff`, `Plugins`), `Pinned` section with inline filter (`Filter` icon) and multi-project collapsible trees (quick links + up to 5 project skills/files with `Show N More`), `Projects`, collapsible `Sources`, and bottom-pinned `Settings`.
+- **Center Canvas:** Persistent top header with left-sidebar reopen controls (when collapsed), a **`⋮` Workspace Overflow Menu** (`Preview Dry-Run`, `Apply Atomic Sync`, `Refresh Inventory`, `Open Diff & Sync`, `Toggle Right Sidebar`, `Workspace Settings`), and a right-sidebar reopen button (when closed).
+- **Right Sidebar (3rd Pane):** Always-toggleable (`Ctrl+Shift+B` or `Ctrl+\`) with width expand/restore controls. Displays **Quick Access** (`Search or enter a file path or skill...`, `Open File`, `Terminal · Dry-Run Diff`, `Browser · Catalog`, `Plugins >`) when no item is selected, or the **Skill/File RU Inspector** when inspecting a component or workspace file.
 
 ```text
 1. Sources  →  2. Catalog  →  3. Project Workspace & Context Cost  →  4. Diff & Sync  →  5. Disk
@@ -15,31 +21,53 @@
    - Click the refresh icon to index local sources or fetch/pin remote Git sources into your local read-only cache (`$XDG_CACHE_HOME/plugin-agent/sources/`).
 2. **Catalog (`Plugins → Catalog` / `Plugins → Installed`):**
    - Check the **Target Project** bar at the top to confirm which project you are staging components for (switch projects inline if you have multiple registered, or click **+ New Project** first).
-   - Use search (`Ctrl+K`) and the filter button to narrow by component kind or source.
-   - Click **`+`** on a component to **stage** it for the active project, click a row to inspect details in the right drawer, or click **`×`** to remove it.
+   - Use search (`Ctrl+K`) and the filter button to narrow by component kind, source, or target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`).
+   - Click **`+`** on a component to **stage** it for the active project, click a row to inspect its contents in the right sidebar, or click **`×`** to remove it.
 3. **Project Workspace & Estimated Context Cost (Sidebar → `<Project>`):**
-   - Review the **Primary Folder** and any **Member Folders** (monorepo subfolders automatically derive `paths:` frontmatter globs; external sibling repos receive independent targets).
+   - Review the **Primary Folder** and any **Member Folders** (monorepo subfolders automatically derive `paths:`/`globs:` frontmatter globs; external sibling repos receive independent targets).
    - Review **Estimated Context Cost** to keep Rules, Skills, MCP Tools, and Hooks within your token budget.
-   - Choose your **Target Platform** (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`) and **Sync Mode** (`Team-Committed` or `Local Overlay`).
-4. **Diff & Sync (`Diff & Sync` tab or `Diff & Sync` button in the Target bar):**
-   - Run **Dry-Run** to preview exact file creates, updates, removals, and local modification conflicts before touching disk.
+   - Choose your **Target Platform** (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`) and **Sync Mode** (`Team-Committed` or `Local Overlay`).
+4. **Diff & Sync (`Diff & Sync` tab, `⋮` Workspace menu, or `Diff & Sync` button in the Target bar):**
+   - Run **Dry-Run** to preview exact file creates, updates, removals, key-level config merges, and local modification conflicts before touching disk.
 5. **Disk (`Apply Sync`):**
-   - Writes the staged files into the platform's native project paths (e.g., `.agents/`, `.claude/`, `.opencode/`), updates `.plugin-agent/manifest.toml` and `.plugin-agent/lock.json` (in `Team-Committed` mode) or local overlay hashes + `.git/info/exclude` (in `Local Overlay` mode), and transitions badges from **`Staged`** to **`Synced`**.
+   - Writes the staged files into the platform's native project paths (e.g., `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`), merges JSON/TOML config keys safely, updates `.plugin-agent/manifest.toml` and `.plugin-agent/lock.json` (in `Team-Committed` mode) or local overlay hashes + `.git/info/exclude` (in `Local Overlay` mode), and transitions badges from **`Staged`** to **`Synced`**.
 
 ---
 
-## 2. Status Badges
+## 2. Right Sidebar Skill/File Read & Update (RU) & C/D Boundary
+
+Clicking any project skill/file in the left sidebar, any component in **Project → Components** or **Catalog**, or opening a path via **Right Sidebar → Quick Access (`Open File` or search)** loads the target file in the right sidebar inspector (`← Back` returns to Quick Access).
+
+### Read & Update Authorization Rules
+- **Editable (`Editable` badge):** Regular, non-symlink UTF-8 files (`<= 512 KiB`) located inside the active project's **Primary Folder**, any registered **Member Folder**, or `<config_dir>/standalone-skills/` (detached standalone skills), provided **Allow editing project & detached files in Right Sidebar** is enabled in **Settings → Permissions & Tiers**.
+- **Strictly Read-Only (`Read-Only` badge):**
+  - Upstream Git source checkouts under `$XDG_CACHE_HOME/plugin-agent/sources/` (use **Stage for Project** or **Detach / Fork** to edit locally).
+  - External catalog previews outside the active project.
+  - Symlinked or non-regular files, binary files, or files exceeding `512 KiB`.
+- **Save Safety Gates:**
+  - `SKILL.md` YAML frontmatter (`name`, `description`, `paths`) is validated before saving when **Validate SKILL.md frontmatter on save** is enabled.
+  - External disk changes since opening are detected via SHA-256 and surfaced with **Reload from Disk** / **Overwrite External Change** options instead of silent overwrites.
+  - Writes are atomic (`<filename>.<pid>.tmp` + rename) and immediately refresh disk sync caches, `Conflict` / `Synced` status pills, and **Estimated Context Cost**.
+  - Unsaved edits trigger an inline **Save & Continue** / **Discard Changes** / **Cancel** prompt before switching files, closing the inspector/right sidebar, or switching/deleting projects.
+
+### Create & Delete (C/D) Scope Boundary
+- **Create (C):** Multi-target plugin scaffolding (`plugin-source.json`, `variants/`, `skills/`, MCP configs) stays in `tools/plugin_builder.py` and the `plugin-agent` authoring plugin to preserve a single validated authoring pipeline; project-local quick creation is deferred as a separate follow-up.
+- **Delete (D):** Managed components are removed safely via **Remove** + **Apply Sync** (which honors local modification conflict guards). Unmanaged files on disk are never deleted from the right sidebar so `pa-cockpit` preserves its non-destructive guarantee.
+
+---
+
+## 3. Status Badges
 
 | Badge | Meaning |
 | --- | --- |
 | **`Staged`** | Selected in `pa-cockpit`, pending `Apply Sync` (not yet written or matching disk). |
 | **`Synced`** | Written to disk and matching the project's lockfile or local overlay hash. |
-| **`Conflict`** | The emitted file on disk was modified locally and diverges from the recorded hash. `pa-cockpit` keeps your local edits safe until resolved. |
+| **`Conflict`** | The emitted file or owned config key on disk was modified locally and diverges from the recorded hash. `pa-cockpit` keeps your local edits safe until resolved. |
 | **`Unsupported`** | The component kind is not supported by the active project's selected target platform (blocked from staging and dry-run). |
 
 ---
 
-## 3. `Team-Committed` vs. `Local Overlay`
+## 4. `Team-Committed` vs. `Local Overlay`
 
 | Mode | Where State Lives | Git Behavior | Best For |
 | --- | --- | --- | --- |
@@ -48,7 +76,7 @@
 
 ---
 
-## 4. Estimated Context Cost
+## 5. Estimated Context Cost
 
 The **Estimated Context Cost** bar breaks down how much prompt/context budget your active selection consumes across four categories:
 
@@ -61,7 +89,7 @@ Click any category row to expand the per-item token breakdown and trim heavy ite
 
 ---
 
-## 5. Security Risk Tiers
+## 6. Security Risk Tiers
 
 Every discovered component is classified into one of three risk tiers (Discussion #37):
 
@@ -71,20 +99,32 @@ Every discovered component is classified into one of three risk tiers (Discussio
 
 ---
 
-## 6. Keyboard Shortcuts
+## 7. Settings Menu (`Ctrl+,`)
+
+- **General:** App version, XDG config path (`Open Config Folder`), workspace summary, left/right sidebar visibility and expanded width defaults, `SKILL.md` frontmatter save validation toggle, and keyboard shortcuts reference.
+- **Defaults:** Default target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`), default injection mode (`Local Overlay` / `Team-Committed`), and sync conflict policy (`Ask` highlights drifted files as needing review; `Keep Local` keeps local edits quietly).
+- **Permissions & Tiers:** Right-sidebar file-editing guardrail toggle (`allow_sidebar_file_edits`), read-only cache guarantee notice, Tier 1 script approval toggle, and Risk Tier overview.
+- **Context Limits:** Global reference context limit, Tier 3 `references/` accounting toggle, built-in analyzer thresholds (`400`-line `SKILL.md` split warning, `8+` skill router candidate warning), and live active project token summary.
+- **Git & Cache:** Read-only source cache directory (`Open Cache Folder`, `Reload All`), saved standalone skills summary (`Open Folder`), source enable/fetch/remove controls, and local/Git source registration.
+- **Project Settings:** Project name, `Pin Project` toggle, isolated per-project `Token Budget Limit`, primary folder (`Open Folder`), injection mode, scope globs, full member folders management (`Browse...`, path input, `Remove`), 5-platform selector, and `Delete Project` (keeps disk files intact).
+
+---
+
+## 8. Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+B` | Toggle sidebar |
+| `Ctrl+B` | Toggle left sidebar |
+| `Ctrl+Shift+B` or `Ctrl+\` | Toggle right sidebar |
 | `Ctrl+K` or `Ctrl+F` | Focus search input |
 | `Ctrl+N` | Open **Create Project** modal |
 | `Ctrl+,` | Toggle **Settings** |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
-| `Esc` | Dismiss active modal, popover, or inspector drawer |
+| `Esc` | Dismiss active modal, popover, or inspector (guarded if edits are unsaved) |
 
 ---
 
-## 7. Troubleshooting
+## 9. Troubleshooting
 
 - **Catalog is empty:** Open `Settings → Git & Cache`, verify your local `plugins/` path exists or click **Fetch** on a Git source, then click **Reload**.
 - **`+` button is disabled in Catalog:** Either no project is registered yet (click **+ New Project** in the Target bar), or the component kind is **`Unsupported`** on the active project's target platform.

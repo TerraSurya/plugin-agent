@@ -32,6 +32,11 @@ pub const FOLDER: &[u8] = include_bytes!("../../../docs/design/assets/icons/fold
 pub const FOLDER_PRIMARY: &[u8] =
     include_bytes!("../../../docs/design/assets/icons/folder-primary.svg");
 pub const DIFF_SPLIT: &[u8] = include_bytes!("../../../docs/design/assets/icons/diff-split.svg");
+pub const SKILL_DOC: &[u8] = include_bytes!("../../../docs/design/assets/icons/skill-doc.svg");
+pub const MCP_PLUG: &[u8] = include_bytes!("../../../docs/design/assets/icons/mcp-plug.svg");
+pub const AGENT_SPARK: &[u8] = include_bytes!("../../../docs/design/assets/icons/agent-spark.svg");
+pub const UPLOAD_SYNC: &[u8] = include_bytes!("../../../docs/design/assets/icons/upload-sync.svg");
+pub const ROLLBACK: &[u8] = include_bytes!("../../../docs/design/assets/icons/rollback.svg");
 pub const RULE_SHIELD: &[u8] = include_bytes!("../../../docs/design/assets/icons/rule-shield.svg");
 pub const HOOK_BOLT: &[u8] = include_bytes!("../../../docs/design/assets/icons/hook-bolt.svg");
 pub const TRASH: &[u8] = include_bytes!("../../../docs/design/assets/icons/trash.svg");

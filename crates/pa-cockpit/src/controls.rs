@@ -83,6 +83,28 @@ pub fn segmented_switcher<'a, M: Clone + 'a>(items: Vec<(String, bool, M)>) -> E
         .into()
 }
 
+pub fn compact_segmented_switcher<'a, M: Clone + 'a>(
+    items: Vec<(String, bool, M)>,
+) -> Element<'a, M> {
+    let mut r = row![].spacing(2).align_y(Alignment::Center);
+    for (label, active, msg) in items {
+        r = r.push(
+            button(
+                text(label)
+                    .size(10)
+                    .color(if active { theme::FG } else { theme::FG_MUTED }),
+            )
+            .padding([4, 6])
+            .style(theme::segmented_item_button(active))
+            .on_press(msg),
+        );
+    }
+    container(r)
+        .padding(2)
+        .style(theme::segmented_track_style)
+        .into()
+}
+
 pub fn selectable_mode_card<'a, M: Clone + 'a>(
     icon_bytes: &'static [u8],
     title: &'a str,

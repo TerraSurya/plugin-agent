@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use iced::Task;
-use iced::widget::{Id, operation};
+use iced::widget::{Id, operation, text_editor};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
     collect_component_config_patch, collect_component_emitted_files, index_upstream_tree,
@@ -16,11 +16,12 @@ use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
     ComponentSelection, DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport,
     MemberFolderKind, MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry,
-    PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind,
-    UpstreamSpec, apply_multi_target_injection_with_patches, build_project_manifest,
-    canonical_value_hash, classify_member_folders, detect_overlapping_scopes,
-    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, parse_skill_markdown,
-    sha256_hex, summarize_budget,
+    OwnedKeyEntry, PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier,
+    SyncActionKind, UpstreamSpec, apply_multi_target_injection_with_patches,
+    build_project_manifest, canonical_value_hash, classify_member_folders,
+    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens,
+    infer_config_format, load_lockfile, merge_config_file, parse_skill_markdown, sha256_hex,
+    summarize_budget,
 };
 
 use crate::config::{
@@ -29,8 +30,11 @@ use crate::config::{
 };
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 20_000;
+pub const MAX_INSPECTED_FILE_BYTES: u64 = 524_288;
 pub const CATALOG_SEARCH_ID: &str = "pa-catalog-search";
 pub const SETTINGS_SEARCH_ID: &str = "pa-settings-search";
+pub const RIGHT_SEARCH_ID: &str = "pa-right-search";
+pub const SIDEBAR_FILTER_ID: &str = "pa-sidebar-filter";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MainView {
@@ -74,6 +78,7 @@ pub enum OverlayModal {
     Settings(SettingsSection),
     CreateProject,
     ProjectContextMenu(usize),
+    WorkspaceMenu,
     DeleteProjectConfirm(usize),
     Tier1Approval(String),
     Tier2Bootstrap(String),
@@ -87,6 +92,52 @@ pub enum InspectedTarget {
         folder_root: PathBuf,
         relative_path: String,
     },
+    FilePath(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingInspectorNav {
+    InspectTarget(InspectedTarget),
+    OpenProjectItem {
+        project_idx: usize,
+        target: InspectedTarget,
+    },
+    BackToRightHome,
+    CloseInspector,
+    CloseRightSidebar,
+    SelectProject(usize),
+    SetActiveProject(usize),
+    QuickAddToProject(usize),
+    OpenProjectSub(usize, MainView),
+    OpenProjectSettings(usize),
+    ConfirmCreateProject,
+    ConfirmDeleteProject(usize),
+}
+
+#[derive(Debug)]
+pub struct InspectedFileState {
+    pub path: PathBuf,
+    pub display_path: String,
+    pub source_label: String,
+    pub editable: bool,
+    pub read_only_reason: Option<String>,
+    pub content: text_editor::Content,
+    pub original_hash: String,
+    pub dirty: bool,
+    pub external_conflict: bool,
+    pub edit_mode: bool,
+    pub validation_error: Option<String>,
+    pub is_skill_md: bool,
+    pub line_count: usize,
+    pub token_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RightSearchResult {
+    pub label: String,
+    pub subtitle: String,
+    pub badge: String,
+    pub target: InspectedTarget,
 }
 
 /// Origin filter for the unified `ProjectInjected` components view.
@@ -263,7 +314,8 @@ impl ProjectEntry {
         entry
     }
 
-    /// Reloads `.plugin-agent/lock.json` and detects any locally modified emitted files on disk.
+    /// Reloads `.plugin-agent/lock.json` and detects any locally modified emitted files
+    /// or missing/drifted owned config keys on disk.
     pub fn refresh_disk_sync_cache(&mut self) {
         let primary_path = config::expand_tilde(self.primary_folder.trim());
         self.cached_lockfile = load_lockfile(&primary_path).ok();
@@ -281,19 +333,46 @@ impl ProjectEntry {
                                 self.cached_disk_conflicts.insert(rel_path.clone());
                             }
                         }
+                        for (rel_path, owned_keys) in &entry.owned_config_keys {
+                            check_owned_config_keys_drift(
+                                &primary_path,
+                                rel_path,
+                                owned_keys,
+                                &mut self.cached_disk_conflicts,
+                            );
+                        }
                     }
                 }
             }
             InjectionMode::LocalOverlay => {
                 let target_key = primary_path.to_string_lossy().into_owned();
                 if let Some(hashes) = self.overlay_hashes.get(&target_key) {
+                    let mut grouped_keys: BTreeMap<&str, Vec<OwnedKeyEntry>> = BTreeMap::new();
                     for (rel_path, expected_hash) in hashes {
-                        let full = primary_path.join(rel_path);
-                        if let Ok(bytes) = fs::read(&full)
-                            && sha256_hex(&bytes) != *expected_hash
-                        {
-                            self.cached_disk_conflicts.insert(rel_path.clone());
+                        if let Some((config_rel, key_path)) = rel_path.split_once('#') {
+                            grouped_keys
+                                .entry(config_rel)
+                                .or_default()
+                                .push(OwnedKeyEntry {
+                                    key_path: key_path.to_string(),
+                                    value_hash: expected_hash.clone(),
+                                });
+                        } else {
+                            let full = primary_path.join(rel_path);
+                            if let Ok(bytes) = fs::read(&full)
+                                && sha256_hex(&bytes) != *expected_hash
+                            {
+                                self.cached_disk_conflicts.insert(rel_path.clone());
+                            }
                         }
+                    }
+                    for (config_rel, owned_keys) in grouped_keys {
+                        check_owned_config_keys_drift(
+                            &primary_path,
+                            config_rel,
+                            &owned_keys,
+                            &mut self.cached_disk_conflicts,
+                        );
                     }
                 }
             }
@@ -351,11 +430,22 @@ pub enum Message {
     QuickAddToProject(usize),
     OpenProjectSub(usize, MainView),
     ToggleSidebar,
+    ToggleRightSidebar,
+    ToggleRightSidebarExpanded,
+    ToggleSidebarFilter,
+    SidebarFilterChanged(String),
+    ToggleProjectExpand(usize),
+    ToggleProjectShowMore(usize),
+    OpenProjectSidebarItem {
+        project_idx: usize,
+        target: InspectedTarget,
+    },
     TogglePinnedSection,
     ToggleProjectsSection,
     ToggleSourcesSection,
     HoverProject(Option<usize>),
     OpenProjectContextMenu(usize),
+    OpenWorkspaceMenu,
     TogglePinProject(usize),
     CopyProjectName(usize),
     OpenFileManager(usize),
@@ -410,6 +500,21 @@ pub enum Message {
         folder_root: PathBuf,
         relative_path: String,
     },
+    InspectFilePath(PathBuf),
+    RightSearchChanged(String),
+    SubmitRightSearch,
+    BackToRightHome,
+    PickOpenFileNative,
+    OpenFilePicked(Option<String>),
+    ToggleEditMode,
+    EditorAction(text_editor::Action),
+    SaveInspectedFile,
+    OverwriteExternalChange,
+    ReloadInspectedFileFromDisk,
+    RevertInspectedFile,
+    ConfirmPendingSaveAndContinue,
+    ConfirmPendingDiscardAndContinue,
+    CancelPendingNav,
     OpenContainingFolder(PathBuf),
     CloseInspector,
     CopyComponentId(String),
@@ -444,13 +549,22 @@ pub enum Message {
     ComputeDryRun,
     ApplySync,
 
-    // Global Settings
+    // Global Settings & Per-Project Settings
     SettingsSearchChanged(String),
     SetDefaultMode(InjectionMode),
+    SetDefaultPlatform(PlatformTarget),
+    ToggleRightSidebarDefault,
+    ToggleRightSidebarExpandedDefault,
+    ToggleValidateSkillOnSave,
+    ToggleAllowSidebarFileEdits,
     ToggleTier1Prompt,
     ToggleIncludeTier3,
     SetConflictPolicyAsk(bool),
     BudgetLimitChanged(String),
+    ProjectBudgetLimitChanged(usize, String),
+    OpenConfigFolder,
+    OpenCacheFolder,
+    OpenStandaloneSkillsFolder,
 }
 
 #[derive(Debug, Clone)]
@@ -473,6 +587,13 @@ pub struct Cockpit {
     pub nav_forward: Vec<MainView>,
     pub overlay: OverlayModal,
     pub sidebar_collapsed: bool,
+    pub right_sidebar_open: bool,
+    pub right_sidebar_expanded: bool,
+    pub right_search_query: String,
+    pub sidebar_filter_open: bool,
+    pub sidebar_filter_query: String,
+    pub expanded_sidebar_projects: BTreeSet<usize>,
+    pub expanded_sidebar_more: BTreeSet<usize>,
     pub pinned_expanded: bool,
     pub projects_expanded: bool,
     pub sources_expanded: bool,
@@ -493,6 +614,8 @@ pub struct Cockpit {
     pub new_source_git_ref: String,
     pub new_source_is_git: bool,
     pub inspected_id: Option<InspectedTarget>,
+    pub inspected_file: Option<InspectedFileState>,
+    pub pending_inspector_nav: Option<PendingInspectorNav>,
     pub catalog_expanded: bool,
 
     // Unified Project Inventory Filters
@@ -524,10 +647,14 @@ pub struct Cockpit {
     // Settings
     pub settings_search: String,
     pub default_mode: InjectionMode,
+    pub default_platform: PlatformTarget,
     pub prompt_tier1: bool,
     pub include_tier3: bool,
     pub conflict_ask: bool,
     pub budget_limit_input: String,
+    pub project_budget_input: String,
+    pub validate_skill_on_save: bool,
+    pub allow_sidebar_file_edits: bool,
 
     // Toast / status line & viewport
     pub status_message: String,
@@ -592,11 +719,16 @@ impl Cockpit {
             projects,
             active_project_idx,
             sidebar_collapsed,
+            right_sidebar_open,
+            right_sidebar_expanded,
             default_mode,
+            default_platform,
             prompt_tier1,
             include_tier3,
             conflict_ask,
             default_budget_limit,
+            validate_skill_on_save,
+            allow_sidebar_file_edits,
             standalone_skills,
         ) = if let Some(cfg) = loaded {
             let sources = if cfg.sources.is_empty() {
@@ -624,11 +756,16 @@ impl Cockpit {
                 projects,
                 active_project_idx,
                 cfg.sidebar_collapsed,
+                cfg.right_sidebar_open,
+                cfg.right_sidebar_expanded,
                 cfg.default_mode,
+                cfg.default_platform,
                 cfg.prompt_tier1,
                 cfg.include_tier3,
                 cfg.conflict_ask,
                 default_budget_limit,
+                cfg.validate_skill_on_save,
+                cfg.allow_sidebar_file_edits,
                 cfg.standalone_skills,
             )
         } else {
@@ -637,16 +774,29 @@ impl Cockpit {
                 Vec::new(),
                 0,
                 false,
+                true,
+                false,
                 InjectionMode::TeamCommitted,
+                PlatformTarget::Antigravity,
                 true,
                 false,
                 true,
                 DEFAULT_CONTEXT_LIMIT,
+                true,
+                true,
                 Vec::new(),
             )
         };
 
         let source_path = first_local_source_path(&sources);
+        let initial_project_budget = projects
+            .get(active_project_idx)
+            .map(|p| p.budget_limit)
+            .unwrap_or(default_budget_limit);
+        let mut expanded_sidebar_projects = BTreeSet::new();
+        if !projects.is_empty() {
+            expanded_sidebar_projects.insert(active_project_idx);
+        }
 
         let mut app = Self {
             config_path,
@@ -657,6 +807,13 @@ impl Cockpit {
             nav_forward: Vec::new(),
             overlay: OverlayModal::None,
             sidebar_collapsed,
+            right_sidebar_open,
+            right_sidebar_expanded,
+            right_search_query: String::new(),
+            sidebar_filter_open: false,
+            sidebar_filter_query: String::new(),
+            expanded_sidebar_projects,
+            expanded_sidebar_more: BTreeSet::new(),
             pinned_expanded: true,
             projects_expanded: true,
             sources_expanded: true,
@@ -676,6 +833,8 @@ impl Cockpit {
             new_source_git_ref: String::new(),
             new_source_is_git: true,
             inspected_id: None,
+            inspected_file: None,
+            pending_inspector_nav: None,
             catalog_expanded: false,
             inventory_origin_filter: InventoryOriginFilter::All,
             inventory_folder_filter: None,
@@ -695,10 +854,14 @@ impl Cockpit {
             member_input: String::new(),
             settings_search: String::new(),
             default_mode,
+            default_platform,
             prompt_tier1,
             include_tier3,
             conflict_ask,
             budget_limit_input: default_budget_limit.to_string(),
+            project_budget_input: initial_project_budget.to_string(),
+            validate_skill_on_save,
+            allow_sidebar_file_edits,
             status_message: format!("Ready · ECC upstream: {DEFAULT_ECC_REPO_URL}"),
             status_is_error: false,
             status_dismissed: false,
@@ -734,11 +897,16 @@ impl Cockpit {
                 .collect(),
             active_project_idx,
             sidebar_collapsed: self.sidebar_collapsed,
+            right_sidebar_open: self.right_sidebar_open,
+            right_sidebar_expanded: self.right_sidebar_expanded,
             default_mode: self.default_mode,
+            default_platform: self.default_platform,
             prompt_tier1: self.prompt_tier1,
             include_tier3: self.include_tier3,
             conflict_ask: self.conflict_ask,
             default_budget_limit,
+            validate_skill_on_save: self.validate_skill_on_save,
+            allow_sidebar_file_edits: self.allow_sidebar_file_edits,
             standalone_skills: self.standalone_skills.clone(),
         }
     }
@@ -1275,12 +1443,18 @@ impl Cockpit {
             .collect()
     }
 
-    fn standalone_skills_dir(&self) -> Option<PathBuf> {
+    pub fn standalone_skills_dir(&self) -> Option<PathBuf> {
         self.config_path
             .as_deref()
             .and_then(Path::parent)
             .filter(|p| !p.as_os_str().is_empty())
             .map(|dir| dir.join("standalone-skills"))
+    }
+
+    pub fn effective_cache_root(&self) -> Option<PathBuf> {
+        self.cache_root
+            .clone()
+            .or_else(|| xdg_sources_cache_dir().ok())
     }
 
     /// Saves a catalog component as a standalone skill entry.
@@ -1924,26 +2098,56 @@ impl Cockpit {
                     self.persist();
                 }
 
-                let msg = if dry_run {
+                let (msg, is_error) = if dry_run {
                     if conflicts > 0 {
-                        format!(
-                            "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s) (kept local)"
-                        )
+                        if self.conflict_ask {
+                            (
+                                format!(
+                                    "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s) need review (Ask policy)"
+                                ),
+                                true,
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} local edit(s) kept (Keep Local)"
+                                ),
+                                false,
+                            )
+                        }
                     } else {
-                        format!(
-                            "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s)"
+                        (
+                            format!(
+                                "Dry-run ({target_count} target(s)): {writes} write(s), {removals} removal(s), {conflicts} conflict(s)"
+                            ),
+                            false,
                         )
                     }
                 } else if conflicts > 0 {
-                    format!(
-                        "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s) kept local"
-                    )
+                    if self.conflict_ask {
+                        (
+                            format!(
+                                "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s) kept local — review in Diff & Sync"
+                            ),
+                            true,
+                        )
+                    } else {
+                        (
+                            format!(
+                                "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} local edit(s) kept per Keep Local policy"
+                            ),
+                            false,
+                        )
+                    }
                 } else {
-                    format!(
-                        "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s)"
+                    (
+                        format!(
+                            "Synced ({target_count} target(s)): {writes} written, {removals} removed, {overlays} local overlay, {conflicts} conflict(s)"
+                        ),
+                        false,
                     )
                 };
-                self.set_status(msg, conflicts > 0 && !dry_run);
+                self.set_status(msg, is_error);
             }
             Err(err) => {
                 self.set_status(format!("Sync failed: {err}"), true);
@@ -1969,9 +2173,792 @@ impl Cockpit {
             p.last_report = None;
             p.last_multi_report = None;
         }
-        self.inspected_id = Some(InspectedTarget::Catalog(key.to_string()));
+        if !self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
+            self.open_inspected_target(InspectedTarget::Catalog(key.to_string()));
+        }
         self.refresh_active_project_inventory();
         self.persist();
+    }
+
+    pub fn sync_project_budget_input(&mut self) {
+        if let Some(p) = self.active_project() {
+            self.project_budget_input = p.budget_limit.to_string();
+        }
+    }
+
+    pub fn guard_dirty_editor(&mut self, next: PendingInspectorNav) -> bool {
+        if self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
+            self.pending_inspector_nav = Some(next);
+            self.right_sidebar_open = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn clear_inspector(&mut self) {
+        self.inspected_id = None;
+        self.inspected_file = None;
+        self.pending_inspector_nav = None;
+    }
+
+    fn open_inspected_target(&mut self, target: InspectedTarget) {
+        self.inspected_id = Some(target.clone());
+        self.right_sidebar_open = true;
+        self.pending_inspector_nav = None;
+        self.load_inspected_file_for_target(&target);
+    }
+
+    fn switch_active_project_state(&mut self, idx: usize) {
+        if idx >= self.projects.len() {
+            return;
+        }
+        if self.active_project_idx != idx {
+            self.inventory_folder_filter = None;
+            self.clear_inspector();
+        }
+        self.active_project_idx = idx;
+        if let Some(p) = self.projects.get_mut(idx) {
+            p.refresh_disk_sync_cache();
+        }
+        self.refresh_project_inventory(idx);
+        self.sync_project_budget_input();
+    }
+
+    fn create_project_from_draft(&mut self) {
+        if let Some(raw_primary) = self.draft_folders.first().cloned() {
+            let primary = config::expand_tilde(raw_primary.trim())
+                .to_string_lossy()
+                .into_owned();
+            let name = Path::new(&primary)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("new-project")
+                .to_string();
+            let mut entry = ProjectEntry::new(&name, primary, false);
+            entry.injection_mode = self.default_mode;
+            entry.target_platform = self.default_platform;
+            entry.member_folders = self
+                .draft_folders
+                .iter()
+                .skip(1)
+                .map(|f| {
+                    config::expand_tilde(f.trim())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            entry.budget_limit = self
+                .budget_limit_input
+                .trim()
+                .parse::<usize>()
+                .map(|n| n.max(500))
+                .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+            self.projects.push(entry);
+            self.active_project_idx = self.projects.len() - 1;
+            self.expanded_sidebar_projects
+                .insert(self.active_project_idx);
+            self.sync_project_budget_input();
+            self.inventory_folder_filter = None;
+            self.clear_inspector();
+            self.refresh_active_project_inventory();
+            self.view = MainView::ProjectOverview;
+            self.status_message = format!("Created project '{name}'");
+            self.persist();
+        }
+        self.overlay = OverlayModal::None;
+    }
+
+    fn execute_pending_nav(&mut self, nav: PendingInspectorNav) {
+        match nav {
+            PendingInspectorNav::InspectTarget(target) => {
+                self.open_inspected_target(target);
+            }
+            PendingInspectorNav::OpenProjectItem {
+                project_idx,
+                target,
+            } => {
+                self.switch_active_project_state(project_idx);
+                self.expanded_sidebar_projects.insert(project_idx);
+                self.open_inspected_target(target);
+                self.persist();
+            }
+            PendingInspectorNav::BackToRightHome => {
+                self.clear_inspector();
+                self.right_sidebar_open = true;
+            }
+            PendingInspectorNav::CloseInspector => {
+                self.clear_inspector();
+            }
+            PendingInspectorNav::CloseRightSidebar => {
+                self.pending_inspector_nav = None;
+                self.right_sidebar_open = false;
+                self.persist();
+            }
+            PendingInspectorNav::SelectProject(idx) => {
+                if idx < self.projects.len() {
+                    self.switch_active_project_state(idx);
+                    self.clear_inspector();
+                    self.expanded_sidebar_projects.insert(idx);
+                    self.navigate_to(MainView::ProjectOverview);
+                    self.persist();
+                }
+            }
+            PendingInspectorNav::SetActiveProject(idx) => {
+                if idx < self.projects.len() {
+                    self.switch_active_project_state(idx);
+                    self.clear_inspector();
+                    self.persist();
+                }
+            }
+            PendingInspectorNav::QuickAddToProject(idx) => {
+                if idx < self.projects.len() {
+                    self.switch_active_project_state(idx);
+                    self.clear_inspector();
+                    self.navigate_to(MainView::PluginsCatalog);
+                    self.persist();
+                }
+            }
+            PendingInspectorNav::OpenProjectSub(idx, sub) => {
+                if idx < self.projects.len() {
+                    self.switch_active_project_state(idx);
+                    self.clear_inspector();
+                    self.navigate_to(sub);
+                    if sub == MainView::DiffAndSync {
+                        self.run_injection(true);
+                    }
+                    self.persist();
+                }
+            }
+            PendingInspectorNav::OpenProjectSettings(idx) => {
+                if idx < self.projects.len() {
+                    self.switch_active_project_state(idx);
+                    self.clear_inspector();
+                    self.overlay = OverlayModal::Settings(SettingsSection::Project(idx));
+                    self.persist();
+                }
+            }
+            PendingInspectorNav::ConfirmCreateProject => {
+                self.create_project_from_draft();
+            }
+            PendingInspectorNav::ConfirmDeleteProject(idx) => {
+                self.delete_project_at(idx);
+            }
+        }
+    }
+
+    fn delete_project_at(&mut self, idx: usize) {
+        if idx < self.projects.len() {
+            let removed = self.projects.remove(idx);
+            self.expanded_sidebar_projects = self
+                .expanded_sidebar_projects
+                .iter()
+                .filter_map(|&i| {
+                    if i == idx {
+                        None
+                    } else if i > idx {
+                        Some(i - 1)
+                    } else {
+                        Some(i)
+                    }
+                })
+                .collect();
+            self.expanded_sidebar_more = self
+                .expanded_sidebar_more
+                .iter()
+                .filter_map(|&i| {
+                    if i == idx {
+                        None
+                    } else if i > idx {
+                        Some(i - 1)
+                    } else {
+                        Some(i)
+                    }
+                })
+                .collect();
+            if self.active_project_idx >= self.projects.len() && !self.projects.is_empty() {
+                self.active_project_idx = self.projects.len() - 1;
+            }
+            if self.projects.is_empty() {
+                self.active_project_idx = 0;
+                self.view = MainView::PluginsCatalog;
+            } else {
+                if let Some(p) = self.active_project_mut() {
+                    p.refresh_disk_sync_cache();
+                }
+                self.refresh_active_project_inventory();
+            }
+            self.inventory_folder_filter = None;
+            self.sync_project_budget_input();
+            self.clear_inspector();
+            self.status_message = format!(
+                "Removed '{}' from Cockpit (disk files untouched)",
+                removed.name
+            );
+        }
+        self.overlay = OverlayModal::None;
+        self.persist();
+    }
+
+    fn is_inside_git_cache(&self, canon_path: &Path) -> bool {
+        if let Some(cache_root) = &self.cache_root
+            && let Ok(canon_cache) = fs::canonicalize(cache_root)
+            && canon_path.starts_with(&canon_cache)
+        {
+            return true;
+        }
+        if let Ok(xdg_cache) = xdg_sources_cache_dir()
+            && let Ok(canon_xdg) = fs::canonicalize(&xdg_cache)
+            && canon_path.starts_with(&canon_xdg)
+        {
+            return true;
+        }
+        for src in &self.sources {
+            if src.provider == ProviderKind::Git
+                && let Some(root) = self.source_roots.get(&src.id)
+                && let Ok(canon_root) = fs::canonicalize(root)
+                && canon_path.starts_with(&canon_root)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn authorize_file_edit(&self, path: &Path) -> (bool, Option<String>) {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(m) => m,
+            Err(err) => {
+                return (
+                    false,
+                    Some(format!("Unable to inspect file metadata: {err}")),
+                );
+            }
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return (
+                false,
+                Some(String::from(
+                    "Symlinked or non-regular files cannot be edited in Cockpit",
+                )),
+            );
+        }
+        let canon_path = match fs::canonicalize(path) {
+            Ok(p) => p,
+            Err(err) => {
+                return (
+                    false,
+                    Some(format!("Unable to resolve canonical file path: {err}")),
+                );
+            }
+        };
+
+        if self.is_inside_git_cache(&canon_path) {
+            return (
+                false,
+                Some(String::from(
+                    "Upstream Git cache is read-only — Stage to Project or Detach/Fork to edit",
+                )),
+            );
+        }
+
+        if !self.allow_sidebar_file_edits {
+            return (
+                false,
+                Some(String::from("Editing disabled in Settings → Permissions")),
+            );
+        }
+
+        if let Some(project) = self.active_project() {
+            let primary = config::expand_tilde(project.primary_folder.trim());
+            if let Ok(canon_primary) = fs::canonicalize(&primary)
+                && canon_path.starts_with(&canon_primary)
+            {
+                return (true, None);
+            }
+            for m in &project.member_folders {
+                let member = config::expand_tilde(m.trim());
+                if let Ok(canon_member) = fs::canonicalize(&member)
+                    && canon_path.starts_with(&canon_member)
+                {
+                    return (true, None);
+                }
+            }
+        }
+
+        if let Some(standalone_dir) = self.standalone_skills_dir()
+            && let Ok(canon_standalone) = fs::canonicalize(&standalone_dir)
+            && canon_path.starts_with(&canon_standalone)
+        {
+            return (true, None);
+        }
+
+        (
+            false,
+            Some(String::from(
+                "Catalog source preview is read-only — Stage or Detach to edit locally",
+            )),
+        )
+    }
+
+    pub fn load_inspected_file_for_target(&mut self, target: &InspectedTarget) {
+        let resolved: Option<(PathBuf, String, String)> = match target {
+            InspectedTarget::Catalog(key) => {
+                if let Some((src, root, _, comp)) = self.resolve_component(key) {
+                    let raw = root.join(&comp.relative_path);
+                    let file_path = if raw.is_dir() && raw.join("SKILL.md").exists() {
+                        raw.join("SKILL.md")
+                    } else {
+                        raw
+                    };
+                    Some((
+                        file_path,
+                        comp.relative_path.to_string_lossy().into_owned(),
+                        format!("Catalog · {}", src.id),
+                    ))
+                } else {
+                    None
+                }
+            }
+            InspectedTarget::Inventory {
+                folder_root,
+                relative_path,
+            } => {
+                let raw = folder_root.join(relative_path);
+                let file_path = if raw.is_dir() && raw.join("SKILL.md").exists() {
+                    raw.join("SKILL.md")
+                } else {
+                    raw
+                };
+                let source_label = self
+                    .active_project()
+                    .and_then(|p| {
+                        p.cached_inventory
+                            .components
+                            .iter()
+                            .find(|c| {
+                                &c.folder_root == folder_root && &c.relative_path == relative_path
+                            })
+                            .map(|c| folder_attribution_label(&c.folder_role))
+                    })
+                    .unwrap_or_else(|| String::from("Project Disk"));
+                Some((file_path, relative_path.clone(), source_label))
+            }
+            InspectedTarget::FilePath(path) => {
+                let file_path = if path.is_dir() && path.join("SKILL.md").exists() {
+                    path.join("SKILL.md")
+                } else {
+                    path.clone()
+                };
+                let display = self
+                    .active_project()
+                    .and_then(|p| {
+                        let primary = config::expand_tilde(p.primary_folder.trim());
+                        file_path
+                            .strip_prefix(&primary)
+                            .ok()
+                            .map(|rel| rel.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| file_path.display().to_string());
+                let source_label = if self
+                    .standalone_skills_dir()
+                    .is_some_and(|dir| file_path.starts_with(&dir))
+                {
+                    String::from("Detached Standalone")
+                } else {
+                    String::from("Workspace File")
+                };
+                Some((file_path, display, source_label))
+            }
+        };
+
+        let Some((path, display_path, source_label)) = resolved else {
+            self.inspected_file = None;
+            return;
+        };
+
+        self.inspected_file =
+            Some(self.read_inspected_file_state(path, display_path, source_label));
+    }
+
+    fn read_inspected_file_state(
+        &self,
+        path: PathBuf,
+        display_path: String,
+        source_label: String,
+    ) -> InspectedFileState {
+        let make_unavailable = |reason: String| InspectedFileState {
+            path: path.clone(),
+            display_path: display_path.clone(),
+            source_label: source_label.clone(),
+            editable: false,
+            read_only_reason: Some(reason),
+            content: text_editor::Content::new(),
+            original_hash: String::new(),
+            dirty: false,
+            external_conflict: false,
+            edit_mode: false,
+            validation_error: None,
+            is_skill_md: false,
+            line_count: 0,
+            token_count: 0,
+        };
+
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(err) => {
+                return make_unavailable(format!("File preview unavailable: {err}"));
+            }
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return make_unavailable(String::from(
+                "Symlinked or non-regular files cannot be edited in Cockpit",
+            ));
+        }
+        if meta.len() > MAX_INSPECTED_FILE_BYTES {
+            return make_unavailable(String::from(
+                "File exceeds 512 KiB preview limit or is binary",
+            ));
+        }
+
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(err) => {
+                return make_unavailable(format!("Failed reading file: {err}"));
+            }
+        };
+        let Ok(text) = String::from_utf8(bytes.clone()) else {
+            return make_unavailable(String::from(
+                "File exceeds 512 KiB preview limit or is binary",
+            ));
+        };
+
+        let (editable, read_only_reason) = self.authorize_file_edit(&path);
+        let original_hash = sha256_hex(&bytes);
+        let is_skill_md = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("SKILL.md"));
+        let line_count = text.lines().count();
+        let token_count = compute_inspected_tokens(&text, is_skill_md);
+        let validation_error = if is_skill_md && self.validate_skill_on_save {
+            parse_skill_markdown(&text).err().map(|e| e.to_string())
+        } else {
+            None
+        };
+
+        InspectedFileState {
+            path,
+            display_path,
+            source_label,
+            editable,
+            read_only_reason,
+            content: text_editor::Content::with_text(&text),
+            original_hash,
+            dirty: false,
+            external_conflict: false,
+            edit_mode: false,
+            validation_error,
+            is_skill_md,
+            line_count,
+            token_count,
+        }
+    }
+
+    pub fn save_inspected_file(&mut self, force_overwrite: bool) -> bool {
+        let Some((path, text, original_hash, is_skill_md, display_path)) =
+            self.inspected_file.as_ref().map(|f| {
+                (
+                    f.path.clone(),
+                    f.content.text(),
+                    f.original_hash.clone(),
+                    f.is_skill_md,
+                    f.display_path.clone(),
+                )
+            })
+        else {
+            return false;
+        };
+
+        let (editable, reason) = self.authorize_file_edit(&path);
+        if !editable {
+            let msg = reason.unwrap_or_else(|| String::from("File is read-only"));
+            if let Some(f) = self.inspected_file.as_mut() {
+                f.editable = false;
+                f.read_only_reason = Some(msg.clone());
+                f.edit_mode = false;
+            }
+            self.set_status(msg, true);
+            return false;
+        }
+
+        if is_skill_md
+            && self.validate_skill_on_save
+            && let Err(err) = parse_skill_markdown(&text)
+        {
+            let err_str = err.to_string();
+            if let Some(f) = self.inspected_file.as_mut() {
+                f.validation_error = Some(err_str.clone());
+            }
+            self.set_status(format!("Frontmatter validation failed: {err_str}"), true);
+            return false;
+        }
+
+        match fs::read(&path) {
+            Ok(disk_bytes) => {
+                let disk_hash = sha256_hex(&disk_bytes);
+                if disk_hash != original_hash && !force_overwrite {
+                    if let Some(f) = self.inspected_file.as_mut() {
+                        f.external_conflict = true;
+                    }
+                    self.set_status(
+                        "File changed on disk since opened — reload or overwrite external change.",
+                        true,
+                    );
+                    return false;
+                }
+            }
+            Err(err) => {
+                self.set_status(format!("Unable to verify file on disk: {err}"), true);
+                return false;
+            }
+        }
+
+        let tmp_name = format!(
+            "{}.{}.tmp",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| String::from("cockpit-edit")),
+            std::process::id()
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        if let Err(err) = fs::write(&tmp_path, text.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            self.set_status(format!("Failed writing temp file: {err}"), true);
+            return false;
+        }
+        if let Err(err) = fs::rename(&tmp_path, &path) {
+            let _ = fs::remove_file(&tmp_path);
+            self.set_status(format!("Failed saving file atomically: {err}"), true);
+            return false;
+        }
+
+        let new_hash = sha256_hex(text.as_bytes());
+        if let Some(f) = self.inspected_file.as_mut() {
+            f.original_hash = new_hash;
+            f.dirty = false;
+            f.external_conflict = false;
+            f.validation_error = None;
+            f.line_count = text.lines().count();
+            f.token_count = compute_inspected_tokens(&text, is_skill_md);
+        }
+
+        if let Some(p) = self.active_project_mut() {
+            p.refresh_disk_sync_cache();
+        }
+        self.refresh_active_project_inventory();
+        self.set_status(format!("Saved {display_path}"), false);
+        true
+    }
+
+    pub fn right_search_results(&self) -> Vec<RightSearchResult> {
+        let q = self.right_search_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut results = Vec::new();
+        let mut seen = BTreeSet::new();
+
+        if let Some(project) = self.active_project() {
+            for entry in &project.cached_inventory.components {
+                if entry.id.to_ascii_lowercase().contains(&q)
+                    || entry.relative_path.to_ascii_lowercase().contains(&q)
+                {
+                    let dedup = format!(
+                        "inv::{}::{}",
+                        entry.folder_root.display(),
+                        entry.relative_path
+                    );
+                    if seen.insert(dedup) {
+                        results.push(RightSearchResult {
+                            label: entry.id.clone(),
+                            subtitle: entry.relative_path.clone(),
+                            badge: String::from("Project"),
+                            target: InspectedTarget::Inventory {
+                                folder_root: entry.folder_root.clone(),
+                                relative_path: entry.relative_path.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+        }
+
+        for rec in &self.standalone_skills {
+            if let Some(local) = &rec.local_path
+                && (rec.id.to_ascii_lowercase().contains(&q)
+                    || local.to_ascii_lowercase().contains(&q))
+            {
+                let p = PathBuf::from(local);
+                let dedup = format!("file::{}", p.display());
+                if seen.insert(dedup) {
+                    results.push(RightSearchResult {
+                        label: rec.id.clone(),
+                        subtitle: local.clone(),
+                        badge: String::from("Detached"),
+                        target: InspectedTarget::FilePath(p),
+                    });
+                }
+            }
+        }
+
+        for (src_id, idx) in &self.source_indices {
+            for comp in &idx.components {
+                if comp.id.to_ascii_lowercase().contains(&q)
+                    || comp
+                        .relative_path
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .contains(&q)
+                    || comp.description.to_ascii_lowercase().contains(&q)
+                {
+                    let key = make_selection_key(src_id, &comp.id);
+                    let dedup = format!("cat::{key}");
+                    if seen.insert(dedup) {
+                        results.push(RightSearchResult {
+                            label: comp.id.clone(),
+                            subtitle: format!(
+                                "{src_id} · {}",
+                                comp.relative_path.to_string_lossy()
+                            ),
+                            badge: String::from("Catalog"),
+                            target: InspectedTarget::Catalog(key),
+                        });
+                    }
+                }
+                if results.len() >= 12 {
+                    break;
+                }
+            }
+            if results.len() >= 12 {
+                break;
+            }
+        }
+
+        results.truncate(12);
+        results
+    }
+
+    fn is_authorized_right_search_path(&self, path: &Path) -> bool {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        let target_path = if meta.is_dir() {
+            let skill_md = path.join("SKILL.md");
+            let Ok(skill_meta) = fs::symlink_metadata(&skill_md) else {
+                return false;
+            };
+            if skill_meta.file_type().is_symlink() || !skill_meta.is_file() {
+                return false;
+            }
+            skill_md
+        } else if meta.is_file() {
+            path.to_path_buf()
+        } else {
+            return false;
+        };
+
+        let Ok(canon_path) = fs::canonicalize(&target_path) else {
+            return false;
+        };
+        if self.is_inside_git_cache(&canon_path) {
+            return false;
+        }
+
+        if let Some(project) = self.active_project() {
+            let primary = config::expand_tilde(project.primary_folder.trim());
+            if let Ok(canon_primary) = fs::canonicalize(&primary)
+                && canon_path.starts_with(&canon_primary)
+            {
+                return true;
+            }
+            for m in &project.member_folders {
+                let member = config::expand_tilde(m.trim());
+                if let Ok(canon_member) = fs::canonicalize(&member)
+                    && canon_path.starts_with(&canon_member)
+                {
+                    return true;
+                }
+            }
+        }
+
+        if let Some(standalone_dir) = self.standalone_skills_dir()
+            && let Ok(canon_standalone) = fs::canonicalize(&standalone_dir)
+            && canon_path.starts_with(&canon_standalone)
+        {
+            return true;
+        }
+
+        false
+    }
+
+    fn resolve_right_search_target(&self) -> Option<InspectedTarget> {
+        let raw = self.right_search_query.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let raw_path = Path::new(raw);
+        if raw_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+        {
+            return None;
+        }
+        let expanded = config::expand_tilde(raw);
+        if expanded.is_absolute() {
+            if !expanded
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+                && self.is_authorized_right_search_path(&expanded)
+            {
+                return Some(InspectedTarget::FilePath(expanded));
+            }
+            return None;
+        }
+        if let Some(project) = self.active_project() {
+            let primary = config::expand_tilde(project.primary_folder.trim());
+            let candidate = primary.join(raw_path);
+            if has_no_symlink_components(&primary, raw_path)
+                && self.is_authorized_right_search_path(&candidate)
+            {
+                return Some(InspectedTarget::FilePath(candidate));
+            }
+            for m in &project.member_folders {
+                let member_root = config::expand_tilde(m.trim());
+                let member = member_root.join(raw_path);
+                if has_no_symlink_components(&member_root, raw_path)
+                    && self.is_authorized_right_search_path(&member)
+                {
+                    return Some(InspectedTarget::FilePath(member));
+                }
+            }
+        }
+        if let Some(standalone) = self.standalone_skills_dir() {
+            let candidate = standalone.join(raw_path);
+            if has_no_symlink_components(&standalone, raw_path)
+                && self.is_authorized_right_search_path(&candidate)
+            {
+                return Some(InspectedTarget::FilePath(candidate));
+            }
+        }
+        self.right_search_results()
+            .into_iter()
+            .next()
+            .map(|r| r.target)
     }
 
     fn navigate_to(&mut self, next: MainView) {
@@ -1994,6 +2981,9 @@ impl Cockpit {
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenDiffView => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
                 self.navigate_to(MainView::DiffAndSync);
                 if self
                     .active_project()
@@ -2016,55 +3006,48 @@ impl Cockpit {
             }
             Message::SelectProject(idx) => {
                 if idx < self.projects.len() {
-                    if self.active_project_idx != idx {
-                        self.inventory_folder_filter = None;
+                    if self.active_project_idx != idx
+                        && self.guard_dirty_editor(PendingInspectorNav::SelectProject(idx))
+                    {
+                        return Task::none();
                     }
-                    self.active_project_idx = idx;
-                    if let Some(p) = self.projects.get_mut(idx) {
-                        p.refresh_disk_sync_cache();
-                    }
-                    self.refresh_project_inventory(idx);
+                    self.switch_active_project_state(idx);
+                    self.expanded_sidebar_projects.insert(idx);
                     self.navigate_to(MainView::ProjectOverview);
                     self.persist();
                 }
             }
             Message::SetActiveProject(idx) => {
                 if idx < self.projects.len() {
-                    if self.active_project_idx != idx {
-                        self.inventory_folder_filter = None;
+                    if self.active_project_idx != idx
+                        && self.guard_dirty_editor(PendingInspectorNav::SetActiveProject(idx))
+                    {
+                        return Task::none();
                     }
-                    self.active_project_idx = idx;
-                    if let Some(p) = self.projects.get_mut(idx) {
-                        p.refresh_disk_sync_cache();
-                    }
-                    self.refresh_project_inventory(idx);
+                    self.switch_active_project_state(idx);
                     self.persist();
                 }
             }
             Message::QuickAddToProject(idx) => {
                 if idx < self.projects.len() {
-                    if self.active_project_idx != idx {
-                        self.inventory_folder_filter = None;
+                    if self.active_project_idx != idx
+                        && self.guard_dirty_editor(PendingInspectorNav::QuickAddToProject(idx))
+                    {
+                        return Task::none();
                     }
-                    self.active_project_idx = idx;
-                    if let Some(p) = self.projects.get_mut(idx) {
-                        p.refresh_disk_sync_cache();
-                    }
-                    self.refresh_project_inventory(idx);
+                    self.switch_active_project_state(idx);
                     self.navigate_to(MainView::PluginsCatalog);
                     self.persist();
                 }
             }
             Message::OpenProjectSub(idx, sub) => {
                 if idx < self.projects.len() {
-                    if self.active_project_idx != idx {
-                        self.inventory_folder_filter = None;
+                    if self.active_project_idx != idx
+                        && self.guard_dirty_editor(PendingInspectorNav::OpenProjectSub(idx, sub))
+                    {
+                        return Task::none();
                     }
-                    self.active_project_idx = idx;
-                    if let Some(p) = self.projects.get_mut(idx) {
-                        p.refresh_disk_sync_cache();
-                    }
-                    self.refresh_project_inventory(idx);
+                    self.switch_active_project_state(idx);
                     self.navigate_to(sub);
                     if sub == MainView::DiffAndSync {
                         self.run_injection(true);
@@ -2076,6 +3059,59 @@ impl Cockpit {
                 self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.persist();
             }
+            Message::ToggleRightSidebar => {
+                if self.right_sidebar_open {
+                    if self.guard_dirty_editor(PendingInspectorNav::CloseRightSidebar) {
+                        return Task::none();
+                    }
+                    self.right_sidebar_open = false;
+                } else {
+                    self.right_sidebar_open = true;
+                }
+                self.persist();
+            }
+            Message::ToggleRightSidebarExpanded => {
+                self.right_sidebar_expanded = !self.right_sidebar_expanded;
+                self.right_sidebar_open = true;
+                self.persist();
+            }
+            Message::ToggleSidebarFilter => {
+                self.sidebar_filter_open = !self.sidebar_filter_open;
+                if self.sidebar_filter_open {
+                    return operation::focus(Id::new(SIDEBAR_FILTER_ID));
+                }
+                self.sidebar_filter_query.clear();
+            }
+            Message::SidebarFilterChanged(q) => {
+                self.sidebar_filter_query = q;
+            }
+            Message::ToggleProjectExpand(idx) => {
+                if !self.expanded_sidebar_projects.remove(&idx) {
+                    self.expanded_sidebar_projects.insert(idx);
+                }
+            }
+            Message::ToggleProjectShowMore(idx) => {
+                if !self.expanded_sidebar_more.remove(&idx) {
+                    self.expanded_sidebar_more.insert(idx);
+                }
+            }
+            Message::OpenProjectSidebarItem {
+                project_idx,
+                target,
+            } => {
+                if project_idx < self.projects.len() {
+                    if self.guard_dirty_editor(PendingInspectorNav::OpenProjectItem {
+                        project_idx,
+                        target: target.clone(),
+                    }) {
+                        return Task::none();
+                    }
+                    self.switch_active_project_state(project_idx);
+                    self.expanded_sidebar_projects.insert(project_idx);
+                    self.open_inspected_target(target);
+                    self.persist();
+                }
+            }
             Message::TogglePinnedSection => self.pinned_expanded = !self.pinned_expanded,
             Message::ToggleProjectsSection => self.projects_expanded = !self.projects_expanded,
             Message::ToggleSourcesSection => self.sources_expanded = !self.sources_expanded,
@@ -2083,13 +3119,18 @@ impl Cockpit {
             Message::OpenProjectContextMenu(idx) => {
                 self.overlay = OverlayModal::ProjectContextMenu(idx);
             }
+            Message::OpenWorkspaceMenu => {
+                self.overlay = OverlayModal::WorkspaceMenu;
+            }
             Message::TogglePinProject(idx) => {
                 if let Some(p) = self.projects.get_mut(idx) {
                     p.pinned = !p.pinned;
                     let state = if p.pinned { "Pinned" } else { "Unpinned" };
                     self.status_message = format!("{state} project '{}'", p.name);
                 }
-                self.overlay = OverlayModal::None;
+                if matches!(self.overlay, OverlayModal::ProjectContextMenu(_)) {
+                    self.overlay = OverlayModal::None;
+                }
                 self.persist();
             }
             Message::CopyProjectName(idx) => {
@@ -2118,37 +3159,28 @@ impl Cockpit {
             }
             Message::ConfirmDeleteProject(idx) => {
                 if idx < self.projects.len() {
-                    let removed = self.projects.remove(idx);
-                    if self.active_project_idx >= self.projects.len() && !self.projects.is_empty() {
-                        self.active_project_idx = self.projects.len() - 1;
+                    if self.guard_dirty_editor(PendingInspectorNav::ConfirmDeleteProject(idx)) {
+                        self.overlay = OverlayModal::None;
+                        return Task::none();
                     }
-                    if self.projects.is_empty() {
-                        self.active_project_idx = 0;
-                        self.view = MainView::PluginsCatalog;
-                    } else {
-                        self.refresh_active_project_inventory();
-                    }
-                    self.inventory_folder_filter = None;
-                    self.status_message = format!(
-                        "Removed '{}' from Cockpit (disk files untouched)",
-                        removed.name
-                    );
+                    self.delete_project_at(idx);
                 }
-                self.overlay = OverlayModal::None;
-                self.persist();
             }
             Message::CloseOverlay => self.overlay = OverlayModal::None,
             Message::DismissTop => {
                 if self.overlay != OverlayModal::None {
                     self.overlay = OverlayModal::None;
-                } else if self.inspected_id.is_some() {
-                    self.inspected_id = None;
+                } else if self.inspected_id.is_some()
+                    && !self.guard_dirty_editor(PendingInspectorNav::CloseInspector)
+                {
+                    self.clear_inspector();
                 }
             }
             Message::ToggleSettings => {
                 if matches!(self.overlay, OverlayModal::Settings(_)) {
                     self.overlay = OverlayModal::None;
                 } else {
+                    self.sync_project_budget_input();
                     self.overlay = OverlayModal::Settings(SettingsSection::General);
                 }
             }
@@ -2170,9 +3202,16 @@ impl Cockpit {
                 if let SettingsSection::Project(idx) = sec
                     && idx < self.projects.len()
                 {
-                    self.active_project_idx = idx;
+                    if idx != self.active_project_idx
+                        && self.guard_dirty_editor(PendingInspectorNav::OpenProjectSettings(idx))
+                    {
+                        self.overlay = OverlayModal::None;
+                        return Task::none();
+                    }
+                    self.switch_active_project_state(idx);
                     self.persist();
                 }
+                self.sync_project_budget_input();
                 self.overlay = OverlayModal::Settings(sec);
             }
             Message::OpenCreateProject => {
@@ -2226,43 +3265,13 @@ impl Cockpit {
                 }
             }
             Message::ConfirmCreateProject => {
-                if let Some(raw_primary) = self.draft_folders.first().cloned() {
-                    let primary = config::expand_tilde(raw_primary.trim())
-                        .to_string_lossy()
-                        .into_owned();
-                    let name = Path::new(&primary)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("new-project")
-                        .to_string();
-                    let mut entry = ProjectEntry::new(&name, primary, false);
-                    entry.injection_mode = self.default_mode;
-                    entry.member_folders = self
-                        .draft_folders
-                        .iter()
-                        .skip(1)
-                        .map(|f| {
-                            config::expand_tilde(f.trim())
-                                .to_string_lossy()
-                                .into_owned()
-                        })
-                        .collect();
-                    entry.budget_limit = self
-                        .budget_limit_input
-                        .trim()
-                        .parse::<usize>()
-                        .map(|n| n.max(500))
-                        .unwrap_or(DEFAULT_CONTEXT_LIMIT);
-                    self.projects.push(entry);
-                    self.active_project_idx = self.projects.len() - 1;
-                    self.inventory_folder_filter = None;
-                    self.refresh_active_project_inventory();
-                    self.view = MainView::ProjectOverview;
-                    self.status_message = format!("Created project '{name}'");
-                    self.persist();
+                if !self.draft_folders.is_empty()
+                    && self.guard_dirty_editor(PendingInspectorNav::ConfirmCreateProject)
+                {
+                    self.overlay = OverlayModal::None;
+                    return Task::none();
                 }
-                self.overlay = OverlayModal::None;
+                self.create_project_from_draft();
             }
             Message::SearchChanged(v) => self.search_query = v,
             Message::ToggleCatalogFilter => {
@@ -2302,6 +3311,9 @@ impl Cockpit {
                 self.persist();
             }
             Message::ReloadSource => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
                 self.sync_local_source_path();
                 self.persist();
                 let sources = self.sources.clone();
@@ -2450,16 +3462,149 @@ impl Cockpit {
                 }
             }
             Message::InspectComponent(id) => {
-                self.inspected_id = Some(InspectedTarget::Catalog(id));
+                let target = InspectedTarget::Catalog(id);
+                if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone())) {
+                    self.open_inspected_target(target);
+                }
             }
             Message::InspectInventory {
                 folder_root,
                 relative_path,
             } => {
-                self.inspected_id = Some(InspectedTarget::Inventory {
+                let target = InspectedTarget::Inventory {
                     folder_root,
                     relative_path,
+                };
+                if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone())) {
+                    self.open_inspected_target(target);
+                }
+            }
+            Message::InspectFilePath(path) => {
+                let target = InspectedTarget::FilePath(path);
+                if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone())) {
+                    self.open_inspected_target(target);
+                }
+            }
+            Message::RightSearchChanged(q) => {
+                self.right_search_query = q;
+            }
+            Message::SubmitRightSearch => {
+                if let Some(target) = self.resolve_right_search_target() {
+                    if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone()))
+                    {
+                        self.open_inspected_target(target);
+                    }
+                } else if !self.right_search_query.trim().is_empty() {
+                    self.set_status(
+                        format!(
+                            "No matching file or component for '{}'",
+                            self.right_search_query.trim()
+                        ),
+                        false,
+                    );
+                }
+            }
+            Message::BackToRightHome => {
+                if !self.guard_dirty_editor(PendingInspectorNav::BackToRightHome) {
+                    self.clear_inspector();
+                    self.right_sidebar_open = true;
+                }
+            }
+            Message::PickOpenFileNative => {
+                if self.busy_task.is_some() {
+                    return Task::none();
+                }
+                self.busy_task = Some(String::from("Opening file picker..."));
+                self.set_status("Opening native file picker...", false);
+                return spawn_blocking_task(pick_file_native, |opt| {
+                    Message::OpenFilePicked(opt.flatten())
                 });
+            }
+            Message::OpenFilePicked(picked) => {
+                self.busy_task = None;
+                if let Some(raw) = picked {
+                    let path = config::expand_tilde(raw.trim());
+                    let target = InspectedTarget::FilePath(path);
+                    if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone()))
+                    {
+                        self.open_inspected_target(target);
+                    }
+                } else {
+                    self.set_status(
+                        "No file selected — type a path in the right sidebar search bar.",
+                        false,
+                    );
+                }
+            }
+            Message::ToggleEditMode => {
+                if let Some(f) = self.inspected_file.as_mut() {
+                    if f.editable {
+                        f.edit_mode = !f.edit_mode;
+                    } else if let Some(reason) = &f.read_only_reason {
+                        let msg = reason.clone();
+                        self.set_status(msg, false);
+                    }
+                }
+            }
+            Message::EditorAction(action) => {
+                let validate = self.validate_skill_on_save;
+                if let Some(f) = self.inspected_file.as_mut()
+                    && f.editable
+                {
+                    f.content.perform(action);
+                    let text = f.content.text();
+                    let cur_hash = sha256_hex(text.as_bytes());
+                    f.dirty = cur_hash != f.original_hash;
+                    f.line_count = text.lines().count();
+                    f.token_count = compute_inspected_tokens(&text, f.is_skill_md);
+                    f.validation_error = if f.is_skill_md && validate {
+                        parse_skill_markdown(&text).err().map(|e| e.to_string())
+                    } else {
+                        None
+                    };
+                }
+            }
+            Message::SaveInspectedFile => {
+                self.save_inspected_file(false);
+            }
+            Message::OverwriteExternalChange => {
+                self.save_inspected_file(true);
+            }
+            Message::ReloadInspectedFileFromDisk | Message::RevertInspectedFile => {
+                if let Some(target) = self.inspected_id.clone() {
+                    self.load_inspected_file_for_target(&target);
+                    self.pending_inspector_nav = None;
+                    if let Some(p) = self.active_project_mut() {
+                        p.refresh_disk_sync_cache();
+                    }
+                    self.refresh_active_project_inventory();
+                    self.set_status("Reloaded file from disk", false);
+                }
+            }
+            Message::ConfirmPendingSaveAndContinue => {
+                if self.save_inspected_file(false)
+                    && let Some(nav) = self.pending_inspector_nav.take()
+                {
+                    self.execute_pending_nav(nav);
+                }
+            }
+            Message::ConfirmPendingDiscardAndContinue => {
+                if let Some(nav) = self.pending_inspector_nav.take() {
+                    if let Some(f) = self.inspected_file.as_mut() {
+                        f.dirty = false;
+                    }
+                    if matches!(nav, PendingInspectorNav::CloseRightSidebar) {
+                        if let Some(target) = self.inspected_id.clone() {
+                            self.load_inspected_file_for_target(&target);
+                        } else {
+                            self.inspected_file = None;
+                        }
+                    }
+                    self.execute_pending_nav(nav);
+                }
+            }
+            Message::CancelPendingNav => {
+                self.pending_inspector_nav = None;
             }
             Message::OpenContainingFolder(path) => {
                 let target_dir = if path.is_file() {
@@ -2479,7 +3624,11 @@ impl Cockpit {
                     );
                 }
             }
-            Message::CloseInspector => self.inspected_id = None,
+            Message::CloseInspector => {
+                if !self.guard_dirty_editor(PendingInspectorNav::CloseInspector) {
+                    self.clear_inspector();
+                }
+            }
             Message::CopyComponentId(id) => {
                 if copy_to_clipboard(&id) {
                     self.status_message = format!("Copied component ID '{id}'");
@@ -2657,8 +3806,18 @@ impl Cockpit {
                     Some(cat)
                 };
             }
-            Message::ComputeDryRun => self.run_injection(true),
-            Message::ApplySync => self.run_injection(false),
+            Message::ComputeDryRun => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
+                self.run_injection(true);
+            }
+            Message::ApplySync => {
+                if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
+                    self.overlay = OverlayModal::None;
+                }
+                self.run_injection(false);
+            }
             Message::SettingsSearchChanged(v) => self.settings_search = v,
             Message::SetDefaultMode(m) => {
                 self.default_mode = m;
@@ -2683,7 +3842,97 @@ impl Cockpit {
                 {
                     p.budget_limit = limit.max(500);
                 }
+                self.sync_project_budget_input();
                 self.persist();
+            }
+            Message::SetDefaultPlatform(p) => {
+                self.default_platform = p;
+                self.persist();
+            }
+            Message::ToggleRightSidebarDefault => {
+                self.right_sidebar_open = !self.right_sidebar_open;
+                self.persist();
+            }
+            Message::ToggleRightSidebarExpandedDefault => {
+                self.right_sidebar_expanded = !self.right_sidebar_expanded;
+                self.persist();
+            }
+            Message::ToggleValidateSkillOnSave => {
+                self.validate_skill_on_save = !self.validate_skill_on_save;
+                if let Some(f) = self.inspected_file.as_mut() {
+                    if f.is_skill_md && self.validate_skill_on_save {
+                        let text = f.content.text();
+                        f.validation_error =
+                            parse_skill_markdown(&text).err().map(|e| e.to_string());
+                    } else {
+                        f.validation_error = None;
+                    }
+                }
+                self.persist();
+            }
+            Message::ToggleAllowSidebarFileEdits => {
+                self.allow_sidebar_file_edits = !self.allow_sidebar_file_edits;
+                if let Some(path) = self.inspected_file.as_ref().map(|f| f.path.clone()) {
+                    let (editable, reason) = self.authorize_file_edit(&path);
+                    if let Some(f) = self.inspected_file.as_mut() {
+                        f.editable = editable;
+                        f.read_only_reason = reason;
+                        if !editable {
+                            f.edit_mode = false;
+                        }
+                    }
+                }
+                self.persist();
+            }
+            Message::ProjectBudgetLimitChanged(idx, v) => {
+                self.project_budget_input = v.clone();
+                if let Ok(limit) = v.trim().parse::<usize>()
+                    && let Some(p) = self.projects.get_mut(idx)
+                {
+                    p.budget_limit = limit.max(500);
+                }
+                self.persist();
+            }
+            Message::OpenConfigFolder => {
+                if let Some(dir) = self
+                    .config_path
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .filter(|p| !p.as_os_str().is_empty())
+                {
+                    let _ = fs::create_dir_all(dir);
+                    if open_in_file_manager(dir) {
+                        self.set_status(format!("Opening {}", dir.display()), false);
+                    } else {
+                        self.set_status(format!("Failed opening {}", dir.display()), true);
+                    }
+                } else {
+                    self.set_status("No config directory configured.", true);
+                }
+            }
+            Message::OpenCacheFolder => {
+                if let Some(dir) = self.effective_cache_root() {
+                    let _ = fs::create_dir_all(&dir);
+                    if open_in_file_manager(&dir) {
+                        self.set_status(format!("Opening {}", dir.display()), false);
+                    } else {
+                        self.set_status(format!("Failed opening {}", dir.display()), true);
+                    }
+                } else {
+                    self.set_status("No cache directory configured.", true);
+                }
+            }
+            Message::OpenStandaloneSkillsFolder => {
+                if let Some(dir) = self.standalone_skills_dir() {
+                    let _ = fs::create_dir_all(&dir);
+                    if open_in_file_manager(&dir) {
+                        self.set_status(format!("Opening {}", dir.display()), false);
+                    } else {
+                        self.set_status(format!("Failed opening {}", dir.display()), true);
+                    }
+                } else {
+                    self.set_status("No standalone-skills directory available.", true);
+                }
             }
         }
         Task::none()
@@ -2794,6 +4043,82 @@ fn fetch_git_source_blocking(
     Ok((idx, sha, git_src.checkout_dir()))
 }
 
+fn has_no_symlink_components(base: &Path, rel: &Path) -> bool {
+    let mut cur = base.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() {
+                            return false;
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+            Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn check_owned_config_keys_drift(
+    primary_path: &Path,
+    rel_path: &str,
+    keys: &[OwnedKeyEntry],
+    conflicts: &mut BTreeSet<String>,
+) {
+    if keys.is_empty() {
+        return;
+    }
+    let rel = Path::new(rel_path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+        || !has_no_symlink_components(primary_path, rel)
+    {
+        for k in keys {
+            conflicts.insert(format!("{rel_path}#{}", k.key_path));
+        }
+        return;
+    }
+    let full_path = primary_path.join(rel);
+    if !full_path.is_file() {
+        for k in keys {
+            conflicts.insert(format!("{rel_path}#{}", k.key_path));
+        }
+        return;
+    }
+    let format = infer_config_format(rel_path);
+    match merge_config_file(primary_path, rel_path, format, keys, &[], true) {
+        Ok(res) => {
+            for change in res.changes {
+                if change.action == SyncActionKind::ConflictLocalModified
+                    || change.current_disk_hash.is_none()
+                {
+                    conflicts.insert(format!("{rel_path}#{}", change.key_path));
+                }
+            }
+        }
+        Err(_) => {
+            for k in keys {
+                conflicts.insert(format!("{rel_path}#{}", k.key_path));
+            }
+        }
+    }
+}
+
+fn compute_inspected_tokens(text: &str, is_skill_md: bool) -> usize {
+    if is_skill_md && let Ok(doc) = parse_skill_markdown(text) {
+        return pa_core::estimate_skill_tokens(&doc).total_tokens;
+    }
+    estimate_text_tokens(text)
+}
+
 fn pick_folder_native() -> Option<String> {
     if let Ok(out) = Command::new("zenity")
         .args([
@@ -2811,6 +4136,30 @@ fn pick_folder_native() -> Option<String> {
     }
     if let Ok(out) = Command::new("kdialog")
         .args(["--getexistingdirectory", "."])
+        .output()
+        && out.status.success()
+    {
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !p.is_empty() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn pick_file_native() -> Option<String> {
+    if let Ok(out) = Command::new("zenity")
+        .args(["--file-selection", "--title=Open Skill or Config File"])
+        .output()
+        && out.status.success()
+    {
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !p.is_empty() {
+            return Some(p);
+        }
+    }
+    if let Ok(out) = Command::new("kdialog")
+        .args(["--getopenfilename", "."])
         .output()
         && out.status.success()
     {
