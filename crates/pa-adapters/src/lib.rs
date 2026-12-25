@@ -3,6 +3,7 @@
 
 pub mod ecc;
 pub mod git;
+pub mod inspector;
 pub mod local;
 pub mod manifest;
 pub mod platform;
@@ -14,6 +15,10 @@ pub use ecc::{DEFAULT_ECC_REPO_URL, EccUpstreamSource};
 pub use git::{
     GitSource, UpstreamIndex, index_upstream_tree, resolve_head_sha, validate_source_id,
     xdg_sources_cache_dir,
+};
+pub use inspector::{
+    DoctorReport, EnvVarCheck, RunnerCheck, UpstreamInspection, UpstreamUpdateStatus,
+    inspect_upstream_spec, run_plugin_doctor, run_plugin_doctor_with,
 };
 pub use local::LocalPluginsSource;
 pub use manifest::{

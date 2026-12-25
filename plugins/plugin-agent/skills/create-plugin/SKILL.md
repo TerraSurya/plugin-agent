@@ -58,8 +58,9 @@ Populate the planned files (`skills/`, `rules/`, `agents/`, `commands/`, `hooks/
 
 ```sh
 python3 tools/plugin_builder.py validate-contract <plugin-id-or-standalone-path>
+python3 tools/plugin_builder.py doctor <plugin-id-or-standalone-path>
 python3 tools/plugin_builder.py check <plugin-id> --target <target>
 python3 tools/plugin_builder.py build <plugin-id> --target <target>
 ```
 
-Once `validate-contract` passes, the plugin is ready to be indexed and managed inside `pa-cockpit`.
+Once `validate-contract` passes, run `doctor` (or the `doctor` MCP tool / `pa doctor`) to verify required local runners (`npx`, `uvx`, `brew`, `cargo`) and env var presence (without exposing secret values). The plugin is then ready to be indexed and managed inside `pa-cockpit`.

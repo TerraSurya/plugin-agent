@@ -14,6 +14,7 @@ use crate::source::{AdapterError, AdapterResult};
 pub enum PluginFormat {
     PluginSourceJson,
     ClaudePlugin,
+    ClaudeMarketplace,
     AntigravityPlugin,
     CodexMarketplace,
     OpenCodePlugin,
@@ -30,6 +31,8 @@ pub struct SniffedPlugin {
     pub root: PathBuf,
     pub has_mcp: bool,
     pub has_hooks: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_plugins: Vec<String>,
 }
 
 /// Inspects `root` strictly read-only (never following symlinks at any path segment)
@@ -52,6 +55,8 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
 
     let plugin_source_json = safe_regular_file(root, &canon_root, "plugin-source.json");
     let claude_plugin_json = safe_regular_file(root, &canon_root, ".claude-plugin/plugin.json");
+    let claude_marketplace_json =
+        safe_regular_file(root, &canon_root, ".claude-plugin/marketplace.json");
     let antigravity_plugin_json =
         safe_regular_file(root, &canon_root, ".antigravity-plugin/plugin.json");
     let codex_marketplace_json =
@@ -95,6 +100,7 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
             .as_deref()
             .is_some_and(|p| file_contains_non_empty_json_key(p, "hooks"));
 
+    let mut catalog_plugins = Vec::new();
     let (format, name) = if let Some(path) = plugin_source_json.as_deref() {
         let parsed = read_json_object(path);
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
@@ -121,7 +127,22 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
                 has_hooks = true;
             }
         }
+        if let Some(mp) = claude_marketplace_json
+            .as_deref()
+            .and_then(read_json_object)
+        {
+            catalog_plugins = extract_catalog_plugin_names(&mp);
+        }
         (PluginFormat::ClaudePlugin, name)
+    } else if let Some(path) = claude_marketplace_json.as_deref() {
+        let parsed = read_json_object(path);
+        let name = parsed
+            .as_ref()
+            .and_then(|v| json_non_empty_str(v, "name").or_else(|| json_non_empty_str(v, "title")));
+        if let Some(v) = &parsed {
+            catalog_plugins = extract_catalog_plugin_names(v);
+        }
+        (PluginFormat::ClaudeMarketplace, name)
     } else if let Some(path) = antigravity_plugin_json.as_deref() {
         let parsed = read_json_object(path);
         let name = parsed.as_ref().and_then(|v| json_non_empty_str(v, "name"));
@@ -131,6 +152,9 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         let name = parsed
             .as_ref()
             .and_then(|v| json_non_empty_str(v, "name").or_else(|| json_non_empty_str(v, "title")));
+        if let Some(v) = &parsed {
+            catalog_plugins = extract_catalog_plugin_names(v);
+        }
         (PluginFormat::CodexMarketplace, name)
     } else if opencode_root_json.is_some()
         || opencode_nested_json.is_some()
@@ -163,7 +187,23 @@ pub fn sniff_plugin_dir(root: &Path) -> AdapterResult<SniffedPlugin> {
         root: root.to_path_buf(),
         has_mcp,
         has_hooks,
+        catalog_plugins,
     })
+}
+
+fn extract_catalog_plugin_names(val: &serde_json::Value) -> Vec<String> {
+    let Some(entries) = val.get("plugins").and_then(|p| p.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Some(name) = json_non_empty_str(entry, "name")
+            && !out.contains(&name)
+        {
+            out.push(name);
+        }
+    }
+    out
 }
 
 fn safe_join_rel(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
@@ -420,6 +460,33 @@ mod tests {
 
         let err = sniff_plugin_dir(&link_dir).expect_err("must reject symlink root");
         assert!(matches!(err, AdapterError::Unavailable { .. }));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sniffs_claude_and_codex_marketplaces_with_catalog_plugins() {
+        let root = temp_dir("marketplaces");
+
+        let claude_mp = root.join("claude-mp");
+        write_file(
+            &claude_mp.join(".claude-plugin/marketplace.json"),
+            r#"{"name":"team-catalog","plugins":[{"name":"alpha"},{"name":"beta"},{"name":"alpha"}]}"#,
+        );
+        let res = sniff_plugin_dir(&claude_mp).expect("claude marketplace");
+        assert_eq!(res.format, PluginFormat::ClaudeMarketplace);
+        assert_eq!(res.name.as_deref(), Some("team-catalog"));
+        assert_eq!(res.catalog_plugins, vec!["alpha", "beta"]);
+
+        let codex_mp = root.join("codex-mp");
+        write_file(
+            &codex_mp.join(".agents/plugins/marketplace.json"),
+            r#"{"name":"codex-catalog","plugins":[{"name":"gamma"},{"name":"delta"}]}"#,
+        );
+        let res = sniff_plugin_dir(&codex_mp).expect("codex marketplace");
+        assert_eq!(res.format, PluginFormat::CodexMarketplace);
+        assert_eq!(res.name.as_deref(), Some("codex-catalog"));
+        assert_eq!(res.catalog_plugins, vec!["gamma", "delta"]);
 
         let _ = fs::remove_dir_all(&root);
     }

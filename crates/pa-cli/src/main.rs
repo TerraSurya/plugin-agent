@@ -5,10 +5,11 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use pa_adapters::{
     GitSource, LocalPluginsSource, SourceProvider, adapter_for, collect_component_config_patch,
-    collect_component_emitted_files, index_upstream_tree, resolve_head_sha,
+    collect_component_emitted_files, index_upstream_tree, inspect_upstream_spec, resolve_head_sha,
+    run_plugin_doctor, sniff_plugin_dir,
 };
 use pa_core::{
-    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget,
+    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget, ProviderKind,
     apply_project_injection_with_patches, detect_overlapping_scopes, estimate_skill_dir_tokens,
     estimate_skill_tokens, load_lockfile, parse_skill_markdown, save_lockfile, summarize_budget,
 };
@@ -115,6 +116,32 @@ enum Commands {
         /// Print Mermaid flowchart for the resolved dependency subgraph.
         #[arg(long)]
         mermaid: bool,
+    },
+    /// Read-only format sniffer for an external plugin or marketplace directory.
+    Sniff {
+        /// Directory to inspect (never follows symlinks).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Read-only upstream metadata inspector for open Git catalogs and package registries.
+    Inspect {
+        /// Provider (`git`, `local`, `npm`, `pypi`, `homebrew`, `cargo`, `release-asset`, `remote-http`).
+        #[arg(long)]
+        provider: String,
+        /// Repository URL, local directory path, or package identifier.
+        target: String,
+        /// Optional package runner override (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+        #[arg(long)]
+        runner: Option<String>,
+    },
+    /// Check required local runners, env var presence, and optional upstream updates.
+    Doctor {
+        /// Plugin directory or `plugin-source.json` path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Query upstream refs/versions read-only without mutating files.
+        #[arg(long)]
+        check_updates: bool,
     },
 }
 
@@ -457,5 +484,170 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::Sniff { path } => {
+            let sniffed = sniff_plugin_dir(&path).map_err(|e| e.to_string())?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&sniffed).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "format={:?} name={} mcp={} hooks={} catalog_plugins={}",
+                    sniffed.format,
+                    sniffed.name.as_deref().unwrap_or("-"),
+                    sniffed.has_mcp,
+                    sniffed.has_hooks,
+                    sniffed.catalog_plugins.len()
+                );
+            }
+            Ok(())
+        }
+        Commands::Inspect {
+            provider,
+            target,
+            runner,
+        } => {
+            let kind = parse_provider_kind(&provider)?;
+            let inspection = inspect_upstream_spec(kind, &target, runner.as_deref())
+                .map_err(|e| e.to_string())?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&inspection).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "provider={:?} target={} runner={} risk_tier={:?}",
+                    inspection.provider,
+                    inspection.target,
+                    inspection.runner.as_deref().unwrap_or("-"),
+                    inspection.risk_tier
+                );
+                if let Some(inv) = &inspection.recommended_invocation {
+                    println!("invoke: {inv}");
+                }
+                if let Some(fmt) = inspection.detected_format {
+                    println!("format: {fmt:?}");
+                }
+                for w in &inspection.warnings {
+                    println!("warning: {w}");
+                }
+            }
+            Ok(())
+        }
+        Commands::Doctor {
+            path,
+            check_updates,
+        } => {
+            let report = run_plugin_doctor(&path, check_updates).map_err(|e| e.to_string())?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("plugin={} ok={}", report.plugin, report.ok);
+                for r in &report.runners {
+                    println!("  runner {:<10} available={}", r.runner, r.available);
+                }
+                for e in &report.env_vars {
+                    println!("  env    {:<20} present={}", e.name, e.present);
+                }
+                for u in &report.updates {
+                    println!(
+                        "  source {:<20} status={} pinned={} latest={}",
+                        u.id,
+                        u.status,
+                        u.pinned_ref.as_deref().unwrap_or("-"),
+                        u.latest_ref.as_deref().unwrap_or("-")
+                    );
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn parse_provider_kind(raw: &str) -> Result<ProviderKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "git" => Ok(ProviderKind::Git),
+        "local" => Ok(ProviderKind::Local),
+        "npm" => Ok(ProviderKind::Npm),
+        "pypi" => Ok(ProviderKind::Pypi),
+        "cargo" => Ok(ProviderKind::Cargo),
+        "homebrew" | "brew" => Ok(ProviderKind::Homebrew),
+        "release-asset" => Ok(ProviderKind::ReleaseAsset),
+        "remote-http" => Ok(ProviderKind::RemoteHttp),
+        other => Err(format!("unknown provider `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_provider_kinds() {
+        assert_eq!(parse_provider_kind("git").unwrap(), ProviderKind::Git);
+        assert_eq!(parse_provider_kind("local").unwrap(), ProviderKind::Local);
+        assert_eq!(parse_provider_kind("npm").unwrap(), ProviderKind::Npm);
+        assert_eq!(parse_provider_kind("pypi").unwrap(), ProviderKind::Pypi);
+        assert_eq!(parse_provider_kind("cargo").unwrap(), ProviderKind::Cargo);
+        assert_eq!(
+            parse_provider_kind("homebrew").unwrap(),
+            ProviderKind::Homebrew
+        );
+        assert_eq!(parse_provider_kind("brew").unwrap(), ProviderKind::Homebrew);
+        assert_eq!(
+            parse_provider_kind("release-asset").unwrap(),
+            ProviderKind::ReleaseAsset
+        );
+        assert_eq!(
+            parse_provider_kind("remote-http").unwrap(),
+            ProviderKind::RemoteHttp
+        );
+        assert!(parse_provider_kind("proprietary-store").is_err());
+    }
+
+    #[test]
+    fn cli_runs_sniff_inspect_and_doctor_commands() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pa-cli-102-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("plugin-source.json"),
+            r#"{"name":"cli-demo","version":"0.1.0","description":"CLI test","targets":{"antigravity":{}}}"#,
+        )
+        .unwrap();
+
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "sniff",
+            dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "inspect",
+            "--provider",
+            "npm",
+            "@example/mcp@1.0.0",
+        ]))
+        .unwrap();
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "doctor",
+            dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
