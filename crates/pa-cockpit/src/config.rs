@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pa_core::{ComponentOrigin, InjectionMode, PlatformTarget, ProviderKind};
+use pa_core::{ComponentOrigin, InjectionMode, InjectionStrategy, PlatformTarget, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
@@ -66,6 +66,8 @@ pub struct PersistedProject {
     pub member_folders: Vec<String>,
     pub scope_glob: String,
     pub injection_mode: InjectionMode,
+    #[serde(default)]
+    pub injection_strategy: InjectionStrategy,
     pub target_platform: PlatformTarget,
     pub selected_ids: BTreeSet<String>,
     pub budget_limit: usize,
@@ -107,6 +109,8 @@ pub struct CockpitConfig {
     pub right_sidebar_expanded: bool,
     #[serde(default)]
     pub default_mode: InjectionMode,
+    #[serde(default)]
+    pub default_strategy: InjectionStrategy,
     #[serde(default = "default_platform")]
     pub default_platform: PlatformTarget,
     #[serde(default)]

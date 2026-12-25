@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::text_editor;
-use pa_core::{ComponentKind, InjectionMode, PlatformTarget, load_lockfile, sha256_hex};
+use pa_core::{
+    ComponentKind, InjectionMode, InjectionStrategy, PlatformTarget, ProviderKind, load_lockfile,
+    sha256_hex,
+};
 
 use crate::config::{self, CockpitConfig};
 use crate::state::{
@@ -1150,4 +1153,129 @@ fn cross_source_slug_collision_guard_and_tier1_hook_coexistence() {
     let lock = load_lockfile(&project_root).unwrap();
     assert!(lock.entries.contains_key("alpha--hook:pre-check"));
     assert!(lock.entries.contains_key("beta--hook:pre-check"));
+}
+
+#[test]
+fn mcp_gateway_strategy_emits_config_only_preserves_user_mcp_and_persists_settings() {
+    let tmp = TempDir::new("mcp-gateway");
+    let src_root = tmp.path().join("src-pack");
+    let proj_claude = tmp.path().join("proj-claude");
+    let proj_codex = tmp.path().join("proj-codex");
+    fs::create_dir_all(src_root.join("skills/heavy-a")).unwrap();
+    fs::create_dir_all(src_root.join("skills/heavy-b")).unwrap();
+    fs::create_dir_all(&proj_claude).unwrap();
+    fs::create_dir_all(proj_codex.join(".codex")).unwrap();
+
+    let filler = "Detailed engineering instruction line for token savings preview.\n".repeat(40);
+    fs::write(
+        src_root.join("skills/heavy-a/SKILL.md"),
+        format!("---\nname: heavy-a\ndescription: Heavy skill A.\n---\n\n{filler}"),
+    )
+    .unwrap();
+    fs::write(
+        src_root.join("skills/heavy-b/SKILL.md"),
+        format!("---\nname: heavy-b\ndescription: Heavy skill B.\n---\n\n{filler}"),
+    )
+    .unwrap();
+
+    // Pre-existing user MCP configs
+    fs::write(
+        proj_claude.join(".mcp.json"),
+        r#"{"mcpServers":{"user-tool":{"command":"npx","args":["-y","user-mcp"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        proj_codex.join(".codex/config.toml"),
+        "[mcp_servers.user_tool]\ncommand = \"uvx\"\nargs = [\"user-tool\"]\n",
+    )
+    .unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![crate::config::SourceConfig {
+        id: "pack".into(),
+        provider: ProviderKind::Local,
+        location: src_root.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_source_index();
+
+    let mut p_claude = ProjectEntry::new(
+        "Claude Proj",
+        proj_claude.to_string_lossy().into_owned(),
+        false,
+    );
+    p_claude.target_platform = PlatformTarget::ClaudeCode;
+    p_claude.injection_mode = InjectionMode::TeamCommitted;
+    p_claude.selected_ids.insert("pack::heavy-a".into());
+    p_claude.selected_ids.insert("pack::heavy-b".into());
+    app.projects.push(p_claude);
+
+    let mut p_codex = ProjectEntry::new(
+        "Codex Proj",
+        proj_codex.to_string_lossy().into_owned(),
+        false,
+    );
+    p_codex.target_platform = PlatformTarget::Codex;
+    p_codex.injection_mode = InjectionMode::TeamCommitted;
+    p_codex.selected_ids.insert("pack::heavy-a".into());
+    app.projects.push(p_codex);
+
+    app.active_project_idx = 0;
+
+    // Verify toggles persist across CockpitConfig save/load
+    let _ = app.update(Message::ToggleDefaultMcpGateway);
+    let _ = app.update(Message::ToggleProjectMcpGateway(0));
+    let _ = app.update(Message::ToggleProjectMcpGateway(1));
+    assert_eq!(app.default_strategy, InjectionStrategy::McpGateway);
+    assert_eq!(
+        app.projects[0].injection_strategy,
+        InjectionStrategy::McpGateway
+    );
+    let cfg_path = app.config_path.clone().unwrap();
+    let reloaded = config::load_config(&cfg_path).expect("reloaded config");
+    assert_eq!(reloaded.default_strategy, InjectionStrategy::McpGateway);
+    assert_eq!(
+        reloaded.projects[0].injection_strategy,
+        InjectionStrategy::McpGateway
+    );
+
+    // Verify Copy-vs-Gateway savings preview shows positive savings
+    let savings = app.active_gateway_savings_preview();
+    assert_eq!(savings.skill_count, 2);
+    assert!(savings.saved_tokens > 0);
+    assert!(savings.savings_percent > 0);
+
+    // Verify Project Overview renders cleanly with preview banner
+    app.view = MainView::ProjectOverview;
+    let _ = views::root_view(&app);
+
+    // Apply sync for Claude Code: config only, zero copied skill files, user MCP preserved
+    app.run_injection(false);
+    assert!(
+        !app.status_is_error,
+        "claude sync failed: {}",
+        app.status_message
+    );
+    assert!(!proj_claude.join(".claude/skills").exists());
+    let claude_mcp = fs::read_to_string(proj_claude.join(".mcp.json")).unwrap();
+    assert!(claude_mcp.contains("user-tool"));
+    assert!(claude_mcp.contains("plugin-agent-gateway"));
+    assert!(claude_mcp.contains("mcp-gateway"));
+    assert!(claude_mcp.contains("--root"));
+
+    // Apply sync for Codex: config only, zero copied skill files, user MCP preserved
+    app.active_project_idx = 1;
+    app.run_injection(false);
+    assert!(
+        !app.status_is_error,
+        "codex sync failed: {}",
+        app.status_message
+    );
+    assert!(!proj_codex.join(".codex/skills").exists());
+    let codex_cfg = fs::read_to_string(proj_codex.join(".codex/config.toml")).unwrap();
+    assert!(codex_cfg.contains("user_tool"));
+    assert!(codex_cfg.contains("plugin-agent-gateway"));
+    assert!(codex_cfg.contains("mcp-gateway"));
 }

@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use pa_core::{
     ComponentKind, ConfigFormat, ConfigKeyPatch, DesiredConfigPatch, InjectionMode, PlatformTarget,
-    canonical_value_hash,
+    RiskTier, canonical_value_hash,
 };
 use serde::Serialize;
 
@@ -716,6 +716,172 @@ fn is_safe_non_symlink_rel_file(root: &Path, rel: &str) -> bool {
         }
     }
     fs::canonicalize(&cur).is_ok_and(|c| c.starts_with(&canon_root))
+}
+
+/// Reserved MCP server identifier emitted for zero-file `InjectionStrategy::McpGateway`.
+pub const MCP_GATEWAY_SERVER_ID: &str = "plugin-agent-gateway";
+
+/// Estimated fixed MCP tool-schema overhead (tokens) for `pa mcp-gateway` (3 small read-only tools).
+pub const MCP_GATEWAY_FIXED_OVERHEAD_TOKENS: usize = 240;
+
+/// Copy-vs-Gateway token footprint comparison for a project's selected skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GatewaySavingsPreview {
+    pub copy_skill_tokens: usize,
+    pub gateway_overhead_tokens: usize,
+    pub saved_tokens: usize,
+    pub savings_percent: u8,
+    pub skill_count: usize,
+}
+
+/// Estimates token savings from serving `skill_count` skills over `pa mcp-gateway`
+/// instead of eagerly copying `copy_skill_tokens` into platform directories.
+pub fn estimate_gateway_savings(
+    copy_skill_tokens: usize,
+    skill_count: usize,
+) -> GatewaySavingsPreview {
+    if skill_count == 0 {
+        return GatewaySavingsPreview::default();
+    }
+    let gateway_overhead_tokens = MCP_GATEWAY_FIXED_OVERHEAD_TOKENS;
+    let saved_tokens = copy_skill_tokens.saturating_sub(gateway_overhead_tokens);
+    let savings_percent =
+        ((saved_tokens.saturating_mul(100)) / copy_skill_tokens.max(1)).min(100) as u8;
+    GatewaySavingsPreview {
+        copy_skill_tokens,
+        gateway_overhead_tokens,
+        saved_tokens,
+        savings_percent,
+        skill_count,
+    }
+}
+
+/// Builds a key-level JSON/TOML configuration patch pointing a platform's MCP config
+/// at `pa mcp-gateway --root <r1> [--root <r2> ...]` for zero-file dynamic skill loading.
+pub fn build_mcp_gateway_config_patch(
+    adapter: &dyn PlatformAdapter,
+    target_root: &Path,
+    roots: &[PathBuf],
+    mode: InjectionMode,
+    pa_binary: Option<&str>,
+) -> AdapterResult<DesiredConfigPatch> {
+    if let Some(reason) = adapter.unsupported_reason(ComponentKind::McpServer) {
+        return Err(AdapterError::Unavailable {
+            id: MCP_GATEWAY_SERVER_ID.to_string(),
+            reason: reason.to_string(),
+        });
+    }
+
+    let Some((rel_path, format)) = adapter.config_target_for(target_root, ComponentKind::McpServer)
+    else {
+        return Err(AdapterError::Unavailable {
+            id: MCP_GATEWAY_SERVER_ID.to_string(),
+            reason: format!(
+                "target `{}` does not support MCP config merging",
+                adapter.target().as_str()
+            ),
+        });
+    };
+
+    let unique_roots: BTreeSet<String> = roots
+        .iter()
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if unique_roots.is_empty() {
+        return Err(AdapterError::Unavailable {
+            id: MCP_GATEWAY_SERVER_ID.to_string(),
+            reason: "at least one non-empty root directory is required for MCP gateway".to_string(),
+        });
+    }
+
+    let command = pa_binary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("pa");
+
+    let mut args = vec!["mcp-gateway".to_string()];
+    for root in &unique_roots {
+        args.push("--root".to_string());
+        args.push(root.clone());
+    }
+
+    let (key_path, serialized_value) = match format {
+        ConfigFormat::Json => match adapter.target() {
+            PlatformTarget::OpenCode => {
+                let mut full_cmd = Vec::with_capacity(args.len() + 1);
+                full_cmd.push(command.to_string());
+                full_cmd.extend(args);
+                let val = serde_json::json!({
+                    "type": "local",
+                    "command": full_cmd,
+                    "enabled": true,
+                });
+                let serialized =
+                    serde_json::to_string(&val).map_err(|err| AdapterError::Unavailable {
+                        id: MCP_GATEWAY_SERVER_ID.to_string(),
+                        reason: format!("failed serializing OpenCode MCP gateway JSON: {err}"),
+                    })?;
+                (
+                    format!(
+                        "/mcp/{}",
+                        escape_json_pointer_segment(MCP_GATEWAY_SERVER_ID)
+                    ),
+                    serialized,
+                )
+            }
+            PlatformTarget::Antigravity
+            | PlatformTarget::ClaudeCode
+            | PlatformTarget::Cursor
+            | PlatformTarget::Codex => {
+                let val = serde_json::json!({
+                    "command": command,
+                    "args": args,
+                });
+                let serialized =
+                    serde_json::to_string(&val).map_err(|err| AdapterError::Unavailable {
+                        id: MCP_GATEWAY_SERVER_ID.to_string(),
+                        reason: format!("failed serializing MCP gateway JSON: {err}"),
+                    })?;
+                (
+                    format!(
+                        "/mcpServers/{}",
+                        escape_json_pointer_segment(MCP_GATEWAY_SERVER_ID)
+                    ),
+                    serialized,
+                )
+            }
+        },
+        ConfigFormat::Toml => {
+            let val = serde_json::json!({
+                "command": command,
+                "args": args,
+            });
+            let serialized = json_value_to_toml_value(&val, MCP_GATEWAY_SERVER_ID)?;
+            (
+                format!(
+                    "mcp_servers.{}",
+                    format_toml_key_segment(MCP_GATEWAY_SERVER_ID)
+                ),
+                serialized,
+            )
+        }
+    };
+
+    Ok(DesiredConfigPatch {
+        component_id: MCP_GATEWAY_SERVER_ID.to_string(),
+        source_id: "pa-gateway".to_string(),
+        source_url: String::new(),
+        commit_sha: String::new(),
+        risk_tier: RiskTier::Tier2Runtime,
+        mode,
+        target_rel_path: to_posix_path(&rel_path),
+        format,
+        patches: vec![ConfigKeyPatch {
+            key_path,
+            serialized_value,
+        }],
+    })
 }
 
 /// Builds key-level JSON/TOML configuration patches for `McpServer` and `Hook` components
@@ -2190,6 +2356,195 @@ mod tests {
         )
         .expect_err("shell hook cannot merge into settings.json");
         assert!(matches!(sh_err, AdapterError::Unavailable { .. }));
+
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn estimate_gateway_savings_handles_zero_small_and_large_sets() {
+        let zero = estimate_gateway_savings(0, 0);
+        assert_eq!(zero, GatewaySavingsPreview::default());
+
+        let small = estimate_gateway_savings(120, 1);
+        assert_eq!(
+            small.gateway_overhead_tokens,
+            MCP_GATEWAY_FIXED_OVERHEAD_TOKENS
+        );
+        assert_eq!(small.saved_tokens, 0);
+        assert_eq!(small.savings_percent, 0);
+
+        let large = estimate_gateway_savings(2400, 12);
+        assert_eq!(large.copy_skill_tokens, 2400);
+        assert_eq!(large.gateway_overhead_tokens, 240);
+        assert_eq!(large.saved_tokens, 2160);
+        assert_eq!(large.savings_percent, 90);
+        assert_eq!(large.skill_count, 12);
+    }
+
+    #[test]
+    fn build_mcp_gateway_config_patch_covers_all_five_platforms_and_merges_safely() {
+        let work = unique_temp_dir("mcp-gateway-patch");
+        let target_root = work.join("project");
+        let nested_opencode_root = work.join("opencode-nested");
+        fs::create_dir_all(&target_root).unwrap();
+        write_file(&nested_opencode_root.join(".opencode/opencode.json"), "{}");
+
+        let roots = vec![work.join("src-b"), work.join("src-a"), work.join("src-a")];
+
+        let expected: [(PlatformTarget, &Path, &str, ConfigFormat, &str); 6] = [
+            (
+                PlatformTarget::Antigravity,
+                &target_root,
+                ".agents/mcp_config.json",
+                ConfigFormat::Json,
+                "/mcpServers/plugin-agent-gateway",
+            ),
+            (
+                PlatformTarget::ClaudeCode,
+                &target_root,
+                ".mcp.json",
+                ConfigFormat::Json,
+                "/mcpServers/plugin-agent-gateway",
+            ),
+            (
+                PlatformTarget::Codex,
+                &target_root,
+                ".codex/config.toml",
+                ConfigFormat::Toml,
+                "mcp_servers.plugin-agent-gateway",
+            ),
+            (
+                PlatformTarget::OpenCode,
+                &target_root,
+                "opencode.json",
+                ConfigFormat::Json,
+                "/mcp/plugin-agent-gateway",
+            ),
+            (
+                PlatformTarget::OpenCode,
+                &nested_opencode_root,
+                ".opencode/opencode.json",
+                ConfigFormat::Json,
+                "/mcp/plugin-agent-gateway",
+            ),
+            (
+                PlatformTarget::Cursor,
+                &target_root,
+                ".cursor/mcp.json",
+                ConfigFormat::Json,
+                "/mcpServers/plugin-agent-gateway",
+            ),
+        ];
+
+        for (target, root, rel_path, format, key_path) in expected {
+            let patch = build_mcp_gateway_config_patch(
+                adapter_for(target).as_ref(),
+                root,
+                &roots,
+                InjectionMode::TeamCommitted,
+                None,
+            )
+            .expect("gateway patch");
+            assert_eq!(patch.target_rel_path, rel_path);
+            assert_eq!(patch.format, format);
+            assert_eq!(patch.patches.len(), 1);
+            assert_eq!(patch.patches[0].key_path, key_path);
+            assert!(
+                canonical_value_hash(format, &patch.patches[0].serialized_value).is_ok(),
+                "invalid canonical hash for {target:?}"
+            );
+        }
+
+        // Empty roots rejected
+        let err = build_mcp_gateway_config_patch(
+            adapter_for(PlatformTarget::ClaudeCode).as_ref(),
+            &target_root,
+            &[],
+            InjectionMode::TeamCommitted,
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(err, AdapterError::Unavailable { .. }));
+
+        // Safe merge into existing Claude JSON config with sibling user MCP entry + conflict protection
+        let claude_mcp = target_root.join(".mcp.json");
+        write_file(
+            &claude_mcp,
+            r#"{"mcpServers":{"user-tool":{"command":"npx","args":["-y","user-mcp"]}}}"#,
+        );
+        let claude_patch = build_mcp_gateway_config_patch(
+            adapter_for(PlatformTarget::ClaudeCode).as_ref(),
+            &target_root,
+            &roots,
+            InjectionMode::TeamCommitted,
+            None,
+        )
+        .unwrap();
+        let report1 = pa_core::apply_project_injection_with_patches(
+            &target_root,
+            &pa_core::ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &[],
+            std::slice::from_ref(&claude_patch),
+            false,
+        )
+        .expect("merge claude");
+        assert!(report1.skipped_conflicts.is_empty());
+        let merged_json = fs::read_to_string(&claude_mcp).unwrap();
+        assert!(merged_json.contains("user-tool"));
+        assert!(merged_json.contains(MCP_GATEWAY_SERVER_ID));
+        assert!(merged_json.contains("mcp-gateway"));
+        assert!(!target_root.join(".claude/skills").exists());
+
+        // Manual edit to plugin-agent-gateway triggers conflict protection instead of overwrite
+        let tampered = merged_json.replace("mcp-gateway", "manual-override");
+        fs::write(&claude_mcp, &tampered).unwrap();
+        let report2 = pa_core::apply_project_injection_with_patches(
+            &target_root,
+            &report1.updated_lockfile,
+            &BTreeMap::new(),
+            &[],
+            std::slice::from_ref(&claude_patch),
+            false,
+        )
+        .expect("conflict detection");
+        assert!(!report2.skipped_conflicts.is_empty());
+        assert!(
+            fs::read_to_string(&claude_mcp)
+                .unwrap()
+                .contains("manual-override")
+        );
+
+        // Safe merge into existing Codex TOML config with sibling user MCP entry
+        let codex_root = work.join("codex-project");
+        let codex_cfg = codex_root.join(".codex/config.toml");
+        write_file(
+            &codex_cfg,
+            "[mcp_servers.user_tool]\ncommand = \"uvx\"\nargs = [\"user-tool\"]\n",
+        );
+        let codex_patch = build_mcp_gateway_config_patch(
+            adapter_for(PlatformTarget::Codex).as_ref(),
+            &codex_root,
+            &roots,
+            InjectionMode::TeamCommitted,
+            None,
+        )
+        .unwrap();
+        let codex_report = pa_core::apply_project_injection_with_patches(
+            &codex_root,
+            &pa_core::ProjectLockfile::default(),
+            &BTreeMap::new(),
+            &[],
+            std::slice::from_ref(&codex_patch),
+            false,
+        )
+        .expect("merge codex");
+        assert!(codex_report.skipped_conflicts.is_empty());
+        let merged_toml = fs::read_to_string(&codex_cfg).unwrap();
+        assert!(merged_toml.contains("user_tool"));
+        assert!(merged_toml.contains(MCP_GATEWAY_SERVER_ID));
+        assert!(merged_toml.contains("mcp-gateway"));
+        assert!(!codex_root.join(".codex/skills").exists());
 
         let _ = fs::remove_dir_all(&work);
     }

@@ -87,6 +87,8 @@ The **Estimated Context Cost** bar breaks down how much prompt/context budget yo
 
 Click any category row to expand the per-item token breakdown and trim heavy items before syncing.
 
+When one or more skills are selected, the card also displays a **Copy vs. MCP Gateway** preview comparing full copied skill tokens against the fixed `pa mcp-gateway` tool overhead (`~240` tokens), along with an inline toggle to switch the project between **Managed Copy** and **MCP Gateway** (zero-file dynamic loading).
+
 ---
 
 ## 6. Security Risk Tiers
@@ -102,11 +104,11 @@ Every discovered component is classified into one of three risk tiers (Discussio
 ## 7. Settings Menu (`Ctrl+,`)
 
 - **General:** App version, XDG config path (`Open Config Folder`), workspace summary, left/right sidebar visibility and expanded width defaults, `SKILL.md` frontmatter save validation toggle, and keyboard shortcuts reference.
-- **Defaults:** Default target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`), default injection mode (`Local Overlay` / `Team-Committed`), and sync conflict policy (`Ask` highlights drifted files as needing review; `Keep Local` keeps local edits quietly).
+- **Defaults:** Default target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`), default injection mode (`Local Overlay` / `Team-Committed`), default **Zero-file MCP Gateway** strategy (`pa mcp-gateway`), and sync conflict policy (`Ask` highlights drifted files as needing review; `Keep Local` keeps local edits quietly).
 - **Permissions & Tiers:** Right-sidebar file-editing guardrail toggle (`allow_sidebar_file_edits`), read-only cache guarantee notice, Tier 1 script approval toggle, and Risk Tier overview.
 - **Context Limits:** Global reference context limit, Tier 3 `references/` accounting toggle, built-in analyzer thresholds (`400`-line `SKILL.md` split warning, `8+` skill router candidate warning), and live active project token summary.
 - **Git & Cache:** Read-only source cache directory (`Open Cache Folder`, `Reload All`), saved standalone skills summary (`Open Folder`), source enable/fetch/remove controls, and local/Git source registration.
-- **Project Settings:** Project name, `Pin Project` toggle, isolated per-project `Token Budget Limit`, primary folder (`Open Folder`), injection mode, scope globs, full member folders management (`Browse...`, path input, `Remove`), 5-platform selector, and `Delete Project` (keeps disk files intact).
+- **Project Settings:** Project name, `Pin Project` toggle, isolated per-project `Token Budget Limit`, primary folder (`Open Folder`), injection mode, **Zero-file MCP Gateway (`pa mcp-gateway`)** toggle, scope globs, full member folders management (`Browse...`, path input, `Remove`), 5-platform selector, and `Delete Project` (keeps disk files intact).
 
 ---
 
@@ -130,3 +132,4 @@ Every discovered component is classified into one of three risk tiers (Discussio
 - **`+` button is disabled in Catalog:** Either no project is registered yet (click **+ New Project** in the Target bar), or the component kind is **`Unsupported`** on the active project's target platform.
 - **`Conflict` badge appears after editing a file:** `pa-cockpit` never overwrites locally modified files silently. Open **Diff & Sync** to inspect the conflicting path; either keep your local edit, revert it in Git, or remove and re-sync the component.
 - **Selected item still shows `Staged`:** Selecting a component in Catalog only stages it in memory/config. Open **Diff & Sync** and click **Apply Sync** to write files to disk.
+- **MCP Gateway entry fails to start in client:** Confirm the `pa` binary (`crates/pa-cli`) is built and available on your `PATH` so the generated `plugin-agent-gateway` MCP entry can invoke `pa mcp-gateway --root ...`.

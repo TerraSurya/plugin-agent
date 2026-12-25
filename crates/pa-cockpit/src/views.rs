@@ -10,9 +10,9 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{
-    BudgetWarning, ComponentKind, ComponentOwnership, FolderRole, InjectionMode, MemberFolderKind,
-    NativeCollisionKind, NativeCollisionWarning, NativeComponentEntry, PlatformTarget,
-    ProviderKind, RiskTier, SKILL_BODY_LINE_WARN_THRESHOLD, SyncActionKind,
+    BudgetWarning, ComponentKind, ComponentOwnership, FolderRole, InjectionMode, InjectionStrategy,
+    MemberFolderKind, NativeCollisionKind, NativeCollisionWarning, NativeComponentEntry,
+    PlatformTarget, ProviderKind, RiskTier, SKILL_BODY_LINE_WARN_THRESHOLD, SyncActionKind,
     classify_member_folders,
 };
 
@@ -2395,6 +2395,65 @@ fn project_workspace_view<'a>(
         legend,
     ]
     .spacing(12);
+
+    let savings = app.active_gateway_savings_preview();
+    if savings.skill_count > 0 {
+        let is_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
+        let strategy_pill = if is_gateway {
+            pill(
+                "MCP Gateway",
+                theme::PILL_LOCAL.0,
+                theme::PILL_LOCAL.1,
+                None,
+            )
+        } else {
+            pill(
+                "Managed Copy",
+                theme::PILL_PLUGIN.0,
+                theme::PILL_PLUGIN.1,
+                None,
+            )
+        };
+        let toggle_label = if is_gateway {
+            "Use Managed Copy"
+        } else {
+            "Enable MCP Gateway"
+        };
+        let detail = format!(
+            "{} skill(s): {} tok copied vs. ~{} tok gateway overhead — save {} tok ({}%)",
+            savings.skill_count,
+            savings.copy_skill_tokens,
+            savings.gateway_overhead_tokens,
+            savings.saved_tokens,
+            savings.savings_percent,
+        );
+        cost_body = cost_body.push(
+            container(
+                row![
+                    column![
+                        row![
+                            text("Copy vs. MCP Gateway").size(12).color(theme::FG),
+                            strategy_pill,
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        text(detail).size(11).color(theme::FG_MUTED),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    button(text(toggle_label).size(11))
+                        .padding([5, 10])
+                        .style(theme::secondary_button)
+                        .on_press(Message::ToggleProjectMcpGateway(app.active_project_idx)),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(theme::code_box_style),
+        );
+    }
 
     if !budget.warnings.is_empty() {
         let mut warn_col = column![].spacing(4);
@@ -5058,6 +5117,22 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
                             .align_y(Alignment::Center),
                             thin_divider(),
                             row![
+                                column![
+                                    text("Zero-file MCP Gateway (pa mcp-gateway)").size(12).color(theme::FG),
+                                    text("Emit a single MCP config entry instead of copying SKILL.md files.")
+                                        .size(11)
+                                        .color(theme::FG_MUTED),
+                                ]
+                                .spacing(2)
+                                .width(Length::Fill),
+                                toggle_switch(
+                                    p.injection_strategy == InjectionStrategy::McpGateway,
+                                    Message::ToggleProjectMcpGateway(idx),
+                                ),
+                            ]
+                            .align_y(Alignment::Center),
+                            thin_divider(),
+                            row![
                                 text("Scope globs").size(12).color(theme::FG),
                                 Space::new().width(Length::Fill),
                                 text_input("crates/**/*.rs", &p.scope_glob)
@@ -5561,6 +5636,15 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
             .spacing(8),
             container(
                 column![
+                    setting_row(
+                        "Zero-file MCP Gateway (default)",
+                        "Serve selected skills on demand via pa mcp-gateway instead of copying SKILL.md files into new projects.",
+                        toggle_switch(
+                            app.default_strategy == InjectionStrategy::McpGateway,
+                            Message::ToggleDefaultMcpGateway,
+                        ),
+                    ),
+                    thin_divider(),
                     setting_row(
                         "Sync conflict policy",
                         "Ask highlights drifted files in Diff & Sync; Keep Local records skipped local edits quietly.",

@@ -125,6 +125,24 @@ Safety guards:
 pa mcp-gateway --root <dir-1> [--root <dir-2> ...]
 ```
 
-### Planned `v0.4.0` Additions
+## Cockpit Integration (`InjectionStrategy::McpGateway`)
 
-- **Cockpit Integration** (`#112`): `InjectionStrategy::McpGateway` config emission and copy-vs-gateway token-savings preview.
+`pa-cockpit` and `pa-adapters` support opting into zero-file MCP gateway delivery per project or as the default for new projects (preserving `ManagedCopy` as the default for existing projects).
+
+### Platform MCP Config Targets
+
+When `InjectionStrategy::McpGateway` is enabled, skills are **not** copied into project directories. Instead, `build_mcp_gateway_config_patch` merges a single `plugin-agent-gateway` server entry (pointing at `pa mcp-gateway --root <dir>...`) via the key-level JSON/TOML merge engine, preserving unrelated user MCP entries and guarding owned keys against silent overwrites:
+
+| Platform | Config File | Key Path |
+| --- | --- | --- |
+| Antigravity | `.agents/mcp_config.json` | `/mcpServers/plugin-agent-gateway` |
+| Claude Code | `.mcp.json` | `/mcpServers/plugin-agent-gateway` |
+| Codex | `.codex/config.toml` | `mcp_servers.plugin-agent-gateway` |
+| OpenCode | `opencode.json` (or existing `.opencode/opencode.json`) | `/mcp/plugin-agent-gateway` |
+| Cursor | `.cursor/mcp.json` | `/mcpServers/plugin-agent-gateway` |
+
+### Settings & Token-Savings Preview
+
+- **Settings → Defaults:** `Zero-file MCP Gateway (default)` sets the initial strategy for new projects (`default_strategy` in `cockpit.toml`).
+- **Settings → Project:** `Zero-file MCP Gateway (pa mcp-gateway)` toggles the strategy for the active project (`injection_strategy` in `cockpit.toml`).
+- **Project Workspace → Estimated Context Cost:** Shows the **Copy vs. MCP Gateway** preview comparing full copied skill tokens against the fixed gateway overhead (`~240` tokens), estimated savings, percentage, and an inline toggle button.
