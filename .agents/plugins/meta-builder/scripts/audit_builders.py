@@ -11,7 +11,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+def _find_repo_root(start: Path) -> Path:
+    for candidate in (start, *start.parents):
+        if (candidate / "tools/plugin_builder.py").is_file() and (candidate / "Cargo.toml").is_file():
+            return candidate
+    return start.parents[4]
+
+
+REPO_ROOT = _find_repo_root(Path(__file__).resolve())
+PLUGIN_MANIFEST_MARKERS = (
+    "plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".agents/plugins/marketplace.json",
+    ".cursor-plugin/plugin.json",
+    "opencode.json",
+    "package.json",
+)
 
 PLATFORM_SPECS: dict[str, dict[str, str]] = {
     "antigravity": {
@@ -67,7 +83,9 @@ def list_platform_builders() -> list[dict[str, Any]]:
     cli = REPO_ROOT / "tools/plugin_builder.py"
     canonical = []
     if cli.is_file():
-        output = subprocess.check_output([sys.executable, "-B", str(cli), "catalog"], text=True)
+        output = subprocess.check_output(
+            [sys.executable, "-B", str(cli), "catalog"], text=True, timeout=60
+        )
         canonical = json.loads(output)["plugins"]
     reserved = {"tests", "README.md", "GEMINI.md", "AGENTS.md", "CLAUDE.md", "opencode.json"}
     for platform, cfg in PLATFORM_SPECS.items():
@@ -79,9 +97,9 @@ def list_platform_builders() -> list[dict[str, Any]]:
         app_plugins: list[str] = []
         if ws.is_dir():
             for entry in sorted(ws.iterdir()):
-                if entry.name.startswith(".") or entry.name in reserved:
+                if entry.name.startswith(".") or entry.name in reserved or not entry.is_dir():
                     continue
-                if entry.is_dir():
+                if any((entry / marker).is_file() for marker in PLUGIN_MANIFEST_MARKERS):
                     app_plugins.append(entry.name)
         profiles = {"codex-local", "chatgpt-web"} if platform == "codex" else {platform}
         canonical_plugins = [
@@ -116,16 +134,25 @@ def audit_platform_builder(platform: str = "all", *, strict: bool = True, run_te
     results: dict[str, Any] = {}
     overall_ok = True
 
-    # Also validate Tier-1 meta-builder itself when agy CLI is available
+    # Validate Tier-1 meta-builder itself via `agy` when installed, or fall back to agy-builder --no-cli in CI.
     meta_dir = REPO_ROOT / ".agents" / "plugins" / "meta-builder"
     agy_bin = shutil.which("agy")
     meta_check: dict[str, Any] = {"exists": meta_dir.is_dir(), "ok": meta_dir.is_dir()}
-    if agy_bin and meta_dir.is_dir():
-        cmd = [agy_bin, "plugin", "validate", str(meta_dir), "--json"]
-        if strict:
-            cmd.append("--strict")
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        meta_check["agyExitCode"] = proc.returncode
+    if meta_dir.is_dir():
+        if agy_bin:
+            cmd = [agy_bin, "plugin", "validate", str(meta_dir), "--json"]
+            if strict:
+                cmd.append("--strict")
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+            meta_check["validator"] = "agy"
+        else:
+            agy_validator = REPO_ROOT / PLATFORM_SPECS["antigravity"]["validator"]
+            cmd = [sys.executable, "-B", str(agy_validator), str(meta_dir), "--no-cli", "--json"]
+            if strict:
+                cmd.append("--strict")
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+            meta_check["validator"] = "agy-builder-no-cli"
+        meta_check["exitCode"] = proc.returncode
         meta_check["ok"] = proc.returncode == 0
         try:
             meta_check["report"] = json.loads(proc.stdout) if proc.stdout.strip() else None
@@ -141,12 +168,12 @@ def audit_platform_builder(platform: str = "all", *, strict: bool = True, run_te
         tests_dir = REPO_ROOT / cfg["tests_dir"]
         entry: dict[str, Any] = {"platform": p, "validatorOk": False, "testsOk": not run_tests}
 
-        val_cmd = [sys.executable, str(validator), str(val_target), "--json"]
+        val_cmd = [sys.executable, "-B", str(validator), str(val_target), "--json"]
         if strict:
             val_cmd.append("--strict")
         if p == "codex":
             val_cmd.extend(["--surface", "codex-local"])
-        val_proc = subprocess.run(val_cmd, capture_output=True, text=True, check=False)
+        val_proc = subprocess.run(val_cmd, capture_output=True, text=True, timeout=60, check=False)
         entry["validatorExitCode"] = val_proc.returncode
         entry["validatorOk"] = val_proc.returncode == 0
         try:
@@ -156,9 +183,10 @@ def audit_platform_builder(platform: str = "all", *, strict: bool = True, run_te
 
         if run_tests:
             test_proc = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", str(tests_dir), "-v"],
+                [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(tests_dir), "-v"],
                 capture_output=True,
                 text=True,
+                timeout=120,
                 check=False,
             )
             entry["testsExitCode"] = test_proc.returncode

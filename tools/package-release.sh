@@ -3,6 +3,11 @@ set -euo pipefail
 export LC_ALL=C
 shopt -s nullglob
 
+if (($# != 2)); then
+  echo "Usage: $0 <staging-dir> <destination-dir>" >&2
+  exit 1
+fi
+
 staging=$1
 destination=$2
 targets=("$staging"/*/)
@@ -11,7 +16,7 @@ if ((${#targets[@]} == 0)); then
   exit 1
 fi
 
-mkdir -- "$destination"
+mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd)
 for target_dir in "${targets[@]}"; do
   target=$(basename -- "$target_dir")

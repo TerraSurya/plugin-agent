@@ -30,7 +30,9 @@ jobs:
             test -L "$link" && test "$(readlink "$link")" = "AGENTS.md"
           done
           bash -n tools/*.sh
+          find plugins -type f -name '*.sh' -exec bash -n {} +
       - run: python3 -m unittest discover -s tests -v
+      - run: python3 tools/plugin_builder.py validate-contract --all
       - run: python3 tools/plugin_builder.py catalog --verify
       - run: python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
       - name: Build all generated profiles

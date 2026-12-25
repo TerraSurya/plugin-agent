@@ -40,8 +40,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("redistribution", blocked.stderr)
         policy.write_text("source-redistribution-approved=true\n")
         cargo_toml = self.root / "Cargo.toml"
-        cargo_toml.write_text('[workspace.package]\nversion = "1.2.3"\n')
+        cargo_toml.write_text('[workspace.package]\nversion = "1.2.3" # inline comment\n')
+        cargo_lock = self.root / "Cargo.lock"
+        cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "1.2.3"\n')
         self.assertEqual(self.verify_ref("refs/tags/v1.2.3").returncode, 0)
+        cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "0.1.0"\n')
+        lock_mismatch = self.verify_ref("refs/tags/v1.2.3")
+        self.assertNotEqual(lock_mismatch.returncode, 0)
+        self.assertIn("Cargo.lock", lock_mismatch.stderr)
+        cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "1.2.3"\n')
         self.git("tag", "v1.2.5")
         mismatch = self.verify_ref("refs/tags/v1.2.5")
         self.assertNotEqual(mismatch.returncode, 0)

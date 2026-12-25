@@ -241,9 +241,18 @@ def validate_handoff_contract(manifest: dict, name: str, *, source_dir: Path | N
     return summary
 
 
-def validate_contract_target(root: Path, target: str) -> dict:
+def _resolve_target_descriptor(root: Path, target: str) -> tuple[Path, dict, str, bool]:
+    """Resolves a plugin ID (preferring `root/plugins/<id>`) or explicit path."""
+    is_explicit_path = (
+        target.startswith(("./", "../", "/"))
+        or target.endswith("plugin-source.json")
+        or os.sep in target
+    )
+    if not is_explicit_path and SLUG.fullmatch(target) and (root / "plugins" / target / "plugin-source.json").exists():
+        source_dir, manifest = read_source(root, target)
+        return source_dir / "plugin-source.json", manifest, manifest["name"], False
     candidate = Path(target)
-    if candidate.exists() or target.startswith(("./", "../", "/")) or target.endswith("plugin-source.json"):
+    if is_explicit_path or candidate.exists():
         descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
         if not descriptor.is_file():
             raise ValueError(f"Plugin descriptor not found: {descriptor}")
@@ -257,12 +266,16 @@ def validate_contract_target(root: Path, target: str) -> dict:
         supported = manifest.get("targets")
         if not isinstance(supported, dict) or not supported or supported.keys() - TARGETS.keys():
             raise ValueError(f"Invalid target profiles for {name}")
-        source_dir = descriptor.parent
-    else:
-        source_dir, manifest = read_source(root, target)
-        name = manifest["name"]
+        return descriptor, manifest, name, True
+    source_dir, manifest = read_source(root, target)
+    return source_dir / "plugin-source.json", manifest, manifest["name"], False
+
+
+def validate_contract_target(root: Path, target: str) -> dict:
+    descriptor, manifest, name, _ = _resolve_target_descriptor(root, target)
+    source_dir = descriptor.parent
     summary = validate_handoff_contract(manifest, name, source_dir=source_dir, check_paths=True)
-    return {"ok": True, "descriptor": str(source_dir / "plugin-source.json")} | summary
+    return {"ok": True, "descriptor": str(descriptor)} | summary
 
 
 def read_source(root: Path, name: str) -> tuple[Path, dict]:
@@ -332,6 +345,8 @@ def scaffold_native(
     if not child.stdout.strip():
         raise ValueError(child.stderr.strip() or "Native scaffolder did not return a result")
     result = json.loads(child.stdout)
+    if not isinstance(result, dict):
+        raise ValueError("Native scaffolder did not return a JSON object")
     return result | {"ok": child.returncode == 0 and result.get("ok") is True}
 
 
@@ -407,36 +422,56 @@ def add_target_to_plugin(
 ) -> dict:
     if target not in TARGETS:
         raise ValueError(f"Unsupported target: {target}")
-    candidate = Path(target_ref)
-    if candidate.exists() or target_ref.startswith(("./", "../", "/")) or target_ref.endswith("plugin-source.json"):
-        descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
-        if not descriptor.is_file() or descriptor.is_symlink():
-            raise ValueError(f"Plugin descriptor not found or is a symlink: {descriptor}")
+    descriptor, _, _, _ = _resolve_target_descriptor(root, target_ref)
+    if descriptor.resolve() != descriptor:
+        raise ValueError(f"Plugin descriptor path must not contain symlinks: {descriptor}")
+    source_dir = descriptor.parent
+
+    with output_lock(source_dir):
+        if descriptor.is_symlink() or descriptor.resolve() != descriptor:
+            raise ValueError(f"Plugin descriptor path must not contain symlinks: {descriptor}")
         manifest = read_json(descriptor)
         name = identifier(manifest.get("name"))
-        source_dir = descriptor.parent
-    else:
-        source_dir, manifest = read_source(root, target_ref)
-        descriptor = source_dir / "plugin-source.json"
-        name = manifest["name"]
+        profiles = manifest.get("targets")
+        if not isinstance(profiles, dict):
+            raise ValueError(f"Invalid target profiles for {name}")
+        if target in profiles:
+            raise ValueError(f"Target {target!r} is already declared for {name}")
 
-    profiles = manifest.get("targets")
-    if not isinstance(profiles, dict):
-        raise ValueError(f"Invalid target profiles for {name}")
-    if target in profiles:
-        raise ValueError(f"Target {target!r} is already declared for {name}")
+        profile: dict = {"capabilities": capabilities or ["skills"]}
+        if variant is not None:
+            profile["variant"] = identifier(variant)
+        profiles[target] = profile
 
-    profile: dict = {"capabilities": capabilities or ["skills"]}
-    if variant is not None:
-        profile["variant"] = identifier(variant)
-    profiles[target] = profile
+        if isinstance(manifest.get("supported_platforms"), list):
+            if target not in manifest["supported_platforms"]:
+                manifest["supported_platforms"].append(target)
 
-    if isinstance(manifest.get("supported_platforms"), list):
-        if target not in manifest["supported_platforms"]:
-            manifest["supported_platforms"].append(target)
+        if isinstance(manifest.get("components"), list):
+            for comp in manifest["components"]:
+                if (
+                    isinstance(comp, dict)
+                    and isinstance(comp.get("platforms"), list)
+                    and target not in comp["platforms"]
+                ):
+                    comp["platforms"].append(target)
 
-    validate_handoff_contract(manifest, name, source_dir=source_dir, check_paths=False)
-    write_json(descriptor, manifest)
+        validate_handoff_contract(manifest, name, source_dir=source_dir, check_paths=False)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=".plugin-source-",
+            suffix=".tmp",
+            dir=source_dir,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        try:
+            os.replace(tmp_path, descriptor)
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            raise
     return {
         "ok": True,
         "plugin": name,
@@ -520,7 +555,7 @@ def copy_tree(source: Path, destination: Path, skip: set[str] | None = None) -> 
 
 
 def parse_skill(content: str, skill_id: str) -> tuple[dict[str, str], str]:
-    parts = re.split(r"(?m)^---[ \t]*\n", content, maxsplit=2)
+    parts = re.split(r"(?m)^---[ \t]*\r?\n", content, maxsplit=2)
     if len(parts) != 3 or parts[0]:
         raise ValueError(f"Skill {skill_id} requires YAML frontmatter")
     metadata, body = parts[1:]
@@ -597,7 +632,10 @@ def render_skills(layers: list[Path], package: Path, target: str, options: dict)
         path.write_text(effective, encoding="utf-8")
         paths.append(path)
     for path in paths:
-        for link in re.findall(r"\]\(([^\s()]+)\)", path.read_text(encoding="utf-8")):
+        raw_skill = path.read_text(encoding="utf-8")
+        # Strip fenced code blocks before checking relative markdown links.
+        unscoped = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", raw_skill)
+        for link in re.findall(r"\]\(([^\s()]+)\)", unscoped):
             parts = urlsplit(link)
             if parts.scheme or parts.netloc or not parts.path:
                 continue
@@ -656,19 +694,29 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
             elif target == "antigravity":
                 server = {key: value for key, value in server.items() if key != "type"}
         elif transport == "streamable-http":
-            url = urlsplit(server.get("url", ""))
+            raw_url = server.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                raise ValueError(f"MCP server {name} requires a non-empty string url")
+            url = urlsplit(raw_url)
             if url.scheme != "https" or not url.hostname or url.username or url.password:
                 raise ValueError(f"MCP server {name} needs an HTTPS URL without credentials")
-            headers = {"headers": server["headers"]} if "headers" in server else {}
+            headers: dict[str, dict[str, str]] = {}
+            if "headers" in server:
+                raw_headers = server["headers"]
+                if not isinstance(raw_headers, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, str) for k, v in raw_headers.items()
+                ):
+                    raise ValueError(f"MCP server {name} headers must be a string-to-string object")
+                headers = {"headers": raw_headers}
             if target == "opencode":
-                server = {"type": "remote", "url": server["url"], "disabled": False} | headers
+                server = {"type": "remote", "url": raw_url, "disabled": False} | headers
             elif target == "antigravity":
                 extras = {key: server[key] for key in ("variables", "disabled") if key in server}
-                server = {"url": server["url"]} | headers | extras
+                server = {"url": raw_url} | headers | extras
             elif target == "claude-code":
-                server = {"type": "http", "url": server["url"]} | headers
+                server = {"type": "http", "url": raw_url} | headers
             elif target == "cursor":
-                server = {"url": server["url"]} | headers
+                server = {"url": raw_url} | headers
         else:
             raise ValueError(f"Unsupported MCP transport for {name}: {transport}")
         result[name] = server
@@ -696,6 +744,7 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
     elif target == "opencode":
         config = {
             "$schema": "https://opencode.ai/config.json",
+            "name": manifest["name"],
             "permissions": [{"action": "read", "resource": "*.env*", "effect": "deny"}],
         } | native
         if servers:
@@ -721,7 +770,10 @@ def output_lock(directory: Path) -> Iterator[None]:
     try:
         lock.mkdir()
     except FileExistsError as exc:
-        raise ValueError(f"Another build is publishing to {directory}") from exc
+        raise ValueError(
+            f"Another build is publishing to {directory} "
+            f"(if no build is running, remove stale lock directory {lock})"
+        ) from exc
     try:
         yield
     finally:
@@ -867,8 +919,11 @@ def check_plugin(root: Path, name: str, target: str) -> dict:
         cmd = [sys.executable, "-B", str(root / validators[target]), str(path), "--strict", "--json"]
         if target in ("codex-local", "chatgpt-web"):
             cmd += ["--surface", "all" if target == "chatgpt-web" else target]
+        has_agy = target == "antigravity" and shutil.which("agy") is not None
+        if has_agy:
+            cmd.append("--no-cli")
         checks = [("repo-validator", cmd)]
-        if target == "antigravity" and shutil.which("agy"):
+        if has_agy:
             checks.append(("agy", ["agy", "plugin", "validate", str(path), "--strict", "--json"]))
         results = []
         for label, command in checks:
@@ -1315,16 +1370,7 @@ def _validate_doctor_npm_spec(spec: str) -> str | None:
 
 
 def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
-    candidate = Path(target)
-    if candidate.exists() or target.startswith(("./", "../", "/")) or target.endswith("plugin-source.json"):
-        descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
-        if not descriptor.is_file() or descriptor.is_symlink() or descriptor.parent.is_symlink():
-            raise ValueError(f"Plugin descriptor not found or is a symlink: {descriptor}")
-        manifest = read_json(descriptor)
-        name = identifier(manifest.get("name"))
-    else:
-        _, manifest = read_source(root, target)
-        name = manifest["name"]
+    _, manifest, name, _ = _resolve_target_descriptor(root, target)
 
     default_runners = {"git": "git", "npm": "npx", "pypi": "uvx", "homebrew": "brew", "cargo": "cargo"}
     known_launchers = {"npx", "uvx", "brew", "cargo", "pipx", "python3", "node"}
@@ -1514,6 +1560,7 @@ def main() -> int:
     listing.add_argument("--verify", action="store_true", help="Validate every declared plugin and target")
     batch = commands.add_parser("build-all", help="Build all generated profiles into one output root")
     batch.add_argument("--output-root", type=Path, required=True)
+    batch.add_argument("--replace", action="store_true")
     initialize = commands.add_parser("init", help="Create a canonical plugin source")
     initialize.add_argument("plugin")
     initialize.add_argument("--target", required=True, choices=TARGETS, action="append")
@@ -1575,7 +1622,7 @@ def main() -> int:
                     continue
                 name = plugin["name"]
                 for target in plugin["targets"]:
-                    path = build_plugin(root, name, target, args.output_root)
+                    path = build_plugin(root, name, target, args.output_root, replace=args.replace)
                     packages.append({"plugin": name, "target": target, "path": str(path)})
             result = {"ok": True, "packages": packages}
         elif args.action == "scaffold-native":
@@ -1585,9 +1632,19 @@ def main() -> int:
             )
         elif args.action == "init":
             upstream = None
-            if args.upstream_provider or args.upstream_url or args.upstream_runner:
+            has_upstream_opt = any((
+                args.upstream_provider,
+                args.upstream_url,
+                args.upstream_ref,
+                args.upstream_mode,
+                args.upstream_runner,
+                args.risk_tier is not None,
+            ))
+            if has_upstream_opt:
                 if not args.upstream_provider or not args.upstream_url:
-                    raise ValueError("Provide both --upstream-provider and --upstream-url")
+                    raise ValueError(
+                        "Provide both --upstream-provider and --upstream-url when specifying upstream options"
+                    )
                 upstream = {
                     "provider": args.upstream_provider,
                     "url": args.upstream_url,
