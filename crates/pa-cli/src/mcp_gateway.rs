@@ -3,16 +3,18 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
-use pa_adapters::{index_upstream_tree, resolve_head_sha};
 use pa_core::{
-    ComponentKind, ReduceOptions, RetrievalRequest, SkillCandidate, parse_skill_markdown,
-    reduce_skill_markdown, retrieve_within_budget,
+    ReduceOptions, RetrievalRequest, SkillCandidate, parse_skill_markdown, reduce_skill_markdown,
+    retrieve_within_budget,
 };
 use serde_json::{Map, Value, json};
 
+use crate::skill_loader::{MAX_SKILL_BYTES, load_indexed_skills, read_regular_file_utf8_bounded};
+
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const DEFAULT_SEARCH_BUDGET_TOKENS: usize = 2000;
-const MAX_RESOURCE_BYTES: u64 = 1_048_576; // 1 MiB
+const MAX_FRAME_BYTES: usize = 1_048_576; // 1 MiB per JSON-RPC frame
+const MAX_RESOURCE_BYTES: u64 = 1_048_576; // 1 MiB per Tier-3 resource
 
 const ERR_PARSE: i64 = -32700;
 const ERR_INVALID_REQUEST: i64 = -32600;
@@ -42,8 +44,9 @@ pub struct GatewayState {
 impl GatewayState {
     /// Builds a deterministic, read-only skill index from one or more root directories.
     ///
-    /// First root wins on duplicate skill IDs; symlinked `SKILL.md` files and paths
-    /// escaping their root are skipped. Diagnostics are emitted to `stderr` only.
+    /// First root wins on duplicate skill IDs; symlinked `SKILL.md` files, paths escaping
+    /// their root, oversized files (>1 MiB), invalid UTF-8, and unparseable frontmatter are
+    /// skipped so indexed skills stay aligned with `load_skill`. Diagnostics go to `stderr` only.
     pub fn from_roots(roots: &[PathBuf]) -> Result<Self, String> {
         if roots.is_empty() {
             return Err("at least one --root directory is required".to_string());
@@ -52,82 +55,26 @@ impl GatewayState {
         let mut skills: BTreeMap<String, GatewaySkill> = BTreeMap::new();
 
         for root in roots {
-            let canon_root = fs::canonicalize(root)
-                .map_err(|e| format!("failed resolving root {}: {e}", root.display()))?;
-            if !canon_root.is_dir() {
-                return Err(format!("root {} is not a directory", root.display()));
-            }
-
-            let commit_sha = resolve_head_sha(&canon_root).ok();
-            let index = index_upstream_tree("gateway", "local", "main", commit_sha, &canon_root)
-                .map_err(|e| e.to_string())?;
-
-            for comp in &index.components {
-                if comp.kind != ComponentKind::Skill {
-                    continue;
-                }
-                let src_file = canon_root.join(&comp.relative_path);
-                let Ok(meta) = fs::symlink_metadata(&src_file) else {
-                    continue;
-                };
-                if meta.file_type().is_symlink() || !meta.is_file() {
-                    continue;
-                }
-                let Ok(canon_skill_md) = fs::canonicalize(&src_file) else {
-                    continue;
-                };
-                if !canon_skill_md.starts_with(&canon_root) {
-                    continue;
-                }
-                let Some(parent_dir) = canon_skill_md.parent() else {
-                    continue;
-                };
-                let Ok(canon_skill_dir) = fs::canonicalize(parent_dir) else {
-                    continue;
-                };
-                if !canon_skill_dir.starts_with(&canon_root) {
-                    continue;
-                }
-
-                if skills.contains_key(&comp.id) {
+            let loaded = load_indexed_skills(root, "mcp-gateway", true)?;
+            for skill in loaded {
+                if skills.contains_key(&skill.id) {
                     eprintln!(
                         "mcp-gateway: skipping duplicate skill `{}` from {}",
-                        comp.id,
-                        canon_root.display()
+                        skill.id,
+                        root.display()
                     );
                     continue;
                 }
-
-                let parsed = fs::read_to_string(&canon_skill_md)
-                    .ok()
-                    .and_then(|raw| parse_skill_markdown(&raw).ok());
-                let name = parsed
-                    .as_ref()
-                    .map(|doc| doc.name.clone())
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| comp.id.clone());
-                let description = parsed
-                    .as_ref()
-                    .map(|doc| doc.description.clone())
-                    .filter(|d| !d.trim().is_empty())
-                    .unwrap_or_else(|| comp.description.clone());
-                let depends_on: Vec<String> = comp
-                    .references
-                    .iter()
-                    .filter(|r| r.as_str() != comp.id)
-                    .cloned()
-                    .collect();
-
                 skills.insert(
-                    comp.id.clone(),
+                    skill.id.clone(),
                     GatewaySkill {
-                        id: comp.id.clone(),
-                        name,
-                        description,
-                        depends_on,
-                        tokens: comp.estimated_tokens,
-                        skill_dir: canon_skill_dir,
-                        skill_md_path: canon_skill_md,
+                        id: skill.id,
+                        name: skill.name,
+                        description: skill.description,
+                        depends_on: skill.depends_on,
+                        tokens: skill.tokens,
+                        skill_dir: skill.skill_dir,
+                        skill_md_path: skill.skill_md_path,
                     },
                 );
             }
@@ -155,22 +102,109 @@ pub fn run_stdio(state: &GatewayState) -> Result<(), String> {
     run_stdio_loop(state, stdin.lock(), stdout.lock())
 }
 
+/// Reads a single newline-delimited frame bounded by `max_bytes`.
+///
+/// Returns `Ok(None)` on EOF, `Ok(Some(Ok(bytes)))` for a normal frame, and
+/// `Ok(Some(Err(())))` when a frame exceeds `max_bytes` (draining through `\n` or EOF
+/// without buffering the oversized remainder in memory).
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<Result<Vec<u8>, ()>>> {
+    let mut buf = Vec::new();
+    let mut overflow = false;
+
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            if buf.is_empty() && !overflow {
+                return Ok(None);
+            }
+            return Ok(Some(if overflow { Err(()) } else { Ok(buf) }));
+        }
+
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            if !overflow {
+                let take = pos + 1;
+                if buf.len().saturating_add(take) > max_bytes {
+                    overflow = true;
+                    buf.clear();
+                } else {
+                    buf.extend_from_slice(&avail[..take]);
+                }
+            }
+            reader.consume(pos + 1);
+            return Ok(Some(if overflow { Err(()) } else { Ok(buf) }));
+        }
+
+        let len = avail.len();
+        if !overflow {
+            if buf.len().saturating_add(len) > max_bytes {
+                overflow = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(avail);
+            }
+        }
+        reader.consume(len);
+    }
+}
+
+fn is_valid_request_id(id: &Value) -> bool {
+    matches!(id, Value::String(_) | Value::Number(_))
+}
+
 /// Runs the newline-delimited JSON-RPC 2.0 MCP loop over arbitrary `BufRead` / `Write`.
 ///
-/// Writes strictly single-line JSON-RPC frames to `writer`; zero diagnostics are emitted
-/// on the protocol stream.
+/// Conforms to MCP `2025-03-26` single-message stdio framing:
+/// - Enforces a 1 MiB maximum frame size.
+/// - Requires `"jsonrpc": "2.0"` and rejects invalid `id` types (`null`, bool, object, array).
+/// - Intentionally rejects JSON-RPC batch arrays with `-32600` to keep stdio memory bounded.
+/// - Returns tool-execution failures as `{ content: [...], isError: true }`.
+/// - Emits zero diagnostics on the protocol stream.
 pub fn run_stdio_loop<R: BufRead, W: Write>(
     state: &GatewayState,
-    reader: R,
+    mut reader: R,
     mut writer: W,
 ) -> Result<(), String> {
-    for line_res in reader.lines() {
-        let line = line_res.map_err(|e| format!("failed reading stdin: {e}"))?;
+    loop {
+        let frame = match read_bounded_line(&mut reader, MAX_FRAME_BYTES) {
+            Ok(Some(res)) => res,
+            Ok(None) => break,
+            Err(e) => return Err(format!("failed reading stdin: {e}")),
+        };
+
+        let bytes = match frame {
+            Ok(b) => b,
+            Err(()) => {
+                send_error(
+                    &mut writer,
+                    Value::Null,
+                    ERR_INVALID_REQUEST,
+                    format!("invalid request: frame exceeds {MAX_FRAME_BYTES} byte limit"),
+                )?;
+                continue;
+            }
+        };
+
+        let line = match std::str::from_utf8(&bytes) {
+            Ok(s) => s,
+            Err(err) => {
+                send_error(
+                    &mut writer,
+                    Value::Null,
+                    ERR_PARSE,
+                    format!("parse error: invalid UTF-8 ({err})"),
+                )?;
+                continue;
+            }
+        };
+
         if line.trim().is_empty() {
             continue;
         }
 
-        let req: Value = match serde_json::from_str(&line) {
+        let req: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(err) => {
                 send_error(
@@ -184,20 +218,49 @@ pub fn run_stdio_loop<R: BufRead, W: Write>(
         };
 
         let Some(obj) = req.as_object() else {
+            let msg = if req.is_array() {
+                "invalid request: JSON-RPC batching is not supported by this stdio gateway"
+            } else {
+                "invalid request: expected JSON object"
+            };
             send_error(
                 &mut writer,
                 Value::Null,
                 ERR_INVALID_REQUEST,
-                "invalid request: expected JSON object".to_string(),
+                msg.to_string(),
             )?;
             continue;
         };
 
-        let Some(method) = obj.get("method").and_then(Value::as_str) else {
-            let id = obj.get("id").cloned().unwrap_or(Value::Null);
+        // Extract `id` before validation so protocol errors reflect valid IDs only.
+        let id_field = obj.get("id");
+        if let Some(id_val) = id_field
+            && !is_valid_request_id(id_val)
+        {
             send_error(
                 &mut writer,
-                id,
+                Value::Null,
+                ERR_INVALID_REQUEST,
+                "invalid request: `id` must be a string or number".to_string(),
+            )?;
+            continue;
+        }
+        let err_id = id_field.cloned().unwrap_or(Value::Null);
+
+        if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            send_error(
+                &mut writer,
+                err_id,
+                ERR_INVALID_REQUEST,
+                "invalid request: `jsonrpc` must be \"2.0\"".to_string(),
+            )?;
+            continue;
+        }
+
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            send_error(
+                &mut writer,
+                err_id,
                 ERR_INVALID_REQUEST,
                 "invalid request: missing string `method`".to_string(),
             )?;
@@ -205,7 +268,7 @@ pub fn run_stdio_loop<R: BufRead, W: Write>(
         };
 
         // Notifications omit `id` and must not receive a response.
-        let Some(req_id) = obj.get("id").cloned() else {
+        let Some(req_id) = id_field.cloned() else {
             continue;
         };
 
@@ -243,6 +306,13 @@ fn send_error<W: Write>(
     write_frame(writer, &frame)
 }
 
+fn tool_error_result(message: impl Into<String>) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": message.into() }],
+        "isError": true,
+    })
+}
+
 fn write_frame<W: Write>(writer: &mut W, frame: &Value) -> Result<(), String> {
     let encoded = serde_json::to_string(frame).map_err(|e| e.to_string())?;
     writer
@@ -250,6 +320,18 @@ fn write_frame<W: Write>(writer: &mut W, frame: &Value) -> Result<(), String> {
         .and_then(|()| writer.write_all(b"\n"))
         .and_then(|()| writer.flush())
         .map_err(|e| format!("failed writing stdout: {e}"))
+}
+
+fn reject_unknown_args(args: &Map<String, Value>, allowed: &[&str]) -> Result<(), (i64, String)> {
+    for key in args.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err((
+                ERR_INVALID_PARAMS,
+                format!("unexpected argument `{key}` (additionalProperties: false)"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn handle_request(
@@ -404,6 +486,7 @@ fn tool_search_skills(
     state: &GatewayState,
     args: &Map<String, Value>,
 ) -> Result<Value, (i64, String)> {
+    reject_unknown_args(args, &["query", "budget_tokens"])?;
     let query = args
         .get("query")
         .and_then(Value::as_str)
@@ -430,8 +513,10 @@ fn tool_search_skills(
     };
 
     let req = RetrievalRequest::new(query, budget_tokens);
-    let result = retrieve_within_budget(&state.candidates, &req)
-        .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+    let result = match retrieve_within_budget(&state.candidates, &req) {
+        Ok(r) => r,
+        Err(e) => return Ok(tool_error_result(e.to_string())),
+    };
 
     let matches: Vec<Value> = result
         .selected
@@ -469,6 +554,7 @@ fn tool_load_skill(
     state: &GatewayState,
     args: &Map<String, Value>,
 ) -> Result<Value, (i64, String)> {
+    reject_unknown_args(args, &["skill_id", "reduced", "aggressive"])?;
     let skill_id = args
         .get("skill_id")
         .and_then(Value::as_str)
@@ -497,40 +583,36 @@ fn tool_load_skill(
     };
     let use_reducer = reduced_flag || aggressive;
 
-    let skill = state
-        .skills
-        .get(skill_id)
-        .ok_or_else(|| (ERR_INVALID_PARAMS, format!("unknown skill `{skill_id}`")))?;
+    let Some(skill) = state.skills.get(skill_id) else {
+        return Ok(tool_error_result(format!("unknown skill `{skill_id}`")));
+    };
 
-    let meta = fs::symlink_metadata(&skill.skill_md_path)
-        .map_err(|_| (ERR_INTERNAL, format!("skill `{skill_id}` is unavailable")))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err((
-            ERR_INVALID_PARAMS,
-            format!("refusing to read non-regular or symlinked SKILL.md for `{skill_id}`"),
-        ));
-    }
-
-    let raw = fs::read_to_string(&skill.skill_md_path).map_err(|e| {
-        (
-            ERR_INTERNAL,
-            format!("failed reading skill `{skill_id}`: {e}"),
-        )
-    })?;
+    let raw = match read_regular_file_utf8_bounded(&skill.skill_md_path, MAX_SKILL_BYTES) {
+        Ok(content) => content,
+        Err(err) => {
+            return Ok(tool_error_result(format!(
+                "failed reading skill `{skill_id}`: {err}"
+            )));
+        }
+    };
 
     let resources = list_safe_resources(&skill.skill_dir);
 
     let structured = if use_reducer {
-        let reduced = reduce_skill_markdown(
+        let reduced = match reduce_skill_markdown(
             &raw,
             &ReduceOptions {
                 aggressive,
                 ..ReduceOptions::default()
             },
-        )
-        .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
-        let doc =
-            parse_skill_markdown(&reduced.content).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        ) {
+            Ok(r) => r,
+            Err(e) => return Ok(tool_error_result(e.to_string())),
+        };
+        let doc = match parse_skill_markdown(&reduced.content) {
+            Ok(d) => d,
+            Err(e) => return Ok(tool_error_result(e.to_string())),
+        };
         json!({
             "skill_id": skill.id,
             "name": doc.name,
@@ -548,7 +630,10 @@ fn tool_load_skill(
             "body": doc.body,
         })
     } else {
-        let doc = parse_skill_markdown(&raw).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        let doc = match parse_skill_markdown(&raw) {
+            Ok(d) => d,
+            Err(e) => return Ok(tool_error_result(e.to_string())),
+        };
         json!({
             "skill_id": skill.id,
             "name": doc.name,
@@ -574,6 +659,7 @@ fn tool_read_skill_resource(
     state: &GatewayState,
     args: &Map<String, Value>,
 ) -> Result<Value, (i64, String)> {
+    reject_unknown_args(args, &["skill_id", "path"])?;
     let skill_id = args
         .get("skill_id")
         .and_then(Value::as_str)
@@ -597,37 +683,23 @@ fn tool_read_skill_resource(
             )
         })?;
 
-    let skill = state
-        .skills
-        .get(skill_id)
-        .ok_or_else(|| (ERR_INVALID_PARAMS, format!("unknown skill `{skill_id}`")))?;
+    let Some(skill) = state.skills.get(skill_id) else {
+        return Ok(tool_error_result(format!("unknown skill `{skill_id}`")));
+    };
 
-    let target_path = resolve_safe_resource_path(&skill.skill_dir, rel_raw)?;
-    let meta = fs::symlink_metadata(&target_path).map_err(|_| {
-        (
-            ERR_INVALID_PARAMS,
-            format!("resource `{rel_raw}` not found"),
-        )
-    })?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err((
-            ERR_INVALID_PARAMS,
-            format!("resource `{rel_raw}` must be a regular non-symlink file"),
-        ));
-    }
-    if meta.len() > MAX_RESOURCE_BYTES {
-        return Err((
-            ERR_INVALID_PARAMS,
-            format!("resource `{rel_raw}` exceeds {MAX_RESOURCE_BYTES} byte limit"),
-        ));
-    }
+    let target_path = match resolve_safe_resource_path(&skill.skill_dir, rel_raw) {
+        Ok(p) => p,
+        Err(msg) => return Ok(tool_error_result(msg)),
+    };
 
-    let content = fs::read_to_string(&target_path).map_err(|_| {
-        (
-            ERR_INVALID_PARAMS,
-            format!("resource `{rel_raw}` is not valid UTF-8 text"),
-        )
-    })?;
+    let content = match read_regular_file_utf8_bounded(&target_path, MAX_RESOURCE_BYTES) {
+        Ok(c) => c,
+        Err(msg) => {
+            return Ok(tool_error_result(format!(
+                "resource `{rel_raw}` unavailable: {msg}"
+            )));
+        }
+    };
     let bytes = content.len();
 
     let payload = json!({
@@ -643,15 +715,12 @@ fn tool_read_skill_resource(
     }))
 }
 
-fn resolve_safe_resource_path(skill_dir: &Path, rel_raw: &str) -> Result<PathBuf, (i64, String)> {
+fn resolve_safe_resource_path(skill_dir: &Path, rel_raw: &str) -> Result<PathBuf, String> {
     if rel_raw.contains('\0') {
-        return Err((ERR_INVALID_PARAMS, "invalid path: contains NUL byte".into()));
+        return Err("invalid path: contains NUL byte".into());
     }
     if rel_raw.starts_with('/') || rel_raw.starts_with('\\') {
-        return Err((
-            ERR_INVALID_PARAMS,
-            "invalid path: absolute paths are rejected".into(),
-        ));
+        return Err("invalid path: absolute paths are rejected".into());
     }
 
     let rel = Path::new(rel_raw);
@@ -663,53 +732,32 @@ fn resolve_safe_resource_path(skill_dir: &Path, rel_raw: &str) -> Result<PathBuf
             Component::Normal(seg) => {
                 saw_normal = true;
                 current.push(seg);
-                let meta = fs::symlink_metadata(&current).map_err(|_| {
-                    (
-                        ERR_INVALID_PARAMS,
-                        format!("resource `{rel_raw}` not found"),
-                    )
-                })?;
+                let meta = fs::symlink_metadata(&current)
+                    .map_err(|_| format!("resource `{rel_raw}` not found"))?;
                 if meta.file_type().is_symlink() {
-                    return Err((
-                        ERR_INVALID_PARAMS,
-                        format!("invalid path: symlinks are rejected in `{rel_raw}`"),
+                    return Err(format!(
+                        "invalid path: symlinks are rejected in `{rel_raw}`"
                     ));
                 }
             }
             Component::CurDir => {}
             Component::ParentDir => {
-                return Err((
-                    ERR_INVALID_PARAMS,
-                    "invalid path: parent traversal `..` is rejected".into(),
-                ));
+                return Err("invalid path: parent traversal `..` is rejected".into());
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err((
-                    ERR_INVALID_PARAMS,
-                    "invalid path: absolute paths are rejected".into(),
-                ));
+                return Err("invalid path: absolute paths are rejected".into());
             }
         }
     }
 
     if !saw_normal {
-        return Err((
-            ERR_INVALID_PARAMS,
-            "invalid path: empty relative path".into(),
-        ));
+        return Err("invalid path: empty relative path".into());
     }
 
-    let canon_target = fs::canonicalize(&current).map_err(|_| {
-        (
-            ERR_INVALID_PARAMS,
-            format!("resource `{rel_raw}` not found"),
-        )
-    })?;
+    let canon_target =
+        fs::canonicalize(&current).map_err(|_| format!("resource `{rel_raw}` not found"))?;
     if !canon_target.starts_with(skill_dir) {
-        return Err((
-            ERR_INVALID_PARAMS,
-            "invalid path: resolved path escapes skill directory".into(),
-        ));
+        return Err("invalid path: resolved path escapes skill directory".into());
     }
 
     Ok(canon_target)
@@ -884,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn load_skill_returns_exact_reduced_and_error_for_unknown() {
+    fn load_skill_returns_exact_reduced_and_is_error_for_unknown() {
         let root = make_temp_dir("load");
         let skill_dir = root.join("skills").join("builder");
         fs::create_dir_all(skill_dir.join("references")).unwrap();
@@ -958,13 +1006,19 @@ mod tests {
                     .unwrap()
         );
 
-        assert_eq!(responses[2]["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(responses[2]["result"]["isError"], true);
+        assert!(
+            responses[2]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("unknown skill")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn read_skill_resource_serves_valid_files_and_blocks_traversal_and_symlinks() {
+    fn read_skill_resource_serves_valid_files_and_returns_is_error_for_traversal_and_symlinks() {
         let root = make_temp_dir("resource");
         let outside = make_temp_dir("outside");
         let secret_file = outside.join("secret.txt");
@@ -1042,13 +1096,149 @@ mod tests {
             responses[0]["result"]["content"][0]["text"],
             "Safe reference content.\n"
         );
-        assert_eq!(responses[1]["error"]["code"], ERR_INVALID_PARAMS);
-        assert_eq!(responses[2]["error"]["code"], ERR_INVALID_PARAMS);
-        assert_eq!(responses[3]["error"]["code"], ERR_INVALID_PARAMS);
-        #[cfg(unix)]
-        assert_eq!(responses[4]["error"]["code"], ERR_INVALID_PARAMS);
+        for resp in &responses[1..] {
+            assert_eq!(resp["result"]["isError"], true);
+        }
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn mcp_conformance_rejects_bad_jsonrpc_id_batch_and_extra_args() {
+        let root = make_temp_dir("conformance");
+        let skill_dir = root.join("skills").join("alpha");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: alpha\ndescription: Alpha skill.\n---\nAlpha body.\n",
+        )
+        .unwrap();
+
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        let responses = run_rpc_lines(
+            &state,
+            &[
+                json!({ "id": 1, "method": "ping" }),
+                json!({ "jsonrpc": "1.0", "id": 2, "method": "ping" }),
+                json!({ "jsonrpc": "2.0", "id": null, "method": "ping" }),
+                json!({ "jsonrpc": "2.0", "id": true, "method": "ping" }),
+                json!({ "jsonrpc": "2.0", "id": {}, "method": "ping" }),
+                json!({ "jsonrpc": "2.0", "id": [], "method": "ping" }),
+                json!([{ "jsonrpc": "2.0", "id": 7, "method": "ping" }]),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 8,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "search_skills",
+                        "arguments": { "query": "alpha", "extra": 123 }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "load_skill",
+                        "arguments": { "skill_id": "alpha", "unknown": true }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "read_skill_resource",
+                        "arguments": { "skill_id": "alpha", "path": "SKILL.md", "foo": "bar" }
+                    }
+                }),
+            ],
+        );
+
+        assert_eq!(responses.len(), 10);
+        for resp in &responses[..7] {
+            assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST, "{resp}");
+        }
+        for resp in &responses[7..] {
+            assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS, "{resp}");
+            assert!(
+                resp["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("additionalProperties"),
+                "{resp}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_oversized_frame_oversized_skill_and_oversized_resource() {
+        let root = make_temp_dir("caps");
+        let good_dir = root.join("skills").join("good");
+        let big_dir = root.join("skills").join("oversized");
+        let bad_dir = root.join("skills").join("invalid-fm");
+        fs::create_dir_all(good_dir.join("references")).unwrap();
+        fs::create_dir_all(&big_dir).unwrap();
+        fs::create_dir_all(&bad_dir).unwrap();
+
+        fs::write(
+            good_dir.join("SKILL.md"),
+            "---\nname: good\ndescription: Good skill.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(
+            good_dir.join("references").join("huge.txt"),
+            "x".repeat((MAX_RESOURCE_BYTES as usize) + 16),
+        )
+        .unwrap();
+        fs::write(
+            big_dir.join("SKILL.md"),
+            format!(
+                "---\nname: oversized\ndescription: Too big.\n---\n{}",
+                "a".repeat((MAX_SKILL_BYTES as usize) + 64)
+            ),
+        )
+        .unwrap();
+        fs::write(bad_dir.join("SKILL.md"), "not valid frontmatter\n").unwrap();
+
+        // Indexing skips oversized and invalid frontmatter skills cleanly.
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        assert!(state.skills.contains_key("good"));
+        assert!(!state.skills.contains_key("oversized"));
+        assert!(!state.skills.contains_key("invalid-fm"));
+
+        // Oversized frame returns -32600 without terminating the loop.
+        let mut input = "x".repeat(MAX_FRAME_BYTES + 128);
+        input.push('\n');
+        input.push_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        input.push_str(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"read_skill_resource\",\"arguments\":{\"skill_id\":\"good\",\"path\":\"references/huge.txt\"}}}\n",
+        );
+
+        let mut output = Vec::new();
+        run_stdio_loop(&state, input.as_bytes(), &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let frames: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("valid json frame"))
+            .collect();
+
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0]["error"]["code"], ERR_INVALID_REQUEST);
+        assert_eq!(frames[1]["id"], 1);
+        assert_eq!(frames[1]["result"], json!({}));
+        assert_eq!(frames[2]["id"], 2);
+        assert_eq!(frames[2]["result"]["isError"], true);
+        assert!(
+            frames[2]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("byte limit")
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
