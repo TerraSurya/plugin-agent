@@ -907,6 +907,525 @@ def write_local_marketplace(directory: Path) -> Path:
     return path
 
 
+def _safe_child_path(root: Path, canon_root: Path, rel: str) -> Path | None:
+    parts = [p for p in rel.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        return None
+    cur = root
+    for idx, part in enumerate(parts):
+        cur = cur / part
+        if not cur.exists() and not cur.is_symlink():
+            return None
+        if cur.is_symlink():
+            return None
+        if idx + 1 < len(parts) and not cur.is_dir():
+            return None
+    resolved = cur.resolve()
+    if not resolved.is_relative_to(canon_root):
+        return None
+    return cur
+
+
+def _read_json_obj_safe(path: Path | None) -> dict | None:
+    if path is None or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (ValueError, OSError):
+        return None
+
+
+def _extract_catalog_plugins(data: dict | None) -> list[str]:
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("plugins")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for entry in raw:
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            name = entry["name"].strip()
+            if name and name not in out:
+                out.append(name)
+    return out
+
+
+def _has_non_empty_json_key(path: Path | None, key: str) -> bool:
+    obj = _read_json_obj_safe(path)
+    if obj is None:
+        return False
+    val = obj.get(key)
+    return (isinstance(val, (dict, list)) and len(val) > 0)
+
+
+def sniff_plugin(target_path: Path) -> dict:
+    if target_path.is_symlink() or not target_path.is_dir():
+        raise ValueError(f"Plugin root must be a non-symlink directory: {target_path}")
+    canon_root = target_path.resolve()
+
+    ps_json = _safe_child_path(target_path, canon_root, "plugin-source.json")
+    claude_json = _safe_child_path(target_path, canon_root, ".claude-plugin/plugin.json")
+    claude_mp = _safe_child_path(target_path, canon_root, ".claude-plugin/marketplace.json")
+    agy_json = _safe_child_path(target_path, canon_root, ".antigravity-plugin/plugin.json")
+    codex_mp = _safe_child_path(target_path, canon_root, ".agents/plugins/marketplace.json")
+    oc_root = _safe_child_path(target_path, canon_root, "opencode.json")
+    oc_nested = _safe_child_path(target_path, canon_root, ".opencode/opencode.json")
+    oc_plugins = _safe_child_path(target_path, canon_root, ".opencode/plugins")
+    cursor_json = _safe_child_path(target_path, canon_root, ".cursor-plugin/plugin.json")
+    cursor_rules = _safe_child_path(target_path, canon_root, ".cursor/rules")
+    cursor_skills = _safe_child_path(target_path, canon_root, ".cursor/skills")
+    cursor_mcp = _safe_child_path(target_path, canon_root, ".cursor/mcp.json")
+
+    codex_toml = _safe_child_path(target_path, canon_root, ".codex/config.toml")
+    codex_has_mcp = False
+    if codex_toml and codex_toml.is_file():
+        try:
+            text = codex_toml.read_text(encoding="utf-8")
+            codex_has_mcp = any(
+                line.strip() and not line.strip().startswith("#")
+                and (line.strip().startswith("[mcp_servers") or line.strip().startswith("mcp_servers."))
+                for line in text.splitlines()
+            )
+        except OSError:
+            pass
+
+    has_mcp = (
+        (_safe_child_path(target_path, canon_root, "mcp_config.json") is not None)
+        or (_safe_child_path(target_path, canon_root, ".mcp.json") is not None)
+        or (_safe_child_path(target_path, canon_root, ".claude/.mcp.json") is not None)
+        or (_safe_child_path(target_path, canon_root, ".agents/mcp_config.json") is not None)
+        or (cursor_mcp is not None)
+        or _has_non_empty_json_key(oc_root, "mcp")
+        or _has_non_empty_json_key(oc_nested, "mcp")
+        or codex_has_mcp
+    )
+
+    def _dir_non_empty(path: Path | None) -> bool:
+        if path is None or not path.is_dir() or path.is_symlink():
+            return False
+        return any(not child.is_symlink() and child.resolve().is_relative_to(canon_root) for child in path.iterdir())
+
+    has_hooks = (
+        _dir_non_empty(_safe_child_path(target_path, canon_root, "hooks"))
+        or _dir_non_empty(_safe_child_path(target_path, canon_root, ".claude/hooks"))
+        or _dir_non_empty(oc_plugins)
+        or _has_non_empty_json_key(_safe_child_path(target_path, canon_root, ".claude/settings.json"), "hooks")
+        or _has_non_empty_json_key(_safe_child_path(target_path, canon_root, ".claude/settings.local.json"), "hooks")
+    )
+
+    catalog_plugins: list[str] = []
+    name: str | None = None
+    if ps_json and ps_json.is_file():
+        fmt = "plugin-source-json"
+        obj = _read_json_obj_safe(ps_json) or {}
+        name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
+        for comp in obj.get("components", []) if isinstance(obj.get("components"), list) else []:
+            if isinstance(comp, dict):
+                if comp.get("kind") == "mcp-server":
+                    has_mcp = True
+                elif comp.get("kind") == "hook":
+                    has_hooks = True
+    elif claude_json and claude_json.is_file():
+        fmt = "claude-plugin"
+        obj = _read_json_obj_safe(claude_json) or {}
+        name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
+        if isinstance(obj.get("mcpServers"), dict):
+            has_mcp = True
+        if obj.get("hooks") is not None:
+            has_hooks = True
+        catalog_plugins = _extract_catalog_plugins(_read_json_obj_safe(claude_mp))
+    elif claude_mp and claude_mp.is_file():
+        fmt = "claude-marketplace"
+        obj = _read_json_obj_safe(claude_mp) or {}
+        raw_name = obj.get("name") or obj.get("title")
+        name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+        catalog_plugins = _extract_catalog_plugins(obj)
+    elif agy_json and agy_json.is_file():
+        fmt = "antigravity-plugin"
+        obj = _read_json_obj_safe(agy_json) or {}
+        name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
+    elif codex_mp and codex_mp.is_file():
+        fmt = "codex-marketplace"
+        obj = _read_json_obj_safe(codex_mp) or {}
+        raw_name = obj.get("name") or obj.get("title")
+        name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+        catalog_plugins = _extract_catalog_plugins(obj)
+    elif (oc_root and oc_root.is_file()) or (oc_nested and oc_nested.is_file()) or (oc_plugins and oc_plugins.is_dir()):
+        fmt = "opencode-plugin"
+        obj = _read_json_obj_safe(oc_root) or _read_json_obj_safe(oc_nested) or {}
+        name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
+    elif (
+        (cursor_json and cursor_json.is_file())
+        or (cursor_rules and cursor_rules.is_dir())
+        or (cursor_skills and cursor_skills.is_dir())
+        or (cursor_mcp and cursor_mcp.is_file())
+    ):
+        fmt = "cursor-plugin"
+        obj = _read_json_obj_safe(cursor_json) or {}
+        name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
+    else:
+        found_skill = False
+        for root_dir, dirs, files in os.walk(target_path):
+            cur = Path(root_dir)
+            depth = len(cur.relative_to(target_path).parts)
+            dirs[:] = [d for d in sorted(dirs) if d not in {".git", "target", "node_modules", "__pycache__"} and not (cur / d).is_symlink()]
+            if depth > 4:
+                dirs[:] = []
+                continue
+            if "SKILL.md" in files and not (cur / "SKILL.md").is_symlink() and (cur / "SKILL.md").resolve().is_relative_to(canon_root):
+                found_skill = True
+                break
+        if found_skill:
+            fmt = "raw-skills-dir"
+            name = target_path.name or None
+        else:
+            fmt = "unknown"
+
+    return {
+        "ok": True,
+        "format": fmt,
+        "name": name,
+        "root": str(target_path),
+        "has_mcp": has_mcp,
+        "has_hooks": has_hooks,
+        "catalog_plugins": catalog_plugins,
+    }
+
+
+def _validate_pkg_spec(spec: str) -> None:
+    if spec.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/@=:+\\-]+", spec) or "\\" in spec:
+        raise ValueError(f"Invalid package identifier: {spec!r}")
+
+
+def _split_pkg_version(spec: str, *, pypi: bool = False) -> tuple[str, str | None]:
+    if pypi and "==" in spec:
+        pkg, ver = spec.split("==", 1)
+        return pkg, (ver or None)
+    if spec.startswith("@"):
+        rest = spec[1:]
+        if "@" in rest:
+            idx = rest.find("@") + 1
+            return spec[:idx], (spec[idx + 1:] or None)
+        return spec, None
+    if "@" in spec:
+        pkg, ver = spec.rsplit("@", 1)
+        return pkg, (ver or None)
+    return spec, None
+
+
+def inspect_upstream(provider: str, target: str, runner: str | None = None) -> dict:
+    if provider not in UPSTREAM_PROVIDERS:
+        raise ValueError(f"Unsupported provider: {provider!r}")
+    spec = target.strip()
+    if not spec or any(ord(ch) < 32 for ch in spec):
+        raise ValueError("Upstream target must be non-empty without control characters")
+    if runner is not None and runner not in UPSTREAM_RUNNERS:
+        raise ValueError(f"Invalid runner {runner!r}: expected one of {', '.join(sorted(UPSTREAM_RUNNERS))}")
+
+    warnings: list[str] = []
+    if provider == "local":
+        sniffed = sniff_plugin(Path(spec))
+        ps_obj = _read_json_obj_safe(Path(spec) / "plugin-source.json")
+        license_id = ps_obj.get("license") if ps_obj and isinstance(ps_obj.get("license"), str) else None
+        risk = 2 if sniffed["has_mcp"] else 1 if sniffed["has_hooks"] else 0
+        if sniffed["format"] == "unknown":
+            warnings.append("No recognized plugin manifest or SKILL.md layout found.")
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": spec,
+            "runner": runner,
+            "riskTier": risk,
+            "version": None,
+            "license": license_id,
+            "recommendedInvocation": None,
+            "recommendedMcp": None,
+            "prerequisites": [],
+            "detectedFormat": sniffed["format"],
+            "catalogPlugins": sniffed["catalog_plugins"],
+            "warnings": warnings,
+        }
+    if provider == "git":
+        if not spec.startswith(("https://", "http://", "ssh://", "git@")):
+            raise ValueError("Git upstream must use https://, http://, ssh://, or git@ URL")
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": spec,
+            "runner": runner,
+            "riskTier": 0,
+            "version": None,
+            "license": None,
+            "recommendedInvocation": f"git clone --depth 1 {spec}",
+            "recommendedMcp": None,
+            "prerequisites": ["git available on PATH", "Pin an exact commit SHA and verify upstream license"],
+            "detectedFormat": None,
+            "catalogPlugins": [],
+            "warnings": ["Inspect contents with `sniff` after fetching to confirm Risk Tier and MCP/hook presence."],
+        }
+    if provider in ("remote-http", "release-asset"):
+        parsed = urlsplit(spec)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError(f"{provider} target must be an HTTPS URL without credentials")
+        mcp = {"type": "streamable-http", "url": spec} if provider == "remote-http" else None
+        prereq = (
+            ["Network access to the HTTPS endpoint", "Configure auth headers via environment variables"]
+            if provider == "remote-http"
+            else ["Verify release archive SHA-256 checksum before execution"]
+        )
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": spec,
+            "runner": None if provider == "remote-http" else runner,
+            "riskTier": 2,
+            "version": None,
+            "license": None,
+            "recommendedInvocation": None,
+            "recommendedMcp": mcp,
+            "prerequisites": prereq,
+            "detectedFormat": None,
+            "catalogPlugins": [],
+            "warnings": warnings,
+        }
+
+    _validate_pkg_spec(spec)
+    pkg, version = _split_pkg_version(spec, pypi=(provider == "pypi"))
+    if provider == "npm":
+        chosen = runner or "npx"
+        args = ["-y", spec] if chosen == "npx" else [spec]
+        if not version:
+            warnings.append("Consider pinning an exact package version (e.g. pkg@x.y.z).")
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": pkg,
+            "runner": chosen,
+            "riskTier": 2,
+            "version": version,
+            "license": None,
+            "recommendedInvocation": f"{chosen} {' '.join(args)}",
+            "recommendedMcp": {"type": "stdio", "command": chosen, "args": args},
+            "prerequisites": [f"{chosen} installed on PATH", "Node.js runtime available"],
+            "detectedFormat": None,
+            "catalogPlugins": [],
+            "warnings": warnings,
+        }
+    if provider == "pypi":
+        chosen = runner or "uvx"
+        if not version:
+            warnings.append("Consider pinning an exact package version (e.g. pkg==x.y.z).")
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": pkg,
+            "runner": chosen,
+            "riskTier": 2,
+            "version": version,
+            "license": None,
+            "recommendedInvocation": f"{chosen} {spec}",
+            "recommendedMcp": {"type": "stdio", "command": chosen, "args": [spec]},
+            "prerequisites": [f"{chosen} installed on PATH"],
+            "detectedFormat": None,
+            "catalogPlugins": [],
+            "warnings": warnings,
+        }
+    if provider == "homebrew":
+        chosen = runner or "brew"
+        bin_name = pkg.rsplit("/", 1)[-1]
+        return {
+            "ok": True,
+            "provider": provider,
+            "target": pkg,
+            "runner": chosen,
+            "riskTier": 2,
+            "version": version,
+            "license": None,
+            "recommendedInvocation": f"brew install {pkg}",
+            "recommendedMcp": {"type": "stdio", "command": bin_name, "args": []},
+            "prerequisites": ["Homebrew (`brew`) installed on PATH", f"Installed formula binary `{bin_name}` on PATH"],
+            "detectedFormat": None,
+            "catalogPlugins": [],
+            "warnings": warnings,
+        }
+    chosen = runner or "cargo"
+    inv = f"cargo install --locked {pkg} --version {version}" if version else f"cargo install --locked {pkg}"
+    return {
+        "ok": True,
+        "provider": provider,
+        "target": pkg,
+        "runner": chosen,
+        "riskTier": 2,
+        "version": version,
+        "license": None,
+        "recommendedInvocation": inv,
+        "recommendedMcp": {"type": "stdio", "command": pkg, "args": []},
+        "prerequisites": ["Rust toolchain (`cargo`) installed on PATH", f"Installed binary `{pkg}` on PATH"],
+        "detectedFormat": None,
+        "catalogPlugins": [],
+        "warnings": warnings,
+    }
+
+
+def _extract_env_var_names(text: str, out: set[str]) -> None:
+    ignored = {"PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"}
+    for match in re.findall(r"\$\{([A-Z0-9_]+)\}", text):
+        if match not in ignored:
+            out.add(match)
+    for match in re.findall(r"\{env:([A-Z0-9_]+)\}", text):
+        if match not in ignored:
+            out.add(match)
+
+
+def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
+    candidate = Path(target)
+    if candidate.exists() or target.startswith(("./", "../", "/")) or target.endswith("plugin-source.json"):
+        descriptor = candidate / "plugin-source.json" if candidate.is_dir() else candidate
+        if not descriptor.is_file() or descriptor.is_symlink() or descriptor.parent.is_symlink():
+            raise ValueError(f"Plugin descriptor not found or is a symlink: {descriptor}")
+        manifest = read_json(descriptor)
+        name = identifier(manifest.get("name"))
+    else:
+        _, manifest = read_source(root, target)
+        name = manifest["name"]
+
+    default_runners = {"git": "git", "npm": "npx", "pypi": "uvx", "homebrew": "brew", "cargo": "cargo"}
+    known_launchers = {"npx", "uvx", "brew", "cargo", "pipx", "python3", "node"}
+    runners_needed: set[str] = set()
+    env_needed: set[str] = set()
+    upstreams: list[dict] = []
+    seen_up: set[tuple[str, str, str]] = set()
+
+    def _add_up(entry: dict) -> None:
+        prov = str(entry.get("provider", ""))
+        url = str(entry.get("url", ""))
+        uid = str(entry.get("id", ""))
+        r = entry.get("runner") or default_runners.get(prov)
+        if isinstance(r, str) and r:
+            runners_needed.add(r)
+        key = (uid, prov, url)
+        if key not in seen_up:
+            seen_up.add(key)
+            upstreams.append(entry)
+
+    if isinstance(manifest.get("upstream"), dict):
+        _add_up(manifest["upstream"])
+    for item in manifest.get("upstreams", []) if isinstance(manifest.get("upstreams"), list) else []:
+        if isinstance(item, dict):
+            _add_up(item)
+    for comp in manifest.get("components", []) if isinstance(manifest.get("components"), list) else []:
+        if isinstance(comp, dict) and isinstance(comp.get("upstream"), dict):
+            _add_up(comp["upstream"])
+
+    targets = manifest.get("targets", {})
+    if isinstance(targets, dict):
+        for profile in targets.values():
+            servers = profile.get("mcp", {}) if isinstance(profile, dict) else {}
+            if not isinstance(servers, dict):
+                continue
+            for srv in servers.values():
+                if not isinstance(srv, dict):
+                    continue
+                cmd = srv.get("command")
+                if isinstance(cmd, str) and cmd in known_launchers:
+                    runners_needed.add(cmd)
+                for map_key in ("headers", "env"):
+                    mapping = srv.get(map_key)
+                    if isinstance(mapping, dict):
+                        for val in mapping.values():
+                            if isinstance(val, str):
+                                _extract_env_var_names(val, env_needed)
+                variables = srv.get("variables")
+                if isinstance(variables, list):
+                    for var in variables:
+                        if isinstance(var, dict) and isinstance(var.get("name"), str):
+                            vname = var["name"].strip()
+                            if vname and vname not in {"PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"}:
+                                env_needed.add(vname)
+
+    runner_checks = [
+        {"runner": r, "available": shutil.which(r) is not None, "resolved_path": shutil.which(r)}
+        for r in sorted(runners_needed)
+    ]
+    env_checks = [
+        {"name": var, "present": bool(os.environ.get(var))}
+        for var in sorted(env_needed)
+    ]
+
+    updates: list[dict] = []
+    warnings: list[str] = []
+    for idx, up in enumerate(upstreams):
+        uid = up.get("id") or f"upstream-{idx + 1}"
+        prov = str(up.get("provider", ""))
+        url = str(up.get("url", ""))
+        pinned = up.get("ref")
+        if not check_updates:
+            updates.append({
+                "id": uid,
+                "provider": prov,
+                "target": url,
+                "pinned_ref": pinned,
+                "latest_ref": None,
+                "status": "offline-skipped",
+                "detail": "Pass --check-updates to query upstream refs.",
+            })
+            continue
+        latest: str | None = None
+        err: str | None = None
+        try:
+            if prov == "git":
+                ref_arg = str(pinned) if pinned else "HEAD"
+                proc = subprocess.run(["git", "ls-remote", url, ref_arg], capture_output=True, text=True, timeout=20, check=False)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    latest = proc.stdout.strip().splitlines()[0].split()[0]
+                else:
+                    err = proc.stderr.strip() or f"no remote ref found for {ref_arg}"
+            elif prov == "npm":
+                proc = subprocess.run(["npm", "view", url, "version"], capture_output=True, text=True, timeout=20, check=False)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    latest = proc.stdout.strip()
+                else:
+                    err = proc.stderr.strip() or "npm view returned empty output"
+            else:
+                err = "automatic remote update probing not supported for this provider offline"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            err = str(exc)
+
+        if err is not None or latest is None:
+            status, detail = "unavailable", err
+        elif not pinned:
+            status, detail = "unpinned", "No pinned ref/version declared in plugin-source.json."
+        elif pinned == latest or (len(pinned) >= 7 and latest.startswith(pinned)) or (len(latest) >= 7 and pinned.startswith(latest)):
+            status, detail = "up-to-date", None
+        else:
+            status, detail = "outdated", f"Pinned `{pinned}` differs from upstream `{latest}`."
+            warnings.append(f"Upstream `{uid}` has newer ref `{latest}`.")
+        updates.append({
+            "id": uid,
+            "provider": prov,
+            "target": url,
+            "pinned_ref": pinned,
+            "latest_ref": latest,
+            "status": status,
+            "detail": detail,
+        })
+
+    ok = (
+        all(r["available"] for r in runner_checks)
+        and all(e["present"] for e in env_checks)
+        and all(u["status"] != "outdated" for u in updates)
+    )
+    return {
+        "ok": ok,
+        "plugin": name,
+        "runners": runner_checks,
+        "env_vars": env_checks,
+        "updates": updates,
+        "warnings": warnings,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path(__file__).resolve().parents[1])
@@ -949,6 +1468,15 @@ def main() -> int:
     contract = commands.add_parser("validate-contract", help="Validate extended plugin-source.json handoff contract")
     contract.add_argument("target", nargs="?", help="Plugin ID under plugins/ or path to plugin dir / plugin-source.json")
     contract.add_argument("--all", action="store_true", help="Validate all canonical sources under plugins/")
+    sniffer = commands.add_parser("sniff", help="Read-only format sniffer for an external plugin or marketplace directory")
+    sniffer.add_argument("path", type=Path)
+    inspector = commands.add_parser("inspect-upstream", help="Read-only metadata inspector for open Git/package/MCP sources")
+    inspector.add_argument("--provider", required=True, choices=sorted(UPSTREAM_PROVIDERS))
+    inspector.add_argument("--runner", choices=sorted(UPSTREAM_RUNNERS))
+    inspector.add_argument("target")
+    doctor_cmd = commands.add_parser("doctor", help="Check required runners, env var presence, and optional upstream updates")
+    doctor_cmd.add_argument("target", help="Plugin ID under plugins/ or path to plugin dir / plugin-source.json")
+    doctor_cmd.add_argument("--check-updates", action="store_true")
     args = parser.parse_args()
     root = args.workspace.resolve()
     try:
@@ -1023,6 +1551,12 @@ def main() -> int:
                 result = validate_contract_target(root, args.target)
             else:
                 raise ValueError("Provide a plugin ID/path or pass --all")
+        elif args.action == "sniff":
+            result = sniff_plugin(args.path)
+        elif args.action == "inspect-upstream":
+            result = inspect_upstream(args.provider, args.target, runner=args.runner)
+        elif args.action == "doctor":
+            result = run_doctor(root, args.target, check_updates=args.check_updates)
         else:
             path = build_plugin(root, args.plugin, args.target, args.output_root or root / "dist/plugins",
                                 replace=args.replace)

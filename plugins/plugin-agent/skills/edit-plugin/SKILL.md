@@ -16,6 +16,7 @@ Use this skill to evolve an existing plugin (monorepo or standalone) without bre
    - Keep `components[]` in `plugin-source.json` synchronized with actual relative POSIX paths and supported `platforms`.
 4. **Bump or verify upstream pins:**
    - Review changelogs and security advisories before changing versions or commit SHAs.
+   - Run `doctor` (MCP) or `pa doctor <path> --check-updates` (CLI) to check outdated pinned refs and verify required local runners/env vars without modifying files or printing secret values.
    - Update `upstream` (or the relevant entry in `upstreams[]` / `components[].upstream`), including `ref`, `runner`, `riskTier`, and `license` if upstream terms changed.
    - When adding a new external tool to an existing plugin (**Augment & Wrap**), append it to `upstreams[]` with a unique `id` and link the new component via `components[].upstream` without breaking existing component IDs or MCP server keys.
    - Keep local patches clearly separated from upstream snapshots per `docs/upstream-maintenance.md`.

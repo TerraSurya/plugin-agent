@@ -789,6 +789,170 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(mcp_manifest["upstream"]["provider"], "homebrew")
         self.assertEqual(mcp_manifest["upstream"]["runner"], "brew")
 
+    def test_sniff_inspect_upstream_and_doctor_cli_and_mcp(self):
+        # Sniff .claude-plugin/marketplace.json and .agents/plugins/marketplace.json
+        claude_mp = self.root / "claude-mp"
+        (claude_mp / ".claude-plugin").mkdir(parents=True)
+        (claude_mp / ".claude-plugin/marketplace.json").write_text(
+            json.dumps({"name": "team-cat", "plugins": [{"name": "alpha"}, {"name": "beta"}, {"name": "alpha"}]}),
+            encoding="utf-8",
+        )
+        codex_mp = self.root / "codex-mp"
+        (codex_mp / ".agents/plugins").mkdir(parents=True)
+        (codex_mp / ".agents/plugins/marketplace.json").write_text(
+            json.dumps({"name": "codex-cat", "plugins": [{"name": "gamma"}]}),
+            encoding="utf-8",
+        )
+        res_claude = json.loads(
+            subprocess.check_output([sys.executable, str(BUILDER), "sniff", str(claude_mp)], text=True)
+        )
+        self.assertEqual(res_claude["format"], "claude-marketplace")
+        self.assertEqual(res_claude["catalog_plugins"], ["alpha", "beta"])
+        res_codex = json.loads(
+            subprocess.check_output([sys.executable, str(BUILDER), "sniff", str(codex_mp)], text=True)
+        )
+        self.assertEqual(res_codex["format"], "codex-marketplace")
+        self.assertEqual(res_codex["catalog_plugins"], ["gamma"])
+
+        # Symlink root rejected by sniff
+        sym = self.root / "sym-mp"
+        sym.symlink_to(claude_mp)
+        sym_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "sniff", str(sym)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(sym_proc.returncode, 0)
+
+        # inspect-upstream normalizes open providers and rejects unsafe inputs
+        for provider, target, exp_runner in (
+            ("npm", "@scope/mcp@1.2.3", "npx"),
+            ("pypi", "mcp-tool==0.4.0", "uvx"),
+            ("homebrew", "homebrew/core/jq@1.7.1", "brew"),
+            ("cargo", "ripgrep@14.1.1", "cargo"),
+            ("git", "https://github.com/example/plugin.git", None),
+            ("remote-http", "https://api.example.invalid/mcp", None),
+        ):
+            with self.subTest(provider=provider):
+                out = json.loads(
+                    subprocess.check_output(
+                        [sys.executable, str(BUILDER), "inspect-upstream", "--provider", provider, "--", target],
+                        text=True,
+                    )
+                )
+                self.assertTrue(out["ok"])
+                self.assertEqual(out["runner"], exp_runner)
+
+        local_out = json.loads(
+            subprocess.check_output(
+                [sys.executable, str(BUILDER), "inspect-upstream", "--provider", "local", "--", str(claude_mp)],
+                text=True,
+            )
+        )
+        self.assertEqual(local_out["detectedFormat"], "claude-marketplace")
+        self.assertEqual(local_out["catalogPlugins"], ["alpha", "beta"])
+
+        for bad_args in (
+            ["--provider", "npm", "--", "bad;rm -rf /"],
+            ["--provider", "remote-http", "--", "http://insecure.invalid/mcp"],
+            ["--provider", "npm", "--runner", "curl", "--", "pkg"],
+        ):
+            bad_proc = subprocess.run(
+                [sys.executable, str(BUILDER), "inspect-upstream", *bad_args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout)
+
+        # doctor checks runners and env var presence without leaking secret values
+        doc_dir = self.root / "doc-plugin"
+        doc_dir.mkdir(parents=True)
+        (doc_dir / "plugin-source.json").write_text(
+            json.dumps({
+                "name": "doc-demo",
+                "version": "0.1.0",
+                "description": "Doctor test",
+                "upstreams": [{"id": "repo", "provider": "git", "url": "https://example.invalid/repo.git", "ref": "abc1234", "riskTier": 0}],
+                "targets": {
+                    "antigravity": {
+                        "mcp": {
+                            "api": {
+                                "type": "streamable-http",
+                                "url": "https://api.example.invalid/mcp",
+                                "headers": {"Authorization": "Bearer ${TEST_PA_TOKEN}"},
+                            },
+                            "local": {
+                                "type": "stdio",
+                                "command": "python3",
+                                "args": ["${PLUGIN_ROOT}/s.py"],
+                                "env": {"MISSING_KEY": "${TEST_PA_MISSING}"},
+                            },
+                        }
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        env = dict(os.environ)
+        env["TEST_PA_TOKEN"] = "SUPER_SECRET_SHOULD_NOT_APPEAR"
+        env.pop("TEST_PA_MISSING", None)
+        doc_proc = subprocess.run(
+            [sys.executable, str(BUILDER), "doctor", str(doc_dir)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertNotIn("SUPER_SECRET_SHOULD_NOT_APPEAR", doc_proc.stdout + doc_proc.stderr)
+        doc = json.loads(doc_proc.stdout)
+        self.assertFalse(doc["ok"])
+        env_map = {e["name"]: e["present"] for e in doc["env_vars"]}
+        self.assertEqual(env_map, {"TEST_PA_MISSING": False, "TEST_PA_TOKEN": True})
+        self.assertEqual(doc["updates"][0]["status"], "offline-skipped")
+
+        # MCP exposes sniff_plugin, inspect_upstream, and doctor as readOnlyHint=True
+        mcp_script = REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"
+        requests = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "sniff_plugin", "arguments": {"path": str(claude_mp)}},
+            }),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "inspect_upstream", "arguments": {"provider": "homebrew", "target": "homebrew/core/fd"}},
+            }),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "doctor", "arguments": {"target": str(doc_dir)}},
+            }),
+        ]) + "\n"
+        mcp_proc = subprocess.run(
+            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            input=requests,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(mcp_proc.returncode, 0, mcp_proc.stderr)
+        resps = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
+        tools_by_name = {t["name"]: t for t in resps[0]["result"]["tools"]}
+        for name in ("sniff_plugin", "inspect_upstream", "doctor"):
+            self.assertIn(name, tools_by_name)
+            self.assertTrue(tools_by_name[name]["annotations"]["readOnlyHint"])
+        self.assertEqual(resps[1]["result"]["structuredContent"]["format"], "claude-marketplace")
+        self.assertEqual(resps[2]["result"]["structuredContent"]["runner"], "brew")
+        self.assertNotIn("SUPER_SECRET_SHOULD_NOT_APPEAR", mcp_proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

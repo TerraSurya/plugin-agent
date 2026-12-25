@@ -23,7 +23,7 @@ Use this skill **before** writing plugin manifests, skills, scripts, or MCP wrap
 
 Use this lightweight path when a user provides an incomplete external MCP server, CLI, or plugin and wants it wrapped with missing `SKILL.md`, `rules/`, `hooks/`, or target platforms:
 
-1. **Identify source & runner:** Record `provider` (`git`, `npm`, `pypi`, `cargo`, `homebrew`, `release-asset`, `remote-http`), `url`/package identifier, pinned `ref`/version, and optional `runner` (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+1. **Identify source & runner:** Run `inspect_upstream` (MCP) or `pa inspect --provider <provider> <target>` (CLI) to normalize `provider` (`git`, `npm`, `pypi`, `cargo`, `homebrew`, `release-asset`, `remote-http`), pinned `ref`/version, optional `runner` (`npx`, `uvx`, `brew`, `cargo`, `pipx`), recommended MCP block, and Risk Tier. For fetched or local directories (including public `.claude-plugin/marketplace.json` or `.agents/plugins/marketplace.json` catalogs), run `sniff_plugin` / `pa sniff <path>` first.
 2. **List the missing pieces:** Keep the external runtime intact and author only the missing declarative skills, rules, commands, hooks, or MCP target configs.
 3. **Confirm targets & risk tier:** Pick target platforms (including `cursor`) and confirm `riskTier` (`2` for external runtimes, `1` for local scripts/hooks).
 4. **Proceed immediately to `create-plugin`:** Scaffold single- or multi-upstream `plugin-source.json`, author the wrapper skills, and run `validate-contract` + `check` + `build`.

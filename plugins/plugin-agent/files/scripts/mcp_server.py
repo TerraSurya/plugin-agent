@@ -118,6 +118,36 @@ TOOLS = [
         },
     ),
     _tool(
+        "sniff_plugin",
+        "Read-only, symlink-safe format sniffer for an external plugin or marketplace.json directory.",
+        properties={
+            "path": {"type": "string", "description": "Directory path to inspect."},
+        },
+        required=("path",),
+        read_only=True,
+    ),
+    _tool(
+        "inspect_upstream",
+        "Read-only metadata inspector for open Git catalogs and standard package registries (npm, pypi/uv, homebrew, cargo, remote-http).",
+        properties={
+            "provider": {"type": "string", "enum": list(UPSTREAM_PROVIDERS)},
+            "target": {"type": "string", "description": "Package identifier, Git URL, local path, or HTTPS MCP URL."},
+            "runner": {"type": "string", "enum": list(UPSTREAM_RUNNERS)},
+        },
+        required=("provider", "target"),
+        read_only=True,
+    ),
+    _tool(
+        "doctor",
+        "Check required local runners, referenced env var presence (without values), and optional read-only upstream updates.",
+        properties={
+            "target": {"type": "string", "description": "Plugin ID under plugins/ or path to plugin dir / plugin-source.json."},
+            "check_updates": {"type": "boolean"},
+        },
+        required=("target",),
+        read_only=True,
+    ),
+    _tool(
         "scaffold_native",
         "Create a platform-native project from an existing template.",
         properties={
@@ -259,6 +289,22 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
             flags.append(args["target"])
         else:
             raise ValueError("Provide target or set all=true for validate_contract.")
+        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
+        is_error = status != 0
+    elif name == "sniff_plugin":
+        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, ["sniff", args["path"]])
+        is_error = status != 0
+    elif name == "inspect_upstream":
+        flags = ["inspect-upstream", "--provider", args["provider"]]
+        if "runner" in args:
+            flags.extend(("--runner", args["runner"]))
+        flags.extend(("--", args["target"]))
+        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
+        is_error = status != 0
+    elif name == "doctor":
+        flags = ["doctor", args["target"]]
+        if args.get("check_updates", False):
+            flags.append("--check-updates")
         payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
         is_error = status != 0
     else:
