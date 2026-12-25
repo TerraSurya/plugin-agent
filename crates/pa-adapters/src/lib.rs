@@ -1,4 +1,4 @@
-//! Platform target adapters (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`)
+//! Platform target adapters (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`)
 //! and upstream component source providers (`LocalPlugins`, `GitSource`, `EccUpstream`).
 
 pub mod ecc;
@@ -7,6 +7,7 @@ pub mod local;
 pub mod manifest;
 pub mod platform;
 pub mod scanner;
+pub mod sniffer;
 pub mod source;
 
 pub use ecc::{DEFAULT_ECC_REPO_URL, EccUpstreamSource};
@@ -20,10 +21,12 @@ pub use manifest::{
     PluginUpstreamDecl, parse_component_kind, parse_platforms, parse_risk_tier,
 };
 pub use platform::{
-    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, OpenCodeAdapter, PlatformAdapter,
-    adapter_for, collect_component_emitted_files, sanitize_component_slug,
+    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter, OpenCodeAdapter,
+    PlatformAdapter, SupportLevel, adapter_for, collect_component_config_patch,
+    collect_component_emitted_files, sanitize_component_slug,
 };
 pub use scanner::scan_project_inventory;
+pub use sniffer::{PluginFormat, SniffedPlugin, sniff_plugin_dir};
 pub use source::{
     AdapterError, AdapterResult, DiscoveredComponent, PluginUpstreamMeta, SourceProvider,
 };

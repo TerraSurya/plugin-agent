@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use pa_core::{
     ComponentKind, FolderRole, MemberFolderKind, NativeComponentEntry, PlatformTarget,
@@ -26,7 +26,7 @@ pub fn scan_project_inventory(
 ) -> AdapterResult<ProjectInventory> {
     let mut components = Vec::new();
 
-    if primary_folder.is_dir() {
+    if is_non_symlink_dir(primary_folder) {
         let primary_lock = load_lockfile(primary_folder).ok();
         let primary_overlay = overlay_hashes_for(overlay_hashes_by_target, primary_folder);
         scan_folder_root(
@@ -43,7 +43,7 @@ pub fn scan_project_inventory(
     let primary_overlay_for_sub = overlay_hashes_for(overlay_hashes_by_target, primary_folder);
 
     for (member_path, kind) in classified {
-        if !member_path.is_dir() {
+        if !is_non_symlink_dir(&member_path) {
             continue;
         }
         match kind {
@@ -102,6 +102,13 @@ fn scan_folder_root(
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
 ) -> AdapterResult<()> {
+    if !is_non_symlink_dir(root) {
+        return Ok(());
+    }
+    let Ok(canon_root) = fs::canonicalize(root) else {
+        return Ok(());
+    };
+
     // 1. Folder-root well-known instruction & MCP/hook config files.
     let root_files: &[(&str, ComponentKind, Option<PlatformTarget>, RiskTier)] = &[
         (
@@ -152,11 +159,28 @@ fn scan_folder_root(
             Some(PlatformTarget::OpenCode),
             RiskTier::Tier2Runtime,
         ),
+        (
+            "opencode.json",
+            ComponentKind::McpServer,
+            Some(PlatformTarget::OpenCode),
+            RiskTier::Tier2Runtime,
+        ),
+        (
+            ".agents/mcp_config.json",
+            ComponentKind::McpServer,
+            Some(PlatformTarget::Antigravity),
+            RiskTier::Tier2Runtime,
+        ),
+        (
+            ".cursor/mcp.json",
+            ComponentKind::McpServer,
+            Some(PlatformTarget::Cursor),
+            RiskTier::Tier2Runtime,
+        ),
     ];
 
     for &(rel_path, kind, platform, risk_tier) in root_files {
-        let full = root.join(rel_path);
-        if is_regular_non_symlink_file(&full) {
+        if let Some(full) = safe_regular_file(root, &canon_root, rel_path) {
             let id = Path::new(rel_path)
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -174,9 +198,19 @@ fn scan_folder_root(
         (".claude/skills", PlatformTarget::ClaudeCode),
         (".codex/skills", PlatformTarget::Codex),
         (".opencode/skills", PlatformTarget::OpenCode),
+        (".cursor/skills", PlatformTarget::Cursor),
     ];
     for &(rel_dir, platform) in skill_dirs {
-        scan_skills_dir(root, &role, rel_dir, platform, lockfile, overlay, out)?;
+        scan_skills_dir(
+            root,
+            &canon_root,
+            &role,
+            rel_dir,
+            platform,
+            lockfile,
+            overlay,
+            out,
+        )?;
     }
 
     let flat_dirs: &[(&str, ComponentKind, PlatformTarget, RiskTier)] = &[
@@ -246,18 +280,35 @@ fn scan_folder_root(
             PlatformTarget::OpenCode,
             RiskTier::Tier1Executable,
         ),
+        (
+            ".cursor/rules",
+            ComponentKind::Rule,
+            PlatformTarget::Cursor,
+            RiskTier::Tier0Declarative,
+        ),
     ];
     for &(rel_dir, kind, platform, risk_tier) in flat_dirs {
         scan_component_dir(
-            root, &role, rel_dir, kind, platform, risk_tier, lockfile, overlay, out,
+            root,
+            &canon_root,
+            &role,
+            rel_dir,
+            kind,
+            platform,
+            risk_tier,
+            lockfile,
+            overlay,
+            out,
         )?;
     }
 
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_skills_dir(
     root: &Path,
+    canon_root: &Path,
     role: &FolderRole,
     rel_dir: &str,
     platform: PlatformTarget,
@@ -265,10 +316,9 @@ fn scan_skills_dir(
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
 ) -> AdapterResult<()> {
-    let dir = root.join(rel_dir);
-    if !is_non_symlink_dir(&dir) {
+    let Some(dir) = safe_dir(root, canon_root, rel_dir) else {
         return Ok(());
-    }
+    };
 
     let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
         .map_err(|source| AdapterError::Io {
@@ -280,11 +330,15 @@ fn scan_skills_dir(
     entries.sort();
 
     for entry in entries {
-        if !is_non_symlink_dir(&entry) {
+        if !is_non_symlink_dir(&entry)
+            || !fs::canonicalize(&entry).is_ok_and(|c| c.starts_with(canon_root))
+        {
             continue;
         }
         let skill_md = entry.join("SKILL.md");
-        if !is_regular_non_symlink_file(&skill_md) {
+        if !is_regular_non_symlink_file(&skill_md)
+            || !fs::canonicalize(&skill_md).is_ok_and(|c| c.starts_with(canon_root))
+        {
             continue;
         }
         let Some(slug) = entry.file_name().and_then(|n| n.to_str()) else {
@@ -296,7 +350,9 @@ fn scan_skills_dir(
             source,
         })?;
         let text = String::from_utf8_lossy(&bytes);
-        let has_scripts = is_non_symlink_dir(&entry.join("scripts"));
+        let scripts_dir = entry.join("scripts");
+        let has_scripts = is_non_symlink_dir(&scripts_dir)
+            && fs::canonicalize(&scripts_dir).is_ok_and(|c| c.starts_with(canon_root));
         let risk_tier = if has_scripts {
             RiskTier::Tier1Executable
         } else {
@@ -340,6 +396,7 @@ fn scan_skills_dir(
 #[allow(clippy::too_many_arguments)]
 fn scan_component_dir(
     root: &Path,
+    canon_root: &Path,
     role: &FolderRole,
     rel_dir: &str,
     kind: ComponentKind,
@@ -349,10 +406,9 @@ fn scan_component_dir(
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
 ) -> AdapterResult<()> {
-    let dir = root.join(rel_dir);
-    if !is_non_symlink_dir(&dir) {
+    let Some(dir) = safe_dir(root, canon_root, rel_dir) else {
         return Ok(());
-    }
+    };
 
     let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
         .map_err(|source| AdapterError::Io {
@@ -364,7 +420,9 @@ fn scan_component_dir(
     entries.sort();
 
     for entry in entries {
-        if !is_regular_non_symlink_file(&entry) {
+        if !is_regular_non_symlink_file(&entry)
+            || !fs::canonicalize(&entry).is_ok_and(|c| c.starts_with(canon_root))
+        {
             continue;
         }
         let Some(fname) = entry.file_name().and_then(|n| n.to_str()) else {
@@ -448,6 +506,43 @@ fn push_file_entry(
         content_hash: sha256_hex(&bytes),
     });
     Ok(())
+}
+
+fn safe_join_rel(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
+    let mut cur = root.to_path_buf();
+    let components: Vec<Component<'_>> = Path::new(rel).components().collect();
+    if components.is_empty() {
+        return None;
+    }
+    for (idx, comp) in components.iter().enumerate() {
+        let Component::Normal(seg) = comp else {
+            return None;
+        };
+        cur.push(seg);
+        let meta = fs::symlink_metadata(&cur).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        let is_last = idx + 1 == components.len();
+        if !is_last && !meta.is_dir() {
+            return None;
+        }
+    }
+    let canon_cur = fs::canonicalize(&cur).ok()?;
+    if !canon_cur.starts_with(canon_root) {
+        return None;
+    }
+    Some(cur)
+}
+
+fn safe_regular_file(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = safe_join_rel(root, canon_root, rel)?;
+    is_regular_non_symlink_file(&path).then_some(path)
+}
+
+fn safe_dir(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = safe_join_rel(root, canon_root, rel)?;
+    is_non_symlink_dir(&path).then_some(path)
 }
 
 fn is_non_symlink_dir(path: &Path) -> bool {
@@ -560,6 +655,7 @@ mod tests {
                 content_hash: "hash".into(),
                 risk_tier: RiskTier::Tier0Declarative,
                 emitted_files: emitted,
+                owned_config_keys: Default::default(),
                 origin: None,
             },
         );

@@ -9,17 +9,18 @@ use iced::Task;
 use iced::widget::{Id, operation};
 use pa_adapters::{
     DEFAULT_ECC_REPO_URL, DiscoveredComponent, GitSource, UpstreamIndex, adapter_for,
-    collect_component_emitted_files, index_upstream_tree, resolve_head_sha, scan_project_inventory,
-    validate_source_id, xdg_sources_cache_dir,
+    collect_component_config_patch, collect_component_emitted_files, index_upstream_tree,
+    resolve_head_sha, scan_project_inventory, validate_source_id, xdg_sources_cache_dir,
 };
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOrigin, ComponentOwnership,
     ComponentSelection, DesiredInjection, FolderRole, GraphPreview, InjectionMode, InjectionReport,
     MemberFolderKind, MultiTargetInjectionReport, NativeCollisionWarning, NativeComponentEntry,
     PlatformTarget, ProjectInventory, ProjectLockfile, ProviderKind, RiskTier, SyncActionKind,
-    UpstreamSpec, apply_multi_target_injection, build_project_manifest, classify_member_folders,
-    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile,
-    parse_skill_markdown, sha256_hex, summarize_budget,
+    UpstreamSpec, apply_multi_target_injection_with_patches, build_project_manifest,
+    canonical_value_hash, classify_member_folders, detect_overlapping_scopes,
+    estimate_skill_dir_tokens, estimate_text_tokens, load_lockfile, parse_skill_markdown,
+    sha256_hex, summarize_budget,
 };
 
 use crate::config::{
@@ -793,24 +794,37 @@ impl Cockpit {
             return ComponentSyncState::NotSelected;
         }
 
+        let primary_path = config::expand_tilde(project.primary_folder.trim());
+        let adapter = adapter_for(project.target_platform);
+        let expected_config_rel = kind
+            .and_then(|k| adapter.config_target_for(&primary_path, k))
+            .map(|(p, _)| p.to_string_lossy().replace('\\', "/"));
         let expected_rel = kind
-            .and_then(|k| {
-                adapter_for(project.target_platform).target_path_for(Path::new(""), k, comp_id)
-            })
+            .and_then(|k| adapter.target_path_for(Path::new(""), k, comp_id))
             .map(|p| p.to_string_lossy().replace('\\', "/"));
 
         if let Some(multi) = &project.last_multi_report
-            && let Some(rel) = expected_rel.as_deref()
+            && let Some(rel) = expected_rel.as_deref().or(expected_config_rel.as_deref())
         {
+            let is_config_patch = expected_rel.is_none() && expected_config_rel.is_some();
+            let key_prefix = format!("{rel}#");
             let mut saw_conflict = false;
             let mut saw_staged = false;
             let mut saw_synced = false;
             for target in &multi.targets {
-                if target.report.skipped_conflicts.iter().any(|p| p == rel) {
+                if target
+                    .report
+                    .skipped_conflicts
+                    .iter()
+                    .any(|p| p == rel || (is_config_patch && p.starts_with(key_prefix.as_str())))
+                {
                     saw_conflict = true;
                 }
                 for change in &target.report.plan.changes {
-                    if change.relative_path != rel {
+                    let matches_change = change.relative_path == rel
+                        || (is_config_patch
+                            && change.relative_path.starts_with(key_prefix.as_str()));
+                    if !matches_change {
                         continue;
                     }
                     match change.action {
@@ -845,13 +859,41 @@ impl Cockpit {
         {
             return ComponentSyncState::Conflict;
         }
+        if let Some(rel) = expected_config_rel.as_deref() {
+            let key_prefix = format!("{rel}#");
+            if project
+                .cached_disk_conflicts
+                .iter()
+                .any(|c| c == rel || c.starts_with(key_prefix.as_str()))
+            {
+                return ComponentSyncState::Conflict;
+            }
+        }
 
-        let primary_path = config::expand_tilde(project.primary_folder.trim());
         match project.injection_mode {
             InjectionMode::TeamCommitted => {
                 if let Some(lockfile) = &project.cached_lockfile {
                     for entry in lockfile.entries.values() {
                         if entry.component_id != comp_id || entry.source_id != source_id {
+                            continue;
+                        }
+                        if let Some(rel) = expected_config_rel.as_deref() {
+                            if let Some(keys) = entry.owned_config_keys.get(rel)
+                                && !keys.is_empty()
+                            {
+                                if keys.iter().any(|k| {
+                                    project
+                                        .cached_disk_conflicts
+                                        .contains(&format!("{rel}#{}", k.key_path))
+                                }) {
+                                    return ComponentSyncState::Conflict;
+                                }
+                                return if primary_path.join(rel).exists() {
+                                    ComponentSyncState::Synced
+                                } else {
+                                    ComponentSyncState::Staged
+                                };
+                            }
                             continue;
                         }
                         if let Some(rel) = expected_rel.as_deref()
@@ -889,10 +931,19 @@ impl Cockpit {
                         .is_some_and(|m| m.contains_key(rel))
                     && primary_path.join(rel).exists()
                 {
-                    ComponentSyncState::Synced
-                } else {
-                    ComponentSyncState::Staged
+                    return ComponentSyncState::Synced;
                 }
+                if let Some(rel) = expected_config_rel.as_deref() {
+                    let key_prefix = format!("{rel}#");
+                    if project.overlay_hashes.get(&target_key).is_some_and(|m| {
+                        m.keys()
+                            .any(|k| k == rel || k.starts_with(key_prefix.as_str()))
+                    }) && primary_path.join(rel).exists()
+                    {
+                        return ComponentSyncState::Synced;
+                    }
+                }
+                ComponentSyncState::Staged
             }
         }
     }
@@ -964,7 +1015,14 @@ impl Cockpit {
             let Some((_, _, _, comp)) = self.resolve_component(key) else {
                 continue;
             };
-            let Some(rel) = adapter.target_path_for(Path::new(""), comp.kind, &comp.id) else {
+            let Some(rel) = adapter
+                .target_path_for(Path::new(""), comp.kind, &comp.id)
+                .or_else(|| {
+                    adapter
+                        .config_target_for(&primary_path, comp.kind)
+                        .map(|(p, _)| p)
+                })
+            else {
                 continue;
             };
             let rel_posix = rel.to_string_lossy().replace('\\', "/");
@@ -1645,6 +1703,7 @@ impl Cockpit {
         let target_mode = project.injection_mode;
 
         let mut desired = Vec::new();
+        let mut desired_patches = Vec::new();
         let mut upstreams_map: BTreeMap<String, UpstreamSpec> = BTreeMap::new();
         let mut selections = Vec::new();
 
@@ -1662,33 +1721,57 @@ impl Cockpit {
                 return;
             }
             let full_src = src_root.join(&comp.relative_path);
-            let include_scripts = is_component_selected(&project, &comp.source_id, &comp.id);
-            let emitted = match collect_component_emitted_files(
-                adapter.as_ref(),
-                comp.kind,
-                &comp.id,
-                &full_src,
-                include_scripts,
-            ) {
-                Ok(files) => files,
-                Err(err) => {
-                    self.status_message = format!("Failed collecting '{}': {err}", comp.id);
-                    return;
+            if adapter
+                .config_target_for(&primary_path, comp.kind)
+                .is_some()
+            {
+                match collect_component_config_patch(
+                    adapter.as_ref(),
+                    &primary_path,
+                    comp,
+                    &full_src,
+                    target_mode,
+                ) {
+                    Ok(Some(mut patch)) => {
+                        patch.source_url = idx.source_url.clone();
+                        patch.commit_sha = idx.commit_sha.clone().unwrap_or_default();
+                        desired_patches.push(patch);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        self.status_message = format!("Failed collecting '{}': {err}", comp.id);
+                        return;
+                    }
                 }
-            };
+            } else {
+                let include_scripts = is_component_selected(&project, &comp.source_id, &comp.id);
+                let emitted = match collect_component_emitted_files(
+                    adapter.as_ref(),
+                    comp.kind,
+                    &comp.id,
+                    &full_src,
+                    include_scripts,
+                ) {
+                    Ok(files) => files,
+                    Err(err) => {
+                        self.status_message = format!("Failed collecting '{}': {err}", comp.id);
+                        return;
+                    }
+                };
 
-            for (target_rel_path, content) in emitted {
-                desired.push(DesiredInjection {
-                    component_id: comp.id.clone(),
-                    source_id: idx.source_id.clone(),
-                    source_url: idx.source_url.clone(),
-                    commit_sha: idx.commit_sha.clone(),
-                    risk_tier: comp.risk_tier,
-                    mode: target_mode,
-                    target_rel_path,
-                    content,
-                    scope_paths: Vec::new(),
-                });
+                for (target_rel_path, content) in emitted {
+                    desired.push(DesiredInjection {
+                        component_id: comp.id.clone(),
+                        source_id: idx.source_id.clone(),
+                        source_url: idx.source_url.clone(),
+                        commit_sha: idx.commit_sha.clone(),
+                        risk_tier: comp.risk_tier,
+                        mode: target_mode,
+                        target_rel_path,
+                        content,
+                        scope_paths: Vec::new(),
+                    });
+                }
             }
 
             upstreams_map
@@ -1721,11 +1804,12 @@ impl Cockpit {
             selections,
         );
 
-        match apply_multi_target_injection(
+        match apply_multi_target_injection_with_patches(
             &primary_path,
             &member_paths,
             &explicit_scopes,
             &desired,
+            &desired_patches,
             &project.overlay_hashes,
             Some(&manifest),
             dry_run,
@@ -1790,6 +1874,28 @@ impl Cockpit {
                                     d.target_rel_path.clone(),
                                     sha256_hex(&scoped.rendered_bytes()),
                                 );
+                            }
+                            for patch in &desired_patches {
+                                if patch.mode != InjectionMode::LocalOverlay {
+                                    continue;
+                                }
+                                for kp in &patch.patches {
+                                    let compound =
+                                        format!("{}#{}", patch.target_rel_path, kp.key_path);
+                                    if skipped_set.contains(compound.as_str()) {
+                                        if let Some(prev_hash) =
+                                            prev_for_target.and_then(|m| m.get(&compound))
+                                        {
+                                            next_hashes.insert(compound, prev_hash.clone());
+                                        }
+                                        continue;
+                                    }
+                                    if let Ok(hash) =
+                                        canonical_value_hash(patch.format, &kp.serialized_value)
+                                    {
+                                        next_hashes.insert(compound, hash);
+                                    }
+                                }
                             }
                             if let Some(prev_map) = prev_for_target {
                                 for (rel, prev_hash) in prev_map {

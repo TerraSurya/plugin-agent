@@ -10,6 +10,7 @@ use pa_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{ParsedPluginMeta, nearest_plugin_dir};
+use crate::sniffer::{PluginFormat, sniff_plugin_dir};
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent, SourceProvider};
 
 /// Resolves the XDG cache root for upstream source checkouts:
@@ -56,6 +57,8 @@ pub struct UpstreamIndex {
     pub source_url: String,
     pub git_ref: String,
     pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_format: Option<PluginFormat>,
     pub components: Vec<DiscoveredComponent>,
 }
 
@@ -443,12 +446,15 @@ pub fn index_upstream_tree(
 
     components.sort_by(|a, b| a.id.cmp(&b.id).then(a.relative_path.cmp(&b.relative_path)));
 
+    let detected_format = sniff_plugin_dir(root).ok().map(|s| s.format);
+
     Ok(UpstreamIndex {
         schema_version: 1,
         source_id: source_id.to_string(),
         source_url: source_url.to_string(),
         git_ref: git_ref.to_string(),
         commit_sha,
+        detected_format,
         components,
     })
 }

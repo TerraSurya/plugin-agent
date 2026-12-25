@@ -5,11 +5,12 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
+use crate::merge::{DesiredConfigPatch, infer_config_format, merge_config_file};
 use crate::model::{
-    ComponentSelection, InjectionMode, LockEntry, ProjectLockfile, ProjectManifest, RiskTier,
-    UpstreamSpec,
+    ComponentOrigin, ComponentSelection, InjectionMode, LockEntry, OwnedKeyEntry, ProjectLockfile,
+    ProjectManifest, RiskTier, UpstreamSpec,
 };
-use crate::sync::{SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
+use crate::sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};
 
 pub const MANIFEST_REL_PATH: &str = ".plugin-agent/manifest.toml";
 pub const LOCKFILE_REL_PATH: &str = ".plugin-agent/lock.json";
@@ -35,16 +36,25 @@ pub struct DesiredInjection {
 }
 
 impl DesiredInjection {
-    /// Returns the final bytes that will be written to disk, injecting `paths:`
-    /// into YAML frontmatter when `scope_paths` is non-empty and the target is markdown.
+    /// Returns the final bytes that will be written to disk, injecting `paths:` for `.md`
+    /// or `globs:` for Cursor `.mdc` rules into frontmatter when `scope_paths` is non-empty.
     pub fn rendered_bytes(&self) -> Vec<u8> {
-        if self.scope_paths.is_empty() || !self.target_rel_path.ends_with(".md") {
+        if self.scope_paths.is_empty() {
             return self.content.clone();
         }
-        match std::str::from_utf8(&self.content) {
-            Ok(text) => inject_paths_frontmatter(text, &self.scope_paths).into_bytes(),
-            Err(_) => self.content.clone(),
+        if self.target_rel_path.ends_with(".mdc") {
+            return match std::str::from_utf8(&self.content) {
+                Ok(text) => inject_cursor_mdc_globs(text, &self.scope_paths).into_bytes(),
+                Err(_) => self.content.clone(),
+            };
         }
+        if self.target_rel_path.ends_with(".md") {
+            return match std::str::from_utf8(&self.content) {
+                Ok(text) => inject_paths_frontmatter(text, &self.scope_paths).into_bytes(),
+                Err(_) => self.content.clone(),
+            };
+        }
+        self.content.clone()
     }
 }
 
@@ -219,6 +229,31 @@ pub fn apply_multi_target_injection(
     manifest_template: Option<&ProjectManifest>,
     dry_run: bool,
 ) -> CoreResult<MultiTargetInjectionReport> {
+    apply_multi_target_injection_with_patches(
+        primary_folder,
+        member_folders,
+        explicit_scopes,
+        base_desired,
+        &[],
+        overlay_hashes_by_target,
+        manifest_template,
+        dry_run,
+    )
+}
+
+/// Applies (or previews when `dry_run = true`) a hybrid multi-folder sync across
+/// `primary_folder` and external sibling targets, including key-level config patches.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_multi_target_injection_with_patches(
+    primary_folder: &Path,
+    member_folders: &[PathBuf],
+    explicit_scopes: &[String],
+    base_desired: &[DesiredInjection],
+    base_patches: &[DesiredConfigPatch],
+    overlay_hashes_by_target: &BTreeMap<String, BTreeMap<String, String>>,
+    manifest_template: Option<&ProjectManifest>,
+    dry_run: bool,
+) -> CoreResult<MultiTargetInjectionReport> {
     let classified = classify_member_folders(primary_folder, member_folders);
 
     let mut monorepo_globs = Vec::new();
@@ -261,18 +296,22 @@ pub fn apply_multi_target_injection(
             .or_else(|| overlay_hashes_by_target.get(norm_key_str.as_ref()))
             .unwrap_or(&empty_overlay);
 
-        let report = apply_project_injection(
+        let report = apply_project_injection_with_patches(
             &target_root,
             &prev_lock,
             prev_overlay,
             &target_desired,
+            base_patches,
             dry_run,
         )?;
 
         if !dry_run {
             let has_team_desired = target_desired
                 .iter()
-                .any(|d| d.mode == InjectionMode::TeamCommitted);
+                .any(|d| d.mode == InjectionMode::TeamCommitted)
+                || base_patches
+                    .iter()
+                    .any(|p| p.mode == InjectionMode::TeamCommitted);
             let had_team_prev = !prev_lock.entries.is_empty();
             if has_team_desired || had_team_prev {
                 save_lockfile(&target_root, &report.updated_lockfile)?;
@@ -387,6 +426,81 @@ pub fn inject_paths_frontmatter(markdown: &str, scope_paths: &[String]) -> Strin
     out
 }
 
+/// Inserts or updates a `globs:` frontmatter field for Cursor `.mdc` rules while preserving
+/// existing frontmatter keys such as `description` and `alwaysApply`.
+pub fn inject_cursor_mdc_globs(markdown: &str, scope_paths: &[String]) -> String {
+    if scope_paths.is_empty() {
+        return markdown.to_string();
+    }
+    let trimmed = markdown.trim_start_matches('\u{feff}');
+    let mut lines = trimmed.lines();
+    let globs_line = format!("globs: {}", scope_paths.join(", "));
+
+    if lines.next().map(str::trim) != Some("---") {
+        let mut out = String::new();
+        out.push_str("---\n");
+        out.push_str(&globs_line);
+        out.push_str("\n---\n");
+        out.push_str(trimmed);
+        if !trimmed.is_empty() && !trimmed.ends_with('\n') {
+            out.push('\n');
+        }
+        return out;
+    }
+
+    let mut fm_lines = Vec::new();
+    let mut body_lines = Vec::new();
+    let mut found_end = false;
+    for line in lines {
+        if !found_end && line.trim() == "---" {
+            found_end = true;
+            continue;
+        }
+        if found_end {
+            body_lines.push(line);
+        } else {
+            fm_lines.push(line);
+        }
+    }
+    if !found_end {
+        return markdown.to_string();
+    }
+
+    let mut kept = Vec::new();
+    let mut skipping_list = false;
+    for line in fm_lines {
+        let t = line.trim();
+        if skipping_list {
+            if t.starts_with("- ") || t.is_empty() {
+                continue;
+            }
+            skipping_list = false;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim() == "globs"
+        {
+            skipping_list = v.trim().is_empty();
+            continue;
+        }
+        kept.push(line.to_string());
+    }
+
+    kept.push(globs_line);
+
+    let mut out = String::new();
+    out.push_str("---\n");
+    for line in kept {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push_str("---\n");
+    if !body_lines.is_empty() {
+        out.push_str(&body_lines.join("\n"));
+        out.push('\n');
+    }
+    out
+}
+
 /// Computes a conflict-aware [`SyncPlan`] against files currently on disk in `primary_folder`.
 pub fn plan_project_injection(
     primary_folder: &Path,
@@ -427,6 +541,26 @@ pub fn apply_project_injection(
     desired: &[DesiredInjection],
     dry_run: bool,
 ) -> CoreResult<InjectionReport> {
+    apply_project_injection_with_patches(
+        primary_folder,
+        previous_lock,
+        previous_overlay_hashes,
+        desired,
+        &[],
+        dry_run,
+    )
+}
+
+/// Applies (or previews when `dry_run = true`) whole-file injections alongside key-level
+/// JSON/TOML configuration patches.
+pub fn apply_project_injection_with_patches(
+    primary_folder: &Path,
+    previous_lock: &ProjectLockfile,
+    previous_overlay_hashes: &BTreeMap<String, String>,
+    desired: &[DesiredInjection],
+    desired_patches: &[DesiredConfigPatch],
+    dry_run: bool,
+) -> CoreResult<InjectionReport> {
     let mut combined_locked = BTreeMap::new();
     for entry in previous_lock.entries.values() {
         for (rel, hash) in &entry.emitted_files {
@@ -434,10 +568,12 @@ pub fn apply_project_injection(
         }
     }
     for (rel, hash) in previous_overlay_hashes {
-        combined_locked.insert(rel.clone(), hash.clone());
+        if !rel.contains('#') {
+            combined_locked.insert(rel.clone(), hash.clone());
+        }
     }
 
-    let plan = plan_project_injection(primary_folder, &combined_locked, desired)?;
+    let mut plan = plan_project_injection(primary_folder, &combined_locked, desired)?;
 
     let desired_by_path: BTreeMap<&str, &DesiredInjection> = desired
         .iter()
@@ -480,21 +616,107 @@ pub fn apply_project_injection(
         }
     }
 
-    // Collect LocalOverlay paths to keep in `.git/info/exclude`.
-    let overlay_paths: Vec<String> = desired
-        .iter()
-        .filter(|d| d.mode == InjectionMode::LocalOverlay)
-        .map(|d| d.target_rel_path.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    // Read previously managed `.git/info/exclude` entries before applying config merges.
+    let prev_managed_excludes = read_managed_git_info_excludes(primary_folder);
 
-    if !dry_run && resolve_git_info_exclude_path(primary_folder).is_some() {
-        sync_git_info_exclude(primary_folder, &overlay_paths)?;
+    // Aggregate config patches and previous key-level ownership per target config file.
+    let mut patches_by_file: BTreeMap<String, Vec<&DesiredConfigPatch>> = BTreeMap::new();
+    for patch in desired_patches {
+        patches_by_file
+            .entry(patch.target_rel_path.clone())
+            .or_default()
+            .push(patch);
+    }
+
+    let mut prev_team_keys_by_file: BTreeMap<String, BTreeMap<String, (&LockEntry, String)>> =
+        BTreeMap::new();
+    for entry in previous_lock.entries.values() {
+        for (rel, keys) in &entry.owned_config_keys {
+            let file_map = prev_team_keys_by_file.entry(rel.clone()).or_default();
+            for owned in keys {
+                file_map.insert(owned.key_path.clone(), (entry, owned.value_hash.clone()));
+            }
+        }
+    }
+
+    let mut prev_overlay_keys_by_file: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (compound, hash) in previous_overlay_hashes {
+        if let Some((rel, key_path)) = compound.split_once('#') {
+            prev_overlay_keys_by_file
+                .entry(rel.to_string())
+                .or_default()
+                .insert(key_path.to_string(), hash.clone());
+        }
+    }
+
+    let mut all_config_files = BTreeSet::new();
+    all_config_files.extend(patches_by_file.keys().cloned());
+    all_config_files.extend(prev_team_keys_by_file.keys().cloned());
+    all_config_files.extend(prev_overlay_keys_by_file.keys().cloned());
+
+    let mut preexisting_config_files = BTreeSet::new();
+    let mut merge_results = BTreeMap::new();
+
+    for rel in all_config_files {
+        if primary_folder.join(&rel).exists() {
+            preexisting_config_files.insert(rel.clone());
+        }
+
+        let file_patches = patches_by_file.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
+        let format = file_patches
+            .first()
+            .map(|p| p.format)
+            .unwrap_or_else(|| infer_config_format(&rel));
+
+        let mut prev_owned_map: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(team_keys) = prev_team_keys_by_file.get(&rel) {
+            for (k, (_, h)) in team_keys {
+                prev_owned_map.insert(k.clone(), h.clone());
+            }
+        }
+        if let Some(overlay_keys) = prev_overlay_keys_by_file.get(&rel) {
+            for (k, h) in overlay_keys {
+                prev_owned_map.entry(k.clone()).or_insert_with(|| h.clone());
+            }
+        }
+        let prev_owned: Vec<OwnedKeyEntry> = prev_owned_map
+            .into_iter()
+            .map(|(key_path, value_hash)| OwnedKeyEntry {
+                key_path,
+                value_hash,
+            })
+            .collect();
+
+        let res = merge_config_file(
+            primary_folder,
+            &rel,
+            format,
+            &prev_owned,
+            file_patches,
+            dry_run,
+        )?;
+
+        for ch in &res.changes {
+            plan.changes.push(PlannedFileChange {
+                relative_path: format!("{rel}#{}", ch.key_path),
+                action: ch.action.clone(),
+                previous_hash: ch.previous_hash.clone(),
+                desired_hash: ch.desired_hash.clone(),
+                current_disk_hash: ch.current_disk_hash.clone(),
+            });
+        }
+        if res.wrote_file {
+            written_files.push(rel.clone());
+        }
+        for conflict_key in &res.skipped_conflicts {
+            skipped_conflicts.push(format!("{rel}#{conflict_key}"));
+        }
+
+        merge_results.insert(rel, res);
     }
 
     // Build updated team lockfile (TeamCommitted entries only), never recording
-    // un-written desired hashes for files skipped due to ConflictLocalModified.
+    // un-written desired hashes for files/keys skipped due to ConflictLocalModified.
     let skipped_set: BTreeSet<&str> = skipped_conflicts.iter().map(String::as_str).collect();
     let mut prev_team_by_path: BTreeMap<&str, (&LockEntry, &str)> = BTreeMap::new();
     for entry in previous_lock.entries.values() {
@@ -523,6 +745,7 @@ pub fn apply_project_injection(
                         content_hash: (*prev_hash).to_string(),
                         risk_tier: prev_entry.risk_tier,
                         emitted_files: BTreeMap::new(),
+                        owned_config_keys: BTreeMap::new(),
                         origin: prev_entry.origin.clone(),
                     });
                 entry
@@ -543,7 +766,8 @@ pub fn apply_project_injection(
                 content_hash: hash.clone(),
                 risk_tier: item.risk_tier,
                 emitted_files: BTreeMap::new(),
-                origin: Some(crate::model::ComponentOrigin::PinnedUpstream {
+                owned_config_keys: BTreeMap::new(),
+                origin: Some(ComponentOrigin::PinnedUpstream {
                     source_id: item.source_id.clone(),
                     plugin_id: None,
                     commit_sha: item.commit_sha.clone(),
@@ -568,12 +792,186 @@ pub fn apply_project_injection(
                     content_hash: prev_hash.to_string(),
                     risk_tier: prev_entry.risk_tier,
                     emitted_files: BTreeMap::new(),
+                    owned_config_keys: BTreeMap::new(),
                     origin: prev_entry.origin.clone(),
                 });
             entry
                 .emitted_files
                 .insert(rel.to_string(), prev_hash.to_string());
         }
+    }
+
+    // Record TeamCommitted config key ownership (and preserve conflicted keys).
+    let mut handled_config_keys: BTreeSet<(String, String)> = BTreeSet::new();
+    for patch in desired_patches {
+        if patch.mode != InjectionMode::TeamCommitted {
+            continue;
+        }
+        let Some(merge_res) = merge_results.get(&patch.target_rel_path) else {
+            continue;
+        };
+        let key_changes: BTreeMap<&str, _> = merge_res
+            .changes
+            .iter()
+            .map(|c| (c.key_path.as_str(), c))
+            .collect();
+
+        for kp in &patch.patches {
+            let Some(ch) = key_changes.get(kp.key_path.as_str()) else {
+                continue;
+            };
+            handled_config_keys.insert((patch.target_rel_path.clone(), kp.key_path.clone()));
+
+            if ch.action == SyncActionKind::ConflictLocalModified {
+                if let Some(prev_map) = prev_team_keys_by_file.get(&patch.target_rel_path)
+                    && let Some((prev_entry, prev_hash)) = prev_map.get(&kp.key_path)
+                {
+                    let entry = next_entries
+                        .entry(prev_entry.component_id.clone())
+                        .or_insert_with(|| LockEntry {
+                            component_id: prev_entry.component_id.clone(),
+                            source_id: prev_entry.source_id.clone(),
+                            source_url: prev_entry.source_url.clone(),
+                            commit_sha: prev_entry.commit_sha.clone(),
+                            content_hash: prev_entry.content_hash.clone(),
+                            risk_tier: prev_entry.risk_tier,
+                            emitted_files: BTreeMap::new(),
+                            owned_config_keys: BTreeMap::new(),
+                            origin: prev_entry.origin.clone(),
+                        });
+                    entry
+                        .owned_config_keys
+                        .entry(patch.target_rel_path.clone())
+                        .or_default()
+                        .push(OwnedKeyEntry {
+                            key_path: kp.key_path.clone(),
+                            value_hash: prev_hash.clone(),
+                        });
+                }
+                continue;
+            }
+
+            if let Some(desired_hash) = &ch.desired_hash {
+                let commit_opt =
+                    (!patch.commit_sha.trim().is_empty()).then(|| patch.commit_sha.clone());
+                let entry = next_entries
+                    .entry(patch.component_id.clone())
+                    .or_insert_with(|| LockEntry {
+                        component_id: patch.component_id.clone(),
+                        source_id: patch.source_id.clone(),
+                        source_url: patch.source_url.clone(),
+                        commit_sha: commit_opt.clone(),
+                        content_hash: desired_hash.clone(),
+                        risk_tier: patch.risk_tier,
+                        emitted_files: BTreeMap::new(),
+                        owned_config_keys: BTreeMap::new(),
+                        origin: Some(ComponentOrigin::PinnedUpstream {
+                            source_id: patch.source_id.clone(),
+                            plugin_id: None,
+                            commit_sha: commit_opt,
+                        }),
+                    });
+                entry
+                    .owned_config_keys
+                    .entry(patch.target_rel_path.clone())
+                    .or_default()
+                    .push(OwnedKeyEntry {
+                        key_path: kp.key_path.clone(),
+                        value_hash: desired_hash.clone(),
+                    });
+            }
+        }
+    }
+
+    // Preserve previously owned TeamCommitted config keys whose removal conflicted.
+    for (rel, key_map) in &prev_team_keys_by_file {
+        let Some(merge_res) = merge_results.get(rel) else {
+            continue;
+        };
+        let key_changes: BTreeMap<&str, _> = merge_res
+            .changes
+            .iter()
+            .map(|c| (c.key_path.as_str(), c))
+            .collect();
+        for (key_path, (prev_entry, prev_hash)) in key_map {
+            if handled_config_keys.contains(&(rel.clone(), key_path.clone())) {
+                continue;
+            }
+            if let Some(ch) = key_changes.get(key_path.as_str())
+                && ch.action == SyncActionKind::ConflictLocalModified
+            {
+                let entry = next_entries
+                    .entry(prev_entry.component_id.clone())
+                    .or_insert_with(|| LockEntry {
+                        component_id: prev_entry.component_id.clone(),
+                        source_id: prev_entry.source_id.clone(),
+                        source_url: prev_entry.source_url.clone(),
+                        commit_sha: prev_entry.commit_sha.clone(),
+                        content_hash: prev_entry.content_hash.clone(),
+                        risk_tier: prev_entry.risk_tier,
+                        emitted_files: BTreeMap::new(),
+                        owned_config_keys: BTreeMap::new(),
+                        origin: prev_entry.origin.clone(),
+                    });
+                entry
+                    .owned_config_keys
+                    .entry(rel.clone())
+                    .or_default()
+                    .push(OwnedKeyEntry {
+                        key_path: key_path.clone(),
+                        value_hash: prev_hash.clone(),
+                    });
+            }
+        }
+    }
+
+    // Sort and deduplicate owned_config_keys per file for deterministic lock.json output.
+    for entry in next_entries.values_mut() {
+        for keys in entry.owned_config_keys.values_mut() {
+            keys.sort_by(|a, b| a.key_path.cmp(&b.key_path));
+            keys.dedup_by(|a, b| a.key_path == b.key_path);
+        }
+    }
+
+    // Collect LocalOverlay paths to keep in `.git/info/exclude`, including overlay-created
+    // or overlay-managed config files without clobbering pre-existing tracked files.
+    let mut team_files = BTreeSet::new();
+    for item in desired {
+        if item.mode == InjectionMode::TeamCommitted {
+            team_files.insert(item.target_rel_path.clone());
+        }
+    }
+    for entry in next_entries.values() {
+        team_files.extend(entry.emitted_files.keys().cloned());
+        team_files.extend(entry.owned_config_keys.keys().cloned());
+    }
+
+    let mut overlay_path_set: BTreeSet<String> = desired
+        .iter()
+        .filter(|d| d.mode == InjectionMode::LocalOverlay)
+        .map(|d| d.target_rel_path.clone())
+        .collect();
+
+    for patch in desired_patches {
+        if patch.mode != InjectionMode::LocalOverlay {
+            continue;
+        }
+        let rel = &patch.target_rel_path;
+        if team_files.contains(rel) {
+            continue;
+        }
+        let created_by_overlay = !preexisting_config_files.contains(rel);
+        let managed_by_overlay =
+            prev_managed_excludes.contains(rel) || prev_overlay_keys_by_file.contains_key(rel);
+        if created_by_overlay || managed_by_overlay {
+            overlay_path_set.insert(rel.clone());
+        }
+    }
+
+    let overlay_paths: Vec<String> = overlay_path_set.into_iter().collect();
+
+    if !dry_run && resolve_git_info_exclude_path(primary_folder).is_some() {
+        sync_git_info_exclude(primary_folder, &overlay_paths)?;
     }
 
     let updated_lockfile = ProjectLockfile {
@@ -590,6 +988,32 @@ pub fn apply_project_injection(
         excluded_overlay_paths: overlay_paths,
         updated_lockfile,
     })
+}
+
+fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
+    let mut managed = BTreeSet::new();
+    let Some(exclude_path) = resolve_git_info_exclude_path(repo_root) else {
+        return managed;
+    };
+    let Ok(existing) = fs::read_to_string(exclude_path) else {
+        return managed;
+    };
+    let mut in_managed = false;
+    for line in existing.lines() {
+        let t = line.trim();
+        if t == EXCLUDE_BEGIN {
+            in_managed = true;
+            continue;
+        }
+        if t == EXCLUDE_END {
+            in_managed = false;
+            continue;
+        }
+        if in_managed && !t.is_empty() {
+            managed.insert(t.to_string());
+        }
+    }
+    managed
 }
 
 /// Resolves `<common-git-dir>/info/exclude` for both regular Git repos (`.git/` directory)
@@ -1214,6 +1638,7 @@ mod tests {
                     content_hash: v1_hash.clone(),
                     risk_tier: RiskTier::Tier0Declarative,
                     emitted_files: BTreeMap::from([(rel.into(), v1_hash.clone())]),
+                    owned_config_keys: BTreeMap::new(),
                     origin: None,
                 },
             )]),

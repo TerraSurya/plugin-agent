@@ -382,6 +382,7 @@ pub fn parse_platforms(raw: &[String]) -> Vec<PlatformTarget> {
             "claude-code" => Some(PlatformTarget::ClaudeCode),
             "codex" | "codex-local" => Some(PlatformTarget::Codex),
             "opencode" => Some(PlatformTarget::OpenCode),
+            "cursor" => Some(PlatformTarget::Cursor),
             _ => None,
         };
         if let Some(t) = target
