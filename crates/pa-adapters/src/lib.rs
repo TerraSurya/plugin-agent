@@ -1,8 +1,10 @@
 //! Platform target adapters (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`)
 //! and upstream component source providers (`LocalPlugins`, `GitSource`, `EccUpstream`).
 
+pub mod doctor;
 pub mod ecc;
 pub mod git;
+pub mod indexer;
 pub mod inspector;
 pub mod local;
 pub mod manifest;
@@ -27,10 +29,12 @@ pub use manifest::{
     parse_risk_tier,
 };
 pub use platform::{
-    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter, GatewaySavingsPreview,
-    MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID, OpenCodeAdapter, PlatformAdapter,
-    SupportLevel, adapter_for, build_mcp_gateway_config_patch, collect_component_config_patch,
-    collect_component_emitted_files, estimate_gateway_savings, sanitize_component_slug,
+    ALL_PLATFORM_SPECS, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter,
+    GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID,
+    OpenCodeAdapter, PlatformAdapter, PlatformSpec, SupportLevel, adapter_for,
+    build_mcp_gateway_config_patch, collect_component_config_patch,
+    collect_component_emitted_files, combine_hook_patches, estimate_gateway_savings, platform_spec,
+    sanitize_component_slug,
 };
 pub use scanner::scan_project_inventory;
 pub use sniffer::{PluginFormat, SniffedPlugin, sniff_plugin_dir};

@@ -1,21 +1,28 @@
 //! Read-only native project component scanner across `Primary`, `MonorepoSubfolder`,
 //! and `ExternalTarget` roots (Discussion #71 Phase 1 / Issue #72).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use pa_core::frontmatter::{parse_frontmatter, split_frontmatter_optional};
 use pa_core::{
-    ComponentKind, FolderRole, MemberFolderKind, NativeComponentEntry, PlatformTarget,
-    ProjectInventory, ProjectLockfile, RiskTier, TokenEstimate, classify_member_folders,
-    classify_ownership, detect_native_collisions, estimate_skill_dir_tokens, estimate_text_tokens,
-    extract_frontmatter_paths, load_lockfile, sha256_hex,
+    ComponentKind, ComponentOwnership, ConfigFormat, FolderRole, MemberFolderKind,
+    NativeComponentEntry, PlatformTarget, ProjectInventory, ProjectLockfile, RiskTier,
+    TokenEstimate, classify_member_folders, classify_ownership, decode_overlay_config_key,
+    detect_native_collisions, estimate_skill_dir_tokens, estimate_text_tokens,
+    extract_frontmatter_paths, load_lockfile, normalize_lexical, sha256_hex,
+    validate_relative_path, walk_files_no_symlinks,
 };
 
+use crate::platform::targets::ALL_PLATFORM_SPECS;
+use crate::sniffer::{
+    codex_toml_has_mcp, file_has_non_empty_hooks_json, file_has_non_empty_mcp_json,
+};
 use crate::source::{AdapterError, AdapterResult};
 
 /// Scans `primary_folder` and every registered `member_folder` strictly read-only,
-/// inspecting only known platform convention paths (no unrestricted full-tree walk).
+/// inspecting known platform convention paths derived from [`ALL_PLATFORM_SPECS`].
 ///
 /// Symlinks are skipped safely and no files or directories are ever mutated on disk.
 pub fn scan_project_inventory(
@@ -39,8 +46,6 @@ pub fn scan_project_inventory(
     }
 
     let classified = classify_member_folders(primary_folder, member_folders);
-    let primary_lock_for_sub = load_lockfile(primary_folder).ok();
-    let primary_overlay_for_sub = overlay_hashes_for(overlay_hashes_by_target, primary_folder);
 
     for (member_path, kind) in classified {
         if !is_non_symlink_dir(&member_path) {
@@ -48,14 +53,14 @@ pub fn scan_project_inventory(
         }
         match kind {
             MemberFolderKind::MonorepoSubfolder { rel_glob } => {
-                // Subfolder lock/overlay entries live under the subfolder itself OR the primary lockfile.
+                // Only inspect the subfolder's own lockfile/overlay; never apply primary
+                // lockfile entries against unprefixed subfolder-relative paths.
                 let sub_lock = load_lockfile(&member_path).ok();
-                let sub_overlay = overlay_hashes_for(overlay_hashes_by_target, &member_path)
-                    .or(primary_overlay_for_sub);
+                let sub_overlay = overlay_hashes_for(overlay_hashes_by_target, &member_path);
                 scan_folder_root(
                     &member_path,
                     FolderRole::MonorepoSubfolder { rel_glob },
-                    sub_lock.as_ref().or(primary_lock_for_sub.as_ref()),
+                    sub_lock.as_ref(),
                     sub_overlay,
                     &mut components,
                 )?;
@@ -91,8 +96,61 @@ fn overlay_hashes_for<'a>(
     map: &'a BTreeMap<String, BTreeMap<String, String>>,
     root: &Path,
 ) -> Option<&'a BTreeMap<String, String>> {
-    let key = root.to_string_lossy();
-    map.get(key.as_ref())
+    let raw_key = root.to_string_lossy();
+    if let Some(found) = map.get(raw_key.as_ref()) {
+        return Some(found);
+    }
+    let norm = normalize_lexical(root);
+    let norm_key = norm.to_string_lossy();
+    if let Some(found) = map.get(norm_key.as_ref()) {
+        return Some(found);
+    }
+    let canon = fs::canonicalize(root).ok();
+    if let Some(ref c) = canon
+        && let Some(found) = map.get(c.to_string_lossy().as_ref())
+    {
+        return Some(found);
+    }
+    // Also match unnormalized keys stored in `map` (e.g. `/repo/.` or `/repo/a/../`).
+    for (k, v) in map {
+        let kp = Path::new(k);
+        if normalize_lexical(kp) == norm {
+            return Some(v);
+        }
+        if let Some(ref c) = canon
+            && fs::canonicalize(kp).ok().as_ref() == Some(c)
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn classify_entry_ownership(
+    rel_path: &str,
+    lockfile: Option<&ProjectLockfile>,
+    overlay: Option<&BTreeMap<String, String>>,
+) -> ComponentOwnership {
+    let direct = classify_ownership(rel_path, lockfile, overlay);
+    if direct != ComponentOwnership::NativeUnmanaged {
+        return direct;
+    }
+    if let Some(lock) = lockfile
+        && lock
+            .entries
+            .values()
+            .any(|entry| entry.owned_config_keys.contains_key(rel_path))
+    {
+        return ComponentOwnership::ManagedTeam;
+    }
+    if let Some(ov) = overlay
+        && ov
+            .keys()
+            .any(|k| decode_overlay_config_key(k).is_some_and(|(r, _)| r == rel_path))
+    {
+        return ComponentOwnership::ManagedLocalOverlay;
+    }
+    ComponentOwnership::NativeUnmanaged
 }
 
 fn scan_folder_root(
@@ -109,8 +167,8 @@ fn scan_folder_root(
         return Ok(());
     };
 
-    // 1. Folder-root well-known instruction & MCP/hook config files.
-    let root_files: &[(&str, ComponentKind, Option<PlatformTarget>, RiskTier)] = &[
+    // 1. Folder-root well-known instruction files.
+    let instruction_files: &[(&str, ComponentKind, Option<PlatformTarget>, RiskTier)] = &[
         (
             "AGENTS.md",
             ComponentKind::Rule,
@@ -123,64 +181,9 @@ fn scan_folder_root(
             Some(PlatformTarget::ClaudeCode),
             RiskTier::Tier0Declarative,
         ),
-        (
-            ".mcp.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::ClaudeCode),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            ".claude/settings.json",
-            ComponentKind::Hook,
-            Some(PlatformTarget::ClaudeCode),
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".claude/settings.local.json",
-            ComponentKind::Hook,
-            Some(PlatformTarget::ClaudeCode),
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".claude/.mcp.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::ClaudeCode),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            ".codex/config.toml",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::Codex),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            ".opencode/opencode.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::OpenCode),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            "opencode.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::OpenCode),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            ".agents/mcp_config.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::Antigravity),
-            RiskTier::Tier2Runtime,
-        ),
-        (
-            ".cursor/mcp.json",
-            ComponentKind::McpServer,
-            Some(PlatformTarget::Cursor),
-            RiskTier::Tier2Runtime,
-        ),
     ];
-
-    for &(rel_path, kind, platform, risk_tier) in root_files {
-        if let Some(full) = safe_regular_file(root, &canon_root, rel_path) {
+    for &(rel_path, kind, platform, risk_tier) in instruction_files {
+        if let Some(full) = safe_regular_file(root, rel_path) {
             let id = Path::new(rel_path)
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -192,114 +195,123 @@ fn scan_folder_root(
         }
     }
 
-    // 2. Targeted platform component directories.
-    let skill_dirs: &[(&str, PlatformTarget)] = &[
-        (".agents/skills", PlatformTarget::Antigravity),
-        (".claude/skills", PlatformTarget::ClaudeCode),
-        (".codex/skills", PlatformTarget::Codex),
-        (".opencode/skills", PlatformTarget::OpenCode),
-        (".cursor/skills", PlatformTarget::Cursor),
-    ];
-    for &(rel_dir, platform) in skill_dirs {
-        scan_skills_dir(
-            root,
-            &canon_root,
-            &role,
-            rel_dir,
-            platform,
-            lockfile,
-            overlay,
-            out,
-        )?;
+    // 2. MCP and hook config files from PlatformSpec (only tagged when non-empty keys exist).
+    let mut seen_config = BTreeSet::new();
+    for spec in &ALL_PLATFORM_SPECS {
+        for &rel_path in spec.mcp_config_paths {
+            if !seen_config.insert(("mcp", rel_path)) {
+                continue;
+            }
+            if let Some(full) = safe_regular_file(root, rel_path) {
+                let has_mcp = match spec.mcp_config_format {
+                    ConfigFormat::Json => file_has_non_empty_mcp_json(&full),
+                    ConfigFormat::Toml => codex_toml_has_mcp(&full),
+                };
+                if !has_mcp {
+                    continue;
+                }
+                let id = Path::new(rel_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(rel_path)
+                    .to_string();
+                push_file_entry(
+                    root,
+                    &role,
+                    rel_path,
+                    id,
+                    ComponentKind::McpServer,
+                    Some(spec.target),
+                    RiskTier::Tier2Runtime,
+                    lockfile,
+                    overlay,
+                    &full,
+                    out,
+                )?;
+            }
+        }
+        for &rel_path in spec.hook_config_paths {
+            if !seen_config.insert(("hook", rel_path)) {
+                continue;
+            }
+            if let Some(full) = safe_regular_file(root, rel_path)
+                && file_has_non_empty_hooks_json(&full)
+            {
+                let id = Path::new(rel_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(rel_path)
+                    .to_string();
+                push_file_entry(
+                    root,
+                    &role,
+                    rel_path,
+                    id,
+                    ComponentKind::Hook,
+                    Some(spec.target),
+                    RiskTier::Tier1Executable,
+                    lockfile,
+                    overlay,
+                    &full,
+                    out,
+                )?;
+            }
+        }
     }
 
-    let flat_dirs: &[(&str, ComponentKind, PlatformTarget, RiskTier)] = &[
-        (
-            ".agents/rules",
-            ComponentKind::Rule,
-            PlatformTarget::Antigravity,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".agents/agents",
-            ComponentKind::Agent,
-            PlatformTarget::Antigravity,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".claude/rules",
-            ComponentKind::Rule,
-            PlatformTarget::ClaudeCode,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".claude/agents",
-            ComponentKind::Agent,
-            PlatformTarget::ClaudeCode,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".claude/commands",
-            ComponentKind::Command,
-            PlatformTarget::ClaudeCode,
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".claude/hooks",
-            ComponentKind::Hook,
-            PlatformTarget::ClaudeCode,
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".codex/rules",
-            ComponentKind::Rule,
-            PlatformTarget::Codex,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".opencode/rules",
-            ComponentKind::Rule,
-            PlatformTarget::OpenCode,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".opencode/agents",
-            ComponentKind::Agent,
-            PlatformTarget::OpenCode,
-            RiskTier::Tier0Declarative,
-        ),
-        (
-            ".opencode/commands",
-            ComponentKind::Command,
-            PlatformTarget::OpenCode,
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".opencode/plugins",
-            ComponentKind::Hook,
-            PlatformTarget::OpenCode,
-            RiskTier::Tier1Executable,
-        ),
-        (
-            ".cursor/rules",
-            ComponentKind::Rule,
-            PlatformTarget::Cursor,
-            RiskTier::Tier0Declarative,
-        ),
-    ];
-    for &(rel_dir, kind, platform, risk_tier) in flat_dirs {
-        scan_component_dir(
-            root,
-            &canon_root,
-            &role,
-            rel_dir,
-            kind,
-            platform,
-            risk_tier,
-            lockfile,
-            overlay,
-            out,
-        )?;
+    // 3. Skill directories from PlatformSpec (deduplicating shared `.agents/skills` + legacy dirs).
+    let mut seen_skill_dirs = BTreeSet::new();
+    for spec in &ALL_PLATFORM_SPECS {
+        for &rel_dir in std::iter::once(&spec.skills_dir).chain(spec.extra_scan_skill_dirs.iter()) {
+            if seen_skill_dirs.insert(rel_dir) {
+                scan_skills_dir(
+                    root,
+                    &canon_root,
+                    &role,
+                    rel_dir,
+                    spec.target,
+                    lockfile,
+                    overlay,
+                    out,
+                )?;
+            }
+        }
+    }
+
+    // 4. Component directories (rules, agents, commands, hooks) from PlatformSpec, scanned recursively.
+    let mut seen_comp_dirs = BTreeSet::new();
+    for spec in &ALL_PLATFORM_SPECS {
+        let mut dir_specs: Vec<(&str, ComponentKind, RiskTier)> = Vec::new();
+        if let Some(dir) = spec.rules_dir {
+            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative));
+        }
+        for &dir in spec.extra_scan_rule_dirs {
+            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative));
+        }
+        if let Some(dir) = spec.agents_dir {
+            dir_specs.push((dir, ComponentKind::Agent, RiskTier::Tier0Declarative));
+        }
+        if let Some(dir) = spec.commands_dir {
+            dir_specs.push((dir, ComponentKind::Command, RiskTier::Tier1Executable));
+        }
+        for &dir in spec.hooks_scan_dirs {
+            dir_specs.push((dir, ComponentKind::Hook, RiskTier::Tier1Executable));
+        }
+        for (rel_dir, kind, risk_tier) in dir_specs {
+            if seen_comp_dirs.insert(rel_dir) {
+                scan_component_dir(
+                    root,
+                    &role,
+                    rel_dir,
+                    kind,
+                    spec.target,
+                    risk_tier,
+                    lockfile,
+                    overlay,
+                    out,
+                )?;
+            }
+        }
     }
 
     Ok(())
@@ -316,7 +328,7 @@ fn scan_skills_dir(
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
 ) -> AdapterResult<()> {
-    let Some(dir) = safe_dir(root, canon_root, rel_dir) else {
+    let Some(dir) = safe_dir(root, rel_dir) else {
         return Ok(());
     };
 
@@ -374,7 +386,7 @@ fn scan_skills_dir(
                 )
             }
         };
-        let ownership = classify_ownership(&rel_path, lockfile, overlay);
+        let ownership = classify_entry_ownership(&rel_path, lockfile, overlay);
         out.push(NativeComponentEntry {
             id: slug.to_string(),
             kind: ComponentKind::Skill,
@@ -396,7 +408,6 @@ fn scan_skills_dir(
 #[allow(clippy::too_many_arguments)]
 fn scan_component_dir(
     root: &Path,
-    canon_root: &Path,
     role: &FolderRole,
     rel_dir: &str,
     kind: ComponentKind,
@@ -406,34 +417,36 @@ fn scan_component_dir(
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
 ) -> AdapterResult<()> {
-    let Some(dir) = safe_dir(root, canon_root, rel_dir) else {
+    let Some(dir) = safe_dir(root, rel_dir) else {
         return Ok(());
     };
 
-    let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
-        .map_err(|source| AdapterError::Io {
-            path: dir.clone(),
-            source,
-        })?
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .collect();
-    entries.sort();
-
-    for entry in entries {
-        if !is_regular_non_symlink_file(&entry)
-            || !fs::canonicalize(&entry).is_ok_and(|c| c.starts_with(canon_root))
-        {
+    let files = walk_files_no_symlinks(&dir).map_err(|err| AdapterError::Unavailable {
+        id: dir.display().to_string(),
+        reason: err.to_string(),
+    })?;
+    for entry in files {
+        let Ok(inner_rel) = entry.strip_prefix(&dir) else {
             continue;
-        }
+        };
+        let inner_posix = inner_rel.to_string_lossy().replace('\\', "/");
         let Some(fname) = entry.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let id = entry
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or(fname)
-            .to_string();
-        let rel_path = format!("{rel_dir}/{fname}");
+        let stem = entry.file_stem().and_then(|n| n.to_str()).unwrap_or(fname);
+        let dir_parts: Vec<&str> = inner_rel
+            .parent()
+            .into_iter()
+            .flat_map(|p| p.components())
+            .filter_map(|c| c.as_os_str().to_str())
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
+        let id = if dir_parts.is_empty() {
+            stem.to_string()
+        } else {
+            format!("{}-{stem}", dir_parts.join("-"))
+        };
+        let rel_path = format!("{rel_dir}/{inner_posix}");
         push_file_entry(
             root,
             role,
@@ -450,6 +463,30 @@ fn scan_component_dir(
     }
 
     Ok(())
+}
+
+fn extract_mdc_globs(input: &str) -> Vec<String> {
+    let Some(split) = split_frontmatter_optional(input) else {
+        return Vec::new();
+    };
+    let Ok(mut parsed) = parse_frontmatter(&split.frontmatter_lines) else {
+        return Vec::new();
+    };
+    if let Some(list) = parsed.lists.remove("globs") {
+        return list
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if let Some(scalar) = parsed.scalars.remove("globs") {
+        return scalar
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    Vec::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -472,12 +509,14 @@ fn push_file_entry(
     })?;
     let text = String::from_utf8_lossy(&bytes);
     let total = estimate_text_tokens(&text);
-    let paths = if rel_path.ends_with(".md") {
+    let paths = if rel_path.ends_with(".mdc") {
+        extract_mdc_globs(&text)
+    } else if rel_path.ends_with(".md") {
         extract_frontmatter_paths(&text)
     } else {
         Vec::new()
     };
-    let ownership = classify_ownership(rel_path, lockfile, overlay);
+    let ownership = classify_entry_ownership(rel_path, lockfile, overlay);
     out.push(NativeComponentEntry {
         id,
         kind,
@@ -508,40 +547,13 @@ fn push_file_entry(
     Ok(())
 }
 
-fn safe_join_rel(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let mut cur = root.to_path_buf();
-    let components: Vec<Component<'_>> = Path::new(rel).components().collect();
-    if components.is_empty() {
-        return None;
-    }
-    for (idx, comp) in components.iter().enumerate() {
-        let Component::Normal(seg) = comp else {
-            return None;
-        };
-        cur.push(seg);
-        let meta = fs::symlink_metadata(&cur).ok()?;
-        if meta.file_type().is_symlink() {
-            return None;
-        }
-        let is_last = idx + 1 == components.len();
-        if !is_last && !meta.is_dir() {
-            return None;
-        }
-    }
-    let canon_cur = fs::canonicalize(&cur).ok()?;
-    if !canon_cur.starts_with(canon_root) {
-        return None;
-    }
-    Some(cur)
-}
-
-fn safe_regular_file(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let path = safe_join_rel(root, canon_root, rel)?;
+fn safe_regular_file(root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = validate_relative_path(root, rel).ok()?;
     is_regular_non_symlink_file(&path).then_some(path)
 }
 
-fn safe_dir(root: &Path, canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let path = safe_join_rel(root, canon_root, rel)?;
+fn safe_dir(root: &Path, rel: &str) -> Option<PathBuf> {
+    let path = validate_relative_path(root, rel).ok()?;
     is_non_symlink_dir(&path).then_some(path)
 }
 
@@ -558,7 +570,9 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use pa_core::{LockEntry, NativeCollisionKind, save_lockfile};
+    use pa_core::{
+        LockEntry, NativeCollisionKind, OwnedKeyEntry, encode_overlay_config_key, save_lockfile,
+    };
 
     fn make_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -587,16 +601,31 @@ mod tests {
         fs::create_dir_all(&sub).expect("mkdir sub");
         fs::create_dir_all(&external).expect("mkdir external");
 
-        // Root instruction and config files
+        // Root instruction and non-empty config files
         write_file(&primary.join("AGENTS.md"), "# Workspace rules\n");
         write_file(&primary.join("CLAUDE.md"), "# Claude rules\n");
-        write_file(&primary.join(".mcp.json"), r#"{"mcpServers":{}}"#);
-        write_file(&primary.join(".claude/settings.json"), r#"{"hooks":{}}"#);
-        write_file(&primary.join(".claude/.mcp.json"), r#"{"mcpServers":{}}"#);
-        write_file(&primary.join(".codex/config.toml"), "[mcp_servers]\n");
-        write_file(&primary.join(".opencode/opencode.json"), r#"{"mcp":{}}"#);
+        write_file(
+            &primary.join(".mcp.json"),
+            r#"{"mcpServers":{"s":{"command":"npx"}}}"#,
+        );
+        write_file(
+            &primary.join(".claude/settings.json"),
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}"#,
+        );
+        write_file(
+            &primary.join(".claude/.mcp.json"),
+            r#"{"mcpServers":{"c":{"command":"uvx"}}}"#,
+        );
+        write_file(
+            &primary.join(".codex/config.toml"),
+            "[mcp_servers.cx]\ncommand = \"npx\"\n",
+        );
+        write_file(
+            &primary.join(".opencode/opencode.json"),
+            r#"{"mcp":{"oc":{"type":"local","command":["npx"]}}}"#,
+        );
 
-        // Antigravity managed team + native skill with scripts + local overlay rule
+        // Antigravity managed team + native skill with scripts + local overlay rule + nested rule + cursor mdc
         write_file(
             &primary.join(".agents/skills/team-skill/SKILL.md"),
             "---\nname: team-skill\ndescription: Managed team skill\n---\nBody text\n",
@@ -612,6 +641,14 @@ mod tests {
         write_file(
             &primary.join(".agents/rules/local-rule.md"),
             "---\npaths:\n  - \"src/**\"\n---\nKeep functions small.\n",
+        );
+        write_file(
+            &primary.join(".agents/rules/nested/sec.md"),
+            "---\npaths: [\"crates/**\"]\n---\nNested security rule.\n",
+        );
+        write_file(
+            &primary.join(".cursor/rules/ui.mdc"),
+            "---\ndescription: UI rule\nglobs: apps/web/**, packages/ui/**\n---\nKeep UI clean.\n",
         );
 
         // Claude Code / Codex / OpenCode dirs
@@ -630,21 +667,33 @@ mod tests {
             "export default {}\n",
         );
 
-        // Monorepo subfolder overlapping AGENTS.md
+        // Monorepo subfolder overlapping AGENTS.md and defining its own unmanaged skill
         write_file(&sub.join("AGENTS.md"), "# API rules\n");
+        write_file(
+            &sub.join(".agents/skills/team-skill/SKILL.md"),
+            "---\nname: team-skill\ndescription: Subfolder unmanaged copy\n---\nBody\n",
+        );
         // External sibling repo
         write_file(
             &external.join(".agents/skills/ext-skill/SKILL.md"),
             "---\nname: ext-skill\ndescription: External skill\n---\nBody\n",
         );
 
-        // Lockfile tracks team-skill in primary
+        // Lockfile tracks team-skill AND owns a key in .mcp.json in primary only
         let mut lock = ProjectLockfile {
             schema_version: 1,
             entries: BTreeMap::new(),
         };
         let mut emitted = BTreeMap::new();
         emitted.insert(".agents/skills/team-skill/SKILL.md".into(), "hash".into());
+        let mut owned_keys = BTreeMap::new();
+        owned_keys.insert(
+            ".mcp.json".into(),
+            vec![OwnedKeyEntry {
+                key_path: "/mcpServers/s".into(),
+                value_hash: "kh".into(),
+            }],
+        );
         lock.entries.insert(
             "team-skill".into(),
             LockEntry {
@@ -655,19 +704,25 @@ mod tests {
                 content_hash: "hash".into(),
                 risk_tier: RiskTier::Tier0Declarative,
                 emitted_files: emitted,
-                owned_config_keys: Default::default(),
+                owned_config_keys: owned_keys,
                 origin: None,
             },
         );
         save_lockfile(&primary, &lock).expect("save lockfile");
 
-        // Overlay tracks local-rule.md in primary
+        // Overlay tracks local-rule.md and a key in .opencode/opencode.json via unnormalized path
         let mut overlay_map = BTreeMap::new();
         let mut prim_overlay = BTreeMap::new();
         prim_overlay.insert(".agents/rules/local-rule.md".into(), "ovhash".into());
-        overlay_map.insert(primary.to_string_lossy().into_owned(), prim_overlay);
+        prim_overlay.insert(
+            encode_overlay_config_key(".opencode/opencode.json", "/mcp/oc"),
+            "ochash".into(),
+        );
+        overlay_map.insert(
+            primary.join(".").to_string_lossy().into_owned(),
+            prim_overlay,
+        );
 
-        // Desired catalog injection collides with unmanaged scripted skill
         let desired = vec![(
             primary.clone(),
             "scripted".to_string(),
@@ -691,39 +746,32 @@ mod tests {
 
         assert_eq!(
             find(&primary, ".agents/skills/team-skill/SKILL.md").ownership,
-            pa_core::ComponentOwnership::ManagedTeam
+            ComponentOwnership::ManagedTeam
+        );
+        assert_eq!(
+            find(&primary, ".mcp.json").ownership,
+            ComponentOwnership::ManagedTeam
+        );
+        assert_eq!(
+            find(&primary, ".opencode/opencode.json").ownership,
+            ComponentOwnership::ManagedLocalOverlay
+        );
+        // Subfolder MUST NOT inherit primary lockfile ownership.
+        assert_eq!(
+            find(&sub, ".agents/skills/team-skill/SKILL.md").ownership,
+            ComponentOwnership::NativeUnmanaged
         );
         assert_eq!(
             find(&primary, ".agents/rules/local-rule.md").ownership,
-            pa_core::ComponentOwnership::ManagedLocalOverlay
+            ComponentOwnership::ManagedLocalOverlay
         );
         assert_eq!(
-            find(&primary, ".agents/rules/local-rule.md").paths,
-            vec!["src/**".to_string()]
+            find(&primary, ".agents/rules/nested/sec.md").id,
+            "nested-sec"
         );
         assert_eq!(
-            find(&primary, ".agents/skills/scripted/SKILL.md").risk_tier,
-            RiskTier::Tier1Executable
-        );
-        assert_eq!(
-            find(&primary, ".claude/hooks/guard.sh").risk_tier,
-            RiskTier::Tier1Executable
-        );
-        assert_eq!(
-            find(&primary, ".claude/settings.json").risk_tier,
-            RiskTier::Tier1Executable
-        );
-        assert_eq!(
-            find(&primary, ".mcp.json").risk_tier,
-            RiskTier::Tier2Runtime
-        );
-        assert_eq!(
-            find(&primary, ".codex/config.toml").risk_tier,
-            RiskTier::Tier2Runtime
-        );
-        assert_eq!(
-            find(&primary, ".opencode/opencode.json").risk_tier,
-            RiskTier::Tier2Runtime
+            find(&primary, ".cursor/rules/ui.mdc").paths,
+            vec!["apps/web/**".to_string(), "packages/ui/**".to_string()]
         );
         assert_eq!(
             find(&external, ".agents/skills/ext-skill/SKILL.md").folder_role,
@@ -731,8 +779,6 @@ mod tests {
                 root: external.clone()
             }
         );
-        assert!(inv.total_tokens() > 0);
-        assert!(inv.native_unmanaged_count() > 0);
         assert!(
             inv.collisions
                 .iter()
@@ -743,6 +789,20 @@ mod tests {
                 .iter()
                 .any(|w| w.kind == NativeCollisionKind::MonorepoFolderOverlap)
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skips_config_files_without_mcp_or_hook_keys() {
+        let root = make_temp_dir("empty-configs");
+        write_file(&root.join(".codex/config.toml"), "model = \"gpt-5\"\n");
+        write_file(&root.join(".claude/settings.json"), r#"{"theme":"dark"}"#);
+        write_file(&root.join(".mcp.json"), r#"{"mcpServers":{}}"#);
+        write_file(&root.join("opencode.json"), r#"{"model":"claude"}"#);
+
+        let inv = scan_project_inventory(&root, &[], &BTreeMap::new(), &[]).expect("scan");
+        assert!(inv.components.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

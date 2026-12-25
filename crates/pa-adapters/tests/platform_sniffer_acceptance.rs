@@ -363,7 +363,7 @@ fn sniff_plugin_dir_classifies_all_formats_read_only_and_symlink_safe() {
     fs::create_dir_all(p_claude.join(".claude-plugin")).unwrap();
     fs::write(
         p_claude.join(".claude-plugin/plugin.json"),
-        r#"{"name":"claude-ext","mcpServers":{"srv":{}},"hooks":{"PreToolUse":[]}}"#,
+        r#"{"name":"claude-ext","mcpServers":{"srv":{"command":"npx"}},"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}"#,
     )
     .unwrap();
     let res = sniff_plugin_dir(&p_claude).unwrap();
@@ -413,7 +413,11 @@ fn sniff_plugin_dir_classifies_all_formats_read_only_and_symlink_safe() {
     let p_cursor = base.join("pkg-cursor");
     fs::create_dir_all(p_cursor.join(".cursor/rules")).unwrap();
     fs::write(p_cursor.join(".cursor/rules/style.mdc"), "# style\n").unwrap();
-    fs::write(p_cursor.join(".cursor/mcp.json"), r#"{"mcpServers":{}}"#).unwrap();
+    fs::write(
+        p_cursor.join(".cursor/mcp.json"),
+        r#"{"mcpServers":{"srv":{"command":"npx"}}}"#,
+    )
+    .unwrap();
     let res = sniff_plugin_dir(&p_cursor).unwrap();
     assert_eq!(res.format, PluginFormat::CursorPlugin);
     assert!(res.has_mcp);
