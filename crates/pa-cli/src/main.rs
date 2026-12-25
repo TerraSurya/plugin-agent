@@ -207,7 +207,7 @@ enum Commands {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE
@@ -215,7 +215,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<(), String> {
+fn run(cli: Cli) -> Result<ExitCode, String> {
     match cli.command {
         Commands::Platforms => {
             let rows: Vec<_> = PlatformTarget::ALL
@@ -244,7 +244,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     );
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Scan { root } => {
             let source = LocalPluginsSource::new("local", root);
@@ -266,7 +266,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
                 println!("total: {} skill(s)", components.len());
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Budget { limit, files } => {
             let mut estimates = Vec::with_capacity(files.len());
@@ -293,7 +293,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     summary.over_budget
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Index {
             path,
@@ -328,7 +328,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     );
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Fetch { id, url, git_ref } => {
             let source = GitSource::from_xdg(id, url, git_ref).map_err(|e| e.to_string())?;
@@ -348,7 +348,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     source.index_path().display()
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Inject {
             project,
@@ -451,7 +451,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     report.excluded_overlay_paths.len()
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Preview {
             source,
@@ -541,7 +541,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Sniff { path } => {
             let sniffed = sniff_plugin_dir(&path).map_err(|e| e.to_string())?;
@@ -560,7 +560,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     sniffed.catalog_plugins.len()
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Inspect {
             provider,
@@ -593,7 +593,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("warning: {w}");
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Doctor {
             path,
@@ -623,7 +623,11 @@ fn run(cli: Cli) -> Result<(), String> {
                     );
                 }
             }
-            Ok(())
+            Ok(if report.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
         Commands::Retrieve {
             path,
@@ -715,7 +719,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Reduce {
             path,
@@ -779,7 +783,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("dry-run: no files written");
                 }
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::CompileRouter {
             path,
@@ -839,7 +843,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 } else {
                     println!("hub skills={} out={}", entries.len(), out_canon.display());
                 }
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
 
             let src_file = resolve_regular_skill_file(&path)?;
@@ -948,11 +952,11 @@ fn run(cli: Cli) -> Result<(), String> {
                     out_canon.display()
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::McpGateway { roots } => {
             let state = mcp_gateway::GatewayState::from_roots(&roots)?;
-            mcp_gateway::run_stdio(&state)
+            mcp_gateway::run_stdio(&state).map(|()| ExitCode::SUCCESS)
         }
     }
 }
@@ -1085,29 +1089,55 @@ mod tests {
         )
         .unwrap();
 
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "sniff",
-            dir.to_str().unwrap(),
-        ]))
-        .unwrap();
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "inspect",
-            "--provider",
-            "npm",
-            "@example/mcp@1.0.0",
-        ]))
-        .unwrap();
-        run(Cli::parse_from([
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "sniff",
+                dir.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "inspect",
+                "--provider",
+                "npm",
+                "@example/mcp@1.0.0",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
+        let code = run(Cli::parse_from([
             "pa",
             "--json",
             "doctor",
             dir.to_str().unwrap(),
         ]))
         .unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+
+        // Missing required env var must return ExitCode::FAILURE while still printing JSON report
+        let fail_dir =
+            std::env::temp_dir().join(format!("pa-cli-122-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&fail_dir).unwrap();
+        fs::write(
+            fail_dir.join("plugin-source.json"),
+            r#"{"name":"cli-fail","version":"0.1.0","description":"CLI fail","targets":{"antigravity":{"mcp":{"api":{"type":"streamable-http","url":"https://api.example.invalid/mcp","headers":{"Authorization":"Bearer ${PA_MISSING_TEST_ENV_122}"}}}}}}"#,
+        )
+        .unwrap();
+        let fail_code = run(Cli::parse_from([
+            "pa",
+            "--json",
+            "doctor",
+            fail_dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+        assert_eq!(fail_code, ExitCode::FAILURE);
+        let _ = fs::remove_dir_all(&fail_dir);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1134,17 +1164,20 @@ mod tests {
         )
         .unwrap();
 
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "retrieve",
-            dir.to_str().unwrap(),
-            "--query",
-            "tokio async",
-            "--budget",
-            "500",
-        ]))
-        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "retrieve",
+                dir.to_str().unwrap(),
+                "--query",
+                "tokio async",
+                "--budget",
+                "500",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1179,28 +1212,34 @@ A long historical explanation that should be dropped in aggressive mode.
         fs::write(&src_file, original).unwrap();
 
         // Dry run leaves source untouched.
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "reduce",
-            src_dir.to_str().unwrap(),
-            "--aggressive",
-        ]))
-        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "reduce",
+                src_dir.to_str().unwrap(),
+                "--aggressive",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
         assert_eq!(fs::read_to_string(&src_file).unwrap(), original);
         assert!(!out_dir.exists());
 
         // Writing to a separate output directory succeeds and produces smaller output.
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "reduce",
-            src_dir.to_str().unwrap(),
-            "--out",
-            out_dir.to_str().unwrap(),
-            "--aggressive",
-        ]))
-        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "reduce",
+                src_dir.to_str().unwrap(),
+                "--out",
+                out_dir.to_str().unwrap(),
+                "--aggressive",
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
         let written = fs::read_to_string(out_dir.join("SKILL.md")).unwrap();
         assert!(written.len() < original.len());
         assert!(!written.contains("historical explanation"));
@@ -1252,15 +1291,18 @@ A long historical explanation that should be dropped in aggressive mode.
         }
         fs::write(src_dir.join("SKILL.md"), &mega).unwrap();
 
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "compile-router",
-            src_dir.to_str().unwrap(),
-            "--out",
-            out_dir.to_str().unwrap(),
-        ]))
-        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "compile-router",
+                src_dir.to_str().unwrap(),
+                "--out",
+                out_dir.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
 
         let router_md = fs::read_to_string(out_dir.join("SKILL.md")).unwrap();
         let parsed = parse_skill_markdown(&router_md).expect("router parses");
@@ -1296,16 +1338,19 @@ A long historical explanation that should be dropped in aggressive mode.
         )
         .unwrap();
 
-        run(Cli::parse_from([
-            "pa",
-            "--json",
-            "compile-router",
-            hub_root.to_str().unwrap(),
-            "--hub",
-            "--out",
-            hub_out.to_str().unwrap(),
-        ]))
-        .unwrap();
+        assert_eq!(
+            run(Cli::parse_from([
+                "pa",
+                "--json",
+                "compile-router",
+                hub_root.to_str().unwrap(),
+                "--hub",
+                "--out",
+                hub_out.to_str().unwrap(),
+            ]))
+            .unwrap(),
+            ExitCode::SUCCESS
+        );
 
         let hub_md = fs::read_to_string(hub_out.join("SKILL.md")).unwrap();
         let hub_doc = parse_skill_markdown(&hub_md).expect("hub parses");

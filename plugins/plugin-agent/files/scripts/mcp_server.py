@@ -274,11 +274,12 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
     elif name == "get_architecture_guide":
         payload = {"guide": _architecture_guide()}
     elif name == "add_target":
-        flags = ["add-target", args["plugin"], "--target", args["target"]]
+        flags = ["add-target", f'--target={args["target"]}']
         for cap in args.get("capabilities", ()):
-            flags.extend(("--capability", cap))
+            flags.append(f"--capability={cap}")
         if "variant" in args:
-            flags.extend(("--variant", args["variant"]))
+            flags.append(f'--variant={args["variant"]}')
+        flags.extend(("--", args["plugin"]))
         payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
         is_error = status != 0
     elif name == "validate_contract":
@@ -286,13 +287,13 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
         if args.get("all", False):
             flags.append("--all")
         elif "target" in args:
-            flags.append(args["target"])
+            flags.extend(("--", args["target"]))
         else:
             raise ValueError("Provide target or set all=true for validate_contract.")
         payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
         is_error = status != 0
     elif name == "sniff_plugin":
-        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, ["sniff", args["path"]])
+        payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, ["sniff", "--", args["path"]])
         is_error = status != 0
     elif name == "inspect_upstream":
         flags = ["inspect-upstream", "--provider", args["provider"]]
@@ -302,9 +303,10 @@ def _call_tool(name: str, args: dict[str, Any], workspace: Path | None) -> dict[
         payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
         is_error = status != 0
     elif name == "doctor":
-        flags = ["doctor", args["target"]]
+        flags = ["doctor"]
         if args.get("check_updates", False):
             flags.append("--check-updates")
+        flags.extend(("--", args["target"]))
         payload, status = _run_workspace_command(workspace, BUILD_SCRIPT, flags)
         is_error = status != 0
     else:

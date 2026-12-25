@@ -196,6 +196,36 @@ pub struct GitSource {
     cache_root: PathBuf,
 }
 
+fn validate_git_repo_url(url: &str) -> AdapterResult<()> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || url.starts_with('-')
+        || url.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
+    {
+        return Err(AdapterError::Unavailable {
+            id: url.to_string(),
+            reason: "invalid git repository URL or path".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_git_ref(git_ref: &str) -> AdapterResult<()> {
+    if git_ref.is_empty()
+        || git_ref.starts_with('-')
+        || git_ref
+            .bytes()
+            .any(|b| b == 0 || b == b'\r' || b == b'\n' || b.is_ascii_whitespace())
+    {
+        return Err(AdapterError::Unavailable {
+            id: git_ref.to_string(),
+            reason: "invalid git ref".to_string(),
+        });
+    }
+    Ok(())
+}
+
 impl GitSource {
     pub fn new(
         id: impl Into<String>,
@@ -204,11 +234,15 @@ impl GitSource {
         cache_root: impl Into<PathBuf>,
     ) -> AdapterResult<Self> {
         let id = id.into();
+        let repo_url = repo_url.into();
+        let git_ref = git_ref.into();
         validate_source_id(&id)?;
+        validate_git_repo_url(&repo_url)?;
+        validate_git_ref(&git_ref)?;
         Ok(Self {
             id,
-            repo_url: repo_url.into(),
-            git_ref: git_ref.into(),
+            repo_url,
+            git_ref,
             cache_root: cache_root.into(),
         })
     }
@@ -250,6 +284,7 @@ impl GitSource {
                     "fetch",
                     "--depth",
                     "1",
+                    "--",
                     "origin",
                     &self.git_ref,
                 ],
@@ -280,6 +315,7 @@ impl GitSource {
                     "--branch",
                     &self.git_ref,
                     "--single-branch",
+                    "--",
                     &self.repo_url,
                     &checkout.to_string_lossy(),
                 ],
@@ -629,7 +665,7 @@ fn first_summary_line(text: &str, fallback: &str) -> String {
 }
 
 fn contains_token_reference(body: &str, skill_id: &str) -> bool {
-    if skill_id.len() < 3 {
+    if skill_id.chars().count() < 3 {
         return false;
     }
     let bytes = body.as_bytes();
@@ -643,7 +679,8 @@ fn contains_token_reference(body: &str, skill_id: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = abs + 1;
+        let step = body[abs..].chars().next().map_or(1, char::len_utf8);
+        start = abs + step;
     }
     false
 }
@@ -716,6 +753,8 @@ fn read_text(path: &Path) -> AdapterResult<String> {
 
 fn run_git(args: &[&str], label: &str) -> AdapterResult<String> {
     let output = Command::new("git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
         .args(args)
         .output()
         .map_err(|e| AdapterError::GitCommand {
@@ -1004,5 +1043,29 @@ mod tests {
         assert_eq!(rust_group.component_ids.len(), 2);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_source_rejects_option_injection_and_handles_utf8_refs() {
+        let tmp = unique_temp_dir("git_sec");
+        assert!(
+            GitSource::new("bad", "--upload-pack=sh -c id", "main", &tmp).is_err(),
+            "leading dash URL must be rejected"
+        );
+        assert!(
+            GitSource::new("bad", "https://example.invalid/repo.git", "--option", &tmp).is_err(),
+            "leading dash ref must be rejected"
+        );
+        assert!(
+            GitSource::new("bad", "https://example.invalid/repo.git", "bad ref", &tmp).is_err(),
+            "whitespace in ref must be rejected"
+        );
+
+        // Must not panic when advancing past multi-byte UTF-8 boundary matches
+        assert!(contains_token_reference("xélan élan", "élan"));
+        assert!(!contains_token_reference("x日本語", "日本語"));
+        assert!(contains_token_reference("x日本語 日本語", "日本語"));
+        assert!(!contains_token_reference("xélan", "élan"));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

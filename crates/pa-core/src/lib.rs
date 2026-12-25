@@ -41,7 +41,7 @@ pub use merge::{
 pub use model::{
     ComponentKind, ComponentOrigin, ComponentSelection, InjectionMode, InjectionStrategy,
     LockEntry, OwnedKeyEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace,
-    ProviderKind, RiskTier, UpstreamSpec,
+    ProviderKind, RiskTier, UpstreamSpec, truncate_prefix,
 };
 pub use reducer::{ReduceOptions, ReducedSkill, reduce_skill_markdown};
 pub use retrieval::{

@@ -1619,4 +1619,43 @@ mod tests {
 
         let _ = fs::remove_dir_all(&ws);
     }
+
+    #[test]
+    fn corrupt_config_pauses_persist_and_minimal_config_keeps_safe_defaults() {
+        let ws = std::env::temp_dir().join(format!(
+            "pa_cockpit_cfg_safety_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&ws).expect("mkdir");
+
+        // 1. Corrupt TOML must surface error and refuse to overwrite on persist()
+        let corrupt_path = ws.join("corrupt.toml");
+        let original = "schema_version = [broken\n";
+        fs::write(&corrupt_path, original).expect("write corrupt");
+
+        let mut app = Cockpit::boot_with_config_path(Some(corrupt_path.clone()));
+        assert!(app.config_load_error.is_some());
+        assert!(app.status_is_error);
+        assert!(app.status_message.contains("auto-save paused"));
+
+        let _ = app.update(Message::ToggleSidebar);
+        app.persist();
+        let after = fs::read_to_string(&corrupt_path).expect("read corrupt after persist");
+        assert_eq!(after, original);
+
+        // 2. Minimal TOML omitting prompt_tier1, conflict_ask, and schema_version
+        let minimal_path = ws.join("minimal.toml");
+        fs::write(&minimal_path, "default_budget_limit = 9000\n").expect("write minimal");
+        let parsed = crate::config::load_config_checked(&minimal_path)
+            .expect("parse minimal")
+            .expect("exists");
+        assert_eq!(parsed.schema_version, crate::config::CONFIG_SCHEMA_VERSION);
+        assert!(parsed.prompt_tier1);
+        assert!(parsed.conflict_ask);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
 }

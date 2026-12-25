@@ -370,7 +370,7 @@ fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 String::from("disabled")
             } else if let Some(idx) = app.source_indices.get(&src.id) {
                 if let Some(sha) = idx.commit_sha.as_deref() {
-                    format!("@ {}", &sha[..sha.len().min(7)])
+                    format!("@ {}", pa_core::truncate_prefix(sha, 7))
                 } else {
                     String::from("local")
                 }
@@ -2982,7 +2982,7 @@ fn project_injected_view<'a>(
 
                 let short_sha = resolved
                     .and_then(|(_, _, idx, _)| idx.commit_sha.as_deref())
-                    .map(|s| &s[..s.len().min(7)]);
+                    .map(|s| pa_core::truncate_prefix(s, 7));
                 let unsupported = comp
                     .and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
                 let (code, t_bg, t_fg) = comp.map(|c| component_tile_spec(c.kind)).unwrap_or((
@@ -4063,7 +4063,7 @@ fn catalog_inspector_panel<'a>(
     };
     let deps_count = preview.map(|p| p.transitive_additions.len()).unwrap_or(0);
     let sha_short = source_sha
-        .map(|s| &s[..s.len().min(7)])
+        .map(|s| pa_core::truncate_prefix(s, 7))
         .unwrap_or("unversioned");
 
     let mut badges = row![
@@ -4217,7 +4217,7 @@ fn inventory_inspector_panel<'a>(
     let collisions = project
         .map(|p| entry_collisions(p, entry))
         .unwrap_or_default();
-    let short_hash = &entry.content_hash[..entry.content_hash.len().min(12)];
+    let short_hash = pa_core::truncate_prefix(&entry.content_hash, 12);
     let full_path = entry.folder_root.join(&entry.relative_path);
     let containing_dir = full_path
         .parent()
@@ -5216,7 +5216,7 @@ fn settings_modal<'a>(app: &'a Cockpit, active: SettingsSection) -> Element<'a, 
                         .and_then(|idx| idx.commit_sha.as_deref())
                         .or(src.pinned_sha.as_deref())
                     {
-                        format!("@ {}", &sha[..sha.len().min(7)])
+                        format!("@ {}", pa_core::truncate_prefix(sha, 7))
                     } else if app.source_indices.contains_key(&src.id) {
                         String::from("indexed")
                     } else if src.provider == ProviderKind::Git {
