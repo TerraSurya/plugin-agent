@@ -25,7 +25,7 @@ Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-age
 - Deferring, pausing, or writing a cross-device/cross-agent handoff.
 
 ## Permanent Safety Guardrails
-- **English only:** Write all documentation, Issues, PRs, Discussions, commit messages, and AI-agent responses in clear, concise English.
+- **English for repository artifacts; match user language in chat:** Write all documentation, Issues, PRs, Discussions, commit messages, and handoff notes in clear, concise English. For interactive chat discussions with the human, reply in the language the human uses (e.g., Indonesian, Japanese, English).
 - **Public repo:** Never commit secrets, tokens, personal emails, private screenshots, or machine-local home paths.
 - **Branch protection:** Never edit, commit, or push directly to `main`; always work on a dedicated branch (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `design/`).
 - **Owner approval required:** Never force-push, merge PRs (canonical strategy: `--merge`), create git tags or releases, close `needs-verification` Issues or clear `[Human Verification]` boxes, close Milestones or Discussions, run `gh label create`, or execute destructive system commands without explicit owner approval.
