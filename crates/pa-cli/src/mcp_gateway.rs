@@ -1,0 +1,1054 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Component, Path, PathBuf};
+
+use pa_adapters::{index_upstream_tree, resolve_head_sha};
+use pa_core::{
+    ComponentKind, ReduceOptions, RetrievalRequest, SkillCandidate, parse_skill_markdown,
+    reduce_skill_markdown, retrieve_within_budget,
+};
+use serde_json::{Map, Value, json};
+
+const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+const DEFAULT_SEARCH_BUDGET_TOKENS: usize = 2000;
+const MAX_RESOURCE_BYTES: u64 = 1_048_576; // 1 MiB
+
+const ERR_PARSE: i64 = -32700;
+const ERR_INVALID_REQUEST: i64 = -32600;
+const ERR_METHOD_NOT_FOUND: i64 = -32601;
+const ERR_INVALID_PARAMS: i64 = -32602;
+const ERR_INTERNAL: i64 = -32603;
+
+/// Indexed metadata for a single skill served by the read-only MCP gateway.
+#[derive(Debug, Clone)]
+pub struct GatewaySkill {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub depends_on: Vec<String>,
+    pub tokens: usize,
+    pub skill_dir: PathBuf,
+    pub skill_md_path: PathBuf,
+}
+
+/// In-memory skill index backing `pa mcp-gateway`.
+#[derive(Debug, Clone)]
+pub struct GatewayState {
+    skills: BTreeMap<String, GatewaySkill>,
+    candidates: Vec<SkillCandidate>,
+}
+
+impl GatewayState {
+    /// Builds a deterministic, read-only skill index from one or more root directories.
+    ///
+    /// First root wins on duplicate skill IDs; symlinked `SKILL.md` files and paths
+    /// escaping their root are skipped. Diagnostics are emitted to `stderr` only.
+    pub fn from_roots(roots: &[PathBuf]) -> Result<Self, String> {
+        if roots.is_empty() {
+            return Err("at least one --root directory is required".to_string());
+        }
+
+        let mut skills: BTreeMap<String, GatewaySkill> = BTreeMap::new();
+
+        for root in roots {
+            let canon_root = fs::canonicalize(root)
+                .map_err(|e| format!("failed resolving root {}: {e}", root.display()))?;
+            if !canon_root.is_dir() {
+                return Err(format!("root {} is not a directory", root.display()));
+            }
+
+            let commit_sha = resolve_head_sha(&canon_root).ok();
+            let index = index_upstream_tree("gateway", "local", "main", commit_sha, &canon_root)
+                .map_err(|e| e.to_string())?;
+
+            for comp in &index.components {
+                if comp.kind != ComponentKind::Skill {
+                    continue;
+                }
+                let src_file = canon_root.join(&comp.relative_path);
+                let Ok(meta) = fs::symlink_metadata(&src_file) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    continue;
+                }
+                let Ok(canon_skill_md) = fs::canonicalize(&src_file) else {
+                    continue;
+                };
+                if !canon_skill_md.starts_with(&canon_root) {
+                    continue;
+                }
+                let Some(parent_dir) = canon_skill_md.parent() else {
+                    continue;
+                };
+                let Ok(canon_skill_dir) = fs::canonicalize(parent_dir) else {
+                    continue;
+                };
+                if !canon_skill_dir.starts_with(&canon_root) {
+                    continue;
+                }
+
+                if skills.contains_key(&comp.id) {
+                    eprintln!(
+                        "mcp-gateway: skipping duplicate skill `{}` from {}",
+                        comp.id,
+                        canon_root.display()
+                    );
+                    continue;
+                }
+
+                let parsed = fs::read_to_string(&canon_skill_md)
+                    .ok()
+                    .and_then(|raw| parse_skill_markdown(&raw).ok());
+                let name = parsed
+                    .as_ref()
+                    .map(|doc| doc.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| comp.id.clone());
+                let description = parsed
+                    .as_ref()
+                    .map(|doc| doc.description.clone())
+                    .filter(|d| !d.trim().is_empty())
+                    .unwrap_or_else(|| comp.description.clone());
+                let depends_on: Vec<String> = comp
+                    .references
+                    .iter()
+                    .filter(|r| r.as_str() != comp.id)
+                    .cloned()
+                    .collect();
+
+                skills.insert(
+                    comp.id.clone(),
+                    GatewaySkill {
+                        id: comp.id.clone(),
+                        name,
+                        description,
+                        depends_on,
+                        tokens: comp.estimated_tokens,
+                        skill_dir: canon_skill_dir,
+                        skill_md_path: canon_skill_md,
+                    },
+                );
+            }
+        }
+
+        let candidates = skills
+            .values()
+            .map(|s| SkillCandidate {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                description: s.description.clone(),
+                depends_on: s.depends_on.clone(),
+                tokens: s.tokens,
+            })
+            .collect();
+
+        Ok(Self { skills, candidates })
+    }
+}
+
+/// Runs the stdio JSON-RPC 2.0 MCP gateway using process stdin/stdout.
+pub fn run_stdio(state: &GatewayState) -> Result<(), String> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    run_stdio_loop(state, stdin.lock(), stdout.lock())
+}
+
+/// Runs the newline-delimited JSON-RPC 2.0 MCP loop over arbitrary `BufRead` / `Write`.
+///
+/// Writes strictly single-line JSON-RPC frames to `writer`; zero diagnostics are emitted
+/// on the protocol stream.
+pub fn run_stdio_loop<R: BufRead, W: Write>(
+    state: &GatewayState,
+    reader: R,
+    mut writer: W,
+) -> Result<(), String> {
+    for line_res in reader.lines() {
+        let line = line_res.map_err(|e| format!("failed reading stdin: {e}"))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        let req: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(err) => {
+                send_error(
+                    &mut writer,
+                    Value::Null,
+                    ERR_PARSE,
+                    format!("parse error: {err}"),
+                )?;
+                continue;
+            }
+        };
+
+        let Some(obj) = req.as_object() else {
+            send_error(
+                &mut writer,
+                Value::Null,
+                ERR_INVALID_REQUEST,
+                "invalid request: expected JSON object".to_string(),
+            )?;
+            continue;
+        };
+
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            let id = obj.get("id").cloned().unwrap_or(Value::Null);
+            send_error(
+                &mut writer,
+                id,
+                ERR_INVALID_REQUEST,
+                "invalid request: missing string `method`".to_string(),
+            )?;
+            continue;
+        };
+
+        // Notifications omit `id` and must not receive a response.
+        let Some(req_id) = obj.get("id").cloned() else {
+            continue;
+        };
+
+        match handle_request(state, method, obj.get("params")) {
+            Ok(result) => send_result(&mut writer, req_id, result)?,
+            Err((code, message)) => send_error(&mut writer, req_id, code, message)?,
+        }
+    }
+    Ok(())
+}
+
+fn send_result<W: Write>(writer: &mut W, id: Value, result: Value) -> Result<(), String> {
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result,
+    });
+    write_frame(writer, &frame)
+}
+
+fn send_error<W: Write>(
+    writer: &mut W,
+    id: Value,
+    code: i64,
+    message: String,
+) -> Result<(), String> {
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message,
+        },
+    });
+    write_frame(writer, &frame)
+}
+
+fn write_frame<W: Write>(writer: &mut W, frame: &Value) -> Result<(), String> {
+    let encoded = serde_json::to_string(frame).map_err(|e| e.to_string())?;
+    writer
+        .write_all(encoded.as_bytes())
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush())
+        .map_err(|e| format!("failed writing stdout: {e}"))
+}
+
+fn handle_request(
+    state: &GatewayState,
+    method: &str,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
+    match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "capabilities": {
+                "tools": { "listChanged": false },
+            },
+            "serverInfo": {
+                "name": "plugin-agent-gateway",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tool_definitions() })),
+        "tools/call" => {
+            let params_obj = params.and_then(Value::as_object).ok_or_else(|| {
+                (
+                    ERR_INVALID_PARAMS,
+                    "tools/call requires params object".into(),
+                )
+            })?;
+            let tool_name = params_obj
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    (
+                        ERR_INVALID_PARAMS,
+                        "tools/call requires string `name`".into(),
+                    )
+                })?;
+            let empty_args = Map::new();
+            let args = match params_obj.get("arguments") {
+                None => &empty_args,
+                Some(Value::Object(map)) => map,
+                Some(_) => {
+                    return Err((
+                        ERR_INVALID_PARAMS,
+                        "tools/call `arguments` must be an object".into(),
+                    ));
+                }
+            };
+            call_tool(state, tool_name, args)
+        }
+        other => Err((ERR_METHOD_NOT_FOUND, format!("method not found: {other}"))),
+    }
+}
+
+fn read_only_annotations() -> Value {
+    json!({
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+    })
+}
+
+fn tool_definitions() -> Value {
+    let annotations = read_only_annotations();
+    json!([
+        {
+            "name": "search_skills",
+            "description": "Rank skills with dependency-graph retrieval and return whole prerequisite closures within a token budget.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords matched against skill names and descriptions."
+                    },
+                    "budget_tokens": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": DEFAULT_SEARCH_BUDGET_TOKENS,
+                        "description": "Maximum total active tokens for selected skill closures."
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            },
+            "annotations": annotations,
+        },
+        {
+            "name": "load_skill",
+            "description": "Load a skill's Tier-2 SKILL.md body (optionally compressed with SkillReducer) and list safe Tier-3 resource paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "skill_id": {
+                        "type": "string",
+                        "description": "Logical skill ID returned by search_skills."
+                    },
+                    "reduced": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Apply deterministic SkillReducer compression before returning the body."
+                    },
+                    "aggressive": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Drop non-actionable narrative sections (implies reduced)."
+                    }
+                },
+                "required": ["skill_id"],
+                "additionalProperties": false
+            },
+            "annotations": annotations,
+        },
+        {
+            "name": "read_skill_resource",
+            "description": "Read a Tier-3 text resource file strictly inside a skill directory (traversal and symlink escapes are rejected).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "skill_id": {
+                        "type": "string",
+                        "description": "Logical skill ID owning the requested resource."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the skill directory (e.g. references/setup.md)."
+                    }
+                },
+                "required": ["skill_id", "path"],
+                "additionalProperties": false
+            },
+            "annotations": annotations,
+        }
+    ])
+}
+
+fn call_tool(
+    state: &GatewayState,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Value, (i64, String)> {
+    match name {
+        "search_skills" => tool_search_skills(state, args),
+        "load_skill" => tool_load_skill(state, args),
+        "read_skill_resource" => tool_read_skill_resource(state, args),
+        other => Err((ERR_INVALID_PARAMS, format!("unknown tool `{other}`"))),
+    }
+}
+
+fn tool_search_skills(
+    state: &GatewayState,
+    args: &Map<String, Value>,
+) -> Result<Value, (i64, String)> {
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .ok_or_else(|| {
+            (
+                ERR_INVALID_PARAMS,
+                "`query` must be a non-empty string".into(),
+            )
+        })?;
+
+    let budget_tokens = match args.get("budget_tokens") {
+        None => DEFAULT_SEARCH_BUDGET_TOKENS,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| {
+                (
+                    ERR_INVALID_PARAMS,
+                    "`budget_tokens` must be a non-negative integer".into(),
+                )
+            })?,
+    };
+
+    let req = RetrievalRequest::new(query, budget_tokens);
+    let result = retrieve_within_budget(&state.candidates, &req)
+        .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+
+    let matches: Vec<Value> = result
+        .selected
+        .iter()
+        .filter_map(|id| state.skills.get(id))
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "description": s.description,
+                "tokens": s.tokens,
+            })
+        })
+        .collect();
+
+    let payload = json!({
+        "selected": result.selected,
+        "scores": result.scores,
+        "total_tokens": result.total_tokens,
+        "budget_tokens": budget_tokens,
+        "dropped": result.dropped,
+        "missing_dependencies": result.missing_dependencies,
+        "matches": matches,
+    });
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+
+    Ok(json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": payload,
+        "isError": false,
+    }))
+}
+
+fn tool_load_skill(
+    state: &GatewayState,
+    args: &Map<String, Value>,
+) -> Result<Value, (i64, String)> {
+    let skill_id = args
+        .get("skill_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            (
+                ERR_INVALID_PARAMS,
+                "`skill_id` must be a non-empty string".into(),
+            )
+        })?;
+
+    let reduced_flag = match args.get("reduced") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err((ERR_INVALID_PARAMS, "`reduced` must be a boolean".into()));
+        }
+    };
+    let aggressive = match args.get("aggressive") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err((ERR_INVALID_PARAMS, "`aggressive` must be a boolean".into()));
+        }
+    };
+    let use_reducer = reduced_flag || aggressive;
+
+    let skill = state
+        .skills
+        .get(skill_id)
+        .ok_or_else(|| (ERR_INVALID_PARAMS, format!("unknown skill `{skill_id}`")))?;
+
+    let meta = fs::symlink_metadata(&skill.skill_md_path)
+        .map_err(|_| (ERR_INTERNAL, format!("skill `{skill_id}` is unavailable")))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err((
+            ERR_INVALID_PARAMS,
+            format!("refusing to read non-regular or symlinked SKILL.md for `{skill_id}`"),
+        ));
+    }
+
+    let raw = fs::read_to_string(&skill.skill_md_path).map_err(|e| {
+        (
+            ERR_INTERNAL,
+            format!("failed reading skill `{skill_id}`: {e}"),
+        )
+    })?;
+
+    let resources = list_safe_resources(&skill.skill_dir);
+
+    let structured = if use_reducer {
+        let reduced = reduce_skill_markdown(
+            &raw,
+            &ReduceOptions {
+                aggressive,
+                ..ReduceOptions::default()
+            },
+        )
+        .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        let doc =
+            parse_skill_markdown(&reduced.content).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        json!({
+            "skill_id": skill.id,
+            "name": doc.name,
+            "description": doc.description,
+            "paths": doc.paths,
+            "depends_on": doc.depends_on,
+            "reduced": true,
+            "aggressive": aggressive,
+            "before_tokens": reduced.before_tokens,
+            "after_tokens": reduced.after_tokens,
+            "saved_tokens": reduced.saved_tokens,
+            "removed_sections": reduced.removed_sections,
+            "description_trimmed": reduced.description_trimmed,
+            "resources": resources,
+            "body": doc.body,
+        })
+    } else {
+        let doc = parse_skill_markdown(&raw).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        json!({
+            "skill_id": skill.id,
+            "name": doc.name,
+            "description": doc.description,
+            "paths": doc.paths,
+            "depends_on": doc.depends_on,
+            "reduced": false,
+            "aggressive": false,
+            "resources": resources,
+            "body": doc.body,
+        })
+    };
+
+    let body_text = structured["body"].as_str().unwrap_or_default().to_string();
+    Ok(json!({
+        "content": [{ "type": "text", "text": body_text }],
+        "structuredContent": structured,
+        "isError": false,
+    }))
+}
+
+fn tool_read_skill_resource(
+    state: &GatewayState,
+    args: &Map<String, Value>,
+) -> Result<Value, (i64, String)> {
+    let skill_id = args
+        .get("skill_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            (
+                ERR_INVALID_PARAMS,
+                "`skill_id` must be a non-empty string".into(),
+            )
+        })?;
+
+    let rel_raw = args
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.trim().is_empty())
+        .ok_or_else(|| {
+            (
+                ERR_INVALID_PARAMS,
+                "`path` must be a non-empty relative string".into(),
+            )
+        })?;
+
+    let skill = state
+        .skills
+        .get(skill_id)
+        .ok_or_else(|| (ERR_INVALID_PARAMS, format!("unknown skill `{skill_id}`")))?;
+
+    let target_path = resolve_safe_resource_path(&skill.skill_dir, rel_raw)?;
+    let meta = fs::symlink_metadata(&target_path).map_err(|_| {
+        (
+            ERR_INVALID_PARAMS,
+            format!("resource `{rel_raw}` not found"),
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err((
+            ERR_INVALID_PARAMS,
+            format!("resource `{rel_raw}` must be a regular non-symlink file"),
+        ));
+    }
+    if meta.len() > MAX_RESOURCE_BYTES {
+        return Err((
+            ERR_INVALID_PARAMS,
+            format!("resource `{rel_raw}` exceeds {MAX_RESOURCE_BYTES} byte limit"),
+        ));
+    }
+
+    let content = fs::read_to_string(&target_path).map_err(|_| {
+        (
+            ERR_INVALID_PARAMS,
+            format!("resource `{rel_raw}` is not valid UTF-8 text"),
+        )
+    })?;
+    let bytes = content.len();
+
+    let payload = json!({
+        "skill_id": skill.id,
+        "path": rel_raw,
+        "bytes": bytes,
+        "content": content,
+    });
+    Ok(json!({
+        "content": [{ "type": "text", "text": content }],
+        "structuredContent": payload,
+        "isError": false,
+    }))
+}
+
+fn resolve_safe_resource_path(skill_dir: &Path, rel_raw: &str) -> Result<PathBuf, (i64, String)> {
+    if rel_raw.contains('\0') {
+        return Err((ERR_INVALID_PARAMS, "invalid path: contains NUL byte".into()));
+    }
+    if rel_raw.starts_with('/') || rel_raw.starts_with('\\') {
+        return Err((
+            ERR_INVALID_PARAMS,
+            "invalid path: absolute paths are rejected".into(),
+        ));
+    }
+
+    let rel = Path::new(rel_raw);
+    let mut current = skill_dir.to_path_buf();
+    let mut saw_normal = false;
+
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                saw_normal = true;
+                current.push(seg);
+                let meta = fs::symlink_metadata(&current).map_err(|_| {
+                    (
+                        ERR_INVALID_PARAMS,
+                        format!("resource `{rel_raw}` not found"),
+                    )
+                })?;
+                if meta.file_type().is_symlink() {
+                    return Err((
+                        ERR_INVALID_PARAMS,
+                        format!("invalid path: symlinks are rejected in `{rel_raw}`"),
+                    ));
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err((
+                    ERR_INVALID_PARAMS,
+                    "invalid path: parent traversal `..` is rejected".into(),
+                ));
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err((
+                    ERR_INVALID_PARAMS,
+                    "invalid path: absolute paths are rejected".into(),
+                ));
+            }
+        }
+    }
+
+    if !saw_normal {
+        return Err((
+            ERR_INVALID_PARAMS,
+            "invalid path: empty relative path".into(),
+        ));
+    }
+
+    let canon_target = fs::canonicalize(&current).map_err(|_| {
+        (
+            ERR_INVALID_PARAMS,
+            format!("resource `{rel_raw}` not found"),
+        )
+    })?;
+    if !canon_target.starts_with(skill_dir) {
+        return Err((
+            ERR_INVALID_PARAMS,
+            "invalid path: resolved path escapes skill directory".into(),
+        ));
+    }
+
+    Ok(canon_target)
+}
+
+fn list_safe_resources(skill_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_safe_resources(skill_dir, skill_dir, &mut out);
+    out.sort();
+    out
+}
+
+fn collect_safe_resources(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_safe_resources(root, &path, out);
+        } else if meta.is_file()
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if rel_str != "SKILL.md" {
+                out.push(rel_str);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("pa-gateway-{label}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn run_rpc_lines(state: &GatewayState, requests: &[Value]) -> Vec<Value> {
+        let mut input = String::new();
+        for req in requests {
+            input.push_str(&serde_json::to_string(req).unwrap());
+            input.push('\n');
+        }
+        let mut output = Vec::new();
+        run_stdio_loop(state, input.as_bytes(), &mut output).unwrap();
+        let text = String::from_utf8(output).expect("valid utf-8 stdout");
+        text.lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("strict single-line JSON-RPC"))
+            .collect()
+    }
+
+    #[test]
+    fn stdio_session_handles_initialize_notifications_tools_list_and_errors() {
+        let root = make_temp_dir("session");
+        let skill_dir = root.join("skills").join("alpha");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: alpha\ndescription: Alpha skill.\n---\nAlpha body.\n",
+        )
+        .unwrap();
+
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n",
+            "{not valid json}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"unknown/method\"}\n",
+        );
+
+        let mut output = Vec::new();
+        run_stdio_loop(&state, input.as_bytes(), &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let frames: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("valid json frame"))
+            .collect();
+
+        // Notification emitted no response: 5 responses total.
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0]["id"], 1);
+        assert_eq!(frames[0]["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+        assert_eq!(
+            frames[0]["result"]["serverInfo"]["name"],
+            "plugin-agent-gateway"
+        );
+
+        assert_eq!(frames[1]["id"], 2);
+        assert_eq!(frames[1]["result"], json!({}));
+
+        assert_eq!(frames[2]["id"], 3);
+        let tools = frames[2]["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            vec!["search_skills", "load_skill", "read_skill_resource"]
+        );
+        assert!(!names.contains(&"exec_skill_script"));
+        for tool in tools {
+            assert_eq!(tool["annotations"]["readOnlyHint"], true);
+            assert_eq!(tool["annotations"]["destructiveHint"], false);
+        }
+
+        assert_eq!(frames[3]["error"]["code"], ERR_PARSE);
+        assert_eq!(frames[4]["id"], 4);
+        assert_eq!(frames[4]["error"]["code"], ERR_METHOD_NOT_FOUND);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_skills_pulls_prerequisite_closure_across_multiple_roots() {
+        let root_a = make_temp_dir("multi-a");
+        let root_b = make_temp_dir("multi-b");
+        let base_dir = root_a.join("skills").join("core-base");
+        let async_dir = root_b.join("skills").join("rust-async");
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::create_dir_all(&async_dir).unwrap();
+        fs::write(
+            base_dir.join("SKILL.md"),
+            "---\nname: core-base\ndescription: Foundational rules.\n---\nFollow core rules.\n",
+        )
+        .unwrap();
+        fs::write(
+            async_dir.join("SKILL.md"),
+            "---\nname: rust-async\ndescription: Async tokio patterns.\ndepends_on:\n  - core-base\n---\nUse async cleanly.\n",
+        )
+        .unwrap();
+
+        let state = GatewayState::from_roots(&[root_a.clone(), root_b.clone()]).unwrap();
+        let responses = run_rpc_lines(
+            &state,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "search_skills",
+                    "arguments": { "query": "tokio async", "budget_tokens": 500 }
+                }
+            })],
+        );
+        let selected = responses[0]["result"]["structuredContent"]["selected"]
+            .as_array()
+            .unwrap();
+        assert_eq!(selected, &vec![json!("core-base"), json!("rust-async")]);
+
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+    }
+
+    #[test]
+    fn load_skill_returns_exact_reduced_and_error_for_unknown() {
+        let root = make_temp_dir("load");
+        let skill_dir = root.join("skills").join("builder");
+        fs::create_dir_all(skill_dir.join("references")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: builder\ndescription: \"Build app. Extra detail.\"\n---\n\n## Background\n\nLong intro.\n\n## Steps\n\n1. Run cargo build.\n",
+        )
+        .unwrap();
+        fs::write(
+            skill_dir.join("references").join("guide.md"),
+            "Guide text.\n",
+        )
+        .unwrap();
+
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        let responses = run_rpc_lines(
+            &state,
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "load_skill",
+                        "arguments": { "skill_id": "builder" }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "load_skill",
+                        "arguments": { "skill_id": "builder", "aggressive": true }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "load_skill",
+                        "arguments": { "skill_id": "missing" }
+                    }
+                }),
+            ],
+        );
+
+        let full_body = responses[0]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(full_body.contains("## Background"));
+        assert!(full_body.contains("1. Run cargo build."));
+        assert_eq!(
+            responses[0]["result"]["structuredContent"]["resources"],
+            json!(["references/guide.md"])
+        );
+
+        let reduced_body = responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(!reduced_body.contains("Long intro."));
+        assert!(reduced_body.contains("1. Run cargo build."));
+        assert_eq!(responses[1]["result"]["structuredContent"]["reduced"], true);
+        assert!(
+            responses[1]["result"]["structuredContent"]["after_tokens"]
+                .as_u64()
+                .unwrap()
+                < responses[1]["result"]["structuredContent"]["before_tokens"]
+                    .as_u64()
+                    .unwrap()
+        );
+
+        assert_eq!(responses[2]["error"]["code"], ERR_INVALID_PARAMS);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_skill_resource_serves_valid_files_and_blocks_traversal_and_symlinks() {
+        let root = make_temp_dir("resource");
+        let outside = make_temp_dir("outside");
+        let secret_file = outside.join("secret.txt");
+        fs::write(&secret_file, "top secret").unwrap();
+
+        let skill_dir = root.join("skills").join("docs");
+        fs::create_dir_all(skill_dir.join("references")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: docs\ndescription: Docs helper.\n---\nSee references/guide.md.\n",
+        )
+        .unwrap();
+        fs::write(
+            skill_dir.join("references").join("guide.md"),
+            "Safe reference content.\n",
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret_file, skill_dir.join("references").join("escape.md"))
+            .unwrap();
+
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        let mut reqs = vec![
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_skill_resource",
+                    "arguments": { "skill_id": "docs", "path": "references/guide.md" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_skill_resource",
+                    "arguments": { "skill_id": "docs", "path": "../outside.txt" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_skill_resource",
+                    "arguments": { "skill_id": "docs", "path": "/etc/passwd" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_skill_resource",
+                    "arguments": { "skill_id": "docs", "path": "references/../../outside.txt" }
+                }
+            }),
+        ];
+        #[cfg(unix)]
+        reqs.push(json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "read_skill_resource",
+                "arguments": { "skill_id": "docs", "path": "references/escape.md" }
+            }
+        }));
+
+        let responses = run_rpc_lines(&state, &reqs);
+        assert_eq!(
+            responses[0]["result"]["content"][0]["text"],
+            "Safe reference content.\n"
+        );
+        assert_eq!(responses[1]["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(responses[2]["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(responses[3]["error"]["code"], ERR_INVALID_PARAMS);
+        #[cfg(unix)]
+        assert_eq!(responses[4]["error"]["code"], ERR_INVALID_PARAMS);
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+}
