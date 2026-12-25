@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,14 +13,16 @@ pub enum PlatformTarget {
     ClaudeCode,
     Codex,
     OpenCode,
+    Cursor,
 }
 
 impl PlatformTarget {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Antigravity,
         Self::ClaudeCode,
         Self::Codex,
         Self::OpenCode,
+        Self::Cursor,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -27,6 +31,38 @@ impl PlatformTarget {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
+            Self::Cursor => "cursor",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Antigravity => "Antigravity",
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+            Self::Cursor => "Cursor",
+        }
+    }
+}
+
+impl fmt::Display for PlatformTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PlatformTarget {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "antigravity" => Ok(Self::Antigravity),
+            "claude-code" => Ok(Self::ClaudeCode),
+            "codex" => Ok(Self::Codex),
+            "opencode" => Ok(Self::OpenCode),
+            "cursor" => Ok(Self::Cursor),
+            other => Err(format!("unknown platform target `{other}`")),
         }
     }
 }
@@ -44,10 +80,13 @@ pub enum ComponentKind {
 }
 
 /// Security & execution risk tier (Discussion #37 ADR).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum RiskTier {
     /// Declarative text (`SKILL.md`, `rules/*.md`, `agents/*.md`).
+    #[default]
     Tier0Declarative,
     /// Executable local scripts, hooks, or commands requiring explicit approval.
     Tier1Executable,
@@ -203,8 +242,15 @@ pub struct ProjectManifest {
     pub components: Vec<ComponentSelection>,
 }
 
+/// Ownership record for a single key path merged into a shared config file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct OwnedKeyEntry {
+    pub key_path: String,
+    pub value_hash: String,
+}
+
 /// Resolved & pinned artifact record inside `.plugin-agent/lock.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LockEntry {
     pub component_id: String,
     pub source_id: String,
@@ -214,6 +260,9 @@ pub struct LockEntry {
     pub risk_tier: RiskTier,
     #[serde(default)]
     pub emitted_files: BTreeMap<String, String>,
+    /// Key-level ownership map for merged JSON/TOML config files (`target_rel_path -> owned keys`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub owned_config_keys: BTreeMap<String, Vec<OwnedKeyEntry>>,
     /// Optional provenance distinguishing pinned upstream references from detached local copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<ComponentOrigin>,
@@ -279,6 +328,7 @@ mod tests {
                     ".agents/skills/rust-patterns/SKILL.md".into(),
                     "deadbeef".into(),
                 )]),
+                owned_config_keys: BTreeMap::new(),
                 origin: Some(ComponentOrigin::DetachedLocal {
                     forked_from: Some("ecc/core-pack:rust-patterns@a1b2c3d".into()),
                 }),

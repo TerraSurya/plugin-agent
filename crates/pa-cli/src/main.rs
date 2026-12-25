@@ -4,13 +4,13 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use pa_adapters::{
-    GitSource, LocalPluginsSource, SourceProvider, adapter_for, collect_component_emitted_files,
-    index_upstream_tree, resolve_head_sha,
+    GitSource, LocalPluginsSource, SourceProvider, adapter_for, collect_component_config_patch,
+    collect_component_emitted_files, index_upstream_tree, resolve_head_sha,
 };
 use pa_core::{
-    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget, apply_project_injection,
-    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
-    parse_skill_markdown, save_lockfile, summarize_budget,
+    BudgetWarning, DesiredInjection, InjectionMode, PlatformTarget,
+    apply_project_injection_with_patches, detect_overlapping_scopes, estimate_skill_dir_tokens,
+    estimate_skill_tokens, load_lockfile, parse_skill_markdown, save_lockfile, summarize_budget,
 };
 
 #[derive(Debug, Parser)]
@@ -83,7 +83,7 @@ enum Commands {
         /// Logical source ID recorded in lockfile.
         #[arg(long, default_value = "ecc")]
         source_id: String,
-        /// Target platform (`antigravity`, `claude-code`, `codex`, `opencode`).
+        /// Target platform (`antigravity`, `claude-code`, `codex`, `opencode`, `cursor`).
         #[arg(long, default_value = "antigravity")]
         target: String,
         /// Component ID(s) to inject (repeatable).
@@ -275,13 +275,7 @@ fn run(cli: Cli) -> Result<(), String> {
             include_scripts,
             dry_run,
         } => {
-            let platform = match target.as_str() {
-                "antigravity" => PlatformTarget::Antigravity,
-                "claude-code" => PlatformTarget::ClaudeCode,
-                "codex" => PlatformTarget::Codex,
-                "opencode" => PlatformTarget::OpenCode,
-                other => return Err(format!("unknown platform target `{other}`")),
-            };
+            let platform: PlatformTarget = target.parse()?;
             let adapter = adapter_for(platform);
             let commit_sha = resolve_head_sha(&source).ok();
             let index = index_upstream_tree(&source_id, "local", "main", commit_sha, &source)
@@ -293,6 +287,7 @@ fn run(cli: Cli) -> Result<(), String> {
             };
 
             let mut desired = Vec::new();
+            let mut desired_patches = Vec::new();
             for skill_id in &skills {
                 let comp = index
                     .components
@@ -300,35 +295,52 @@ fn run(cli: Cli) -> Result<(), String> {
                     .find(|c| &c.id == skill_id)
                     .ok_or_else(|| format!("component `{skill_id}` not found in source index"))?;
                 let src_file = source.join(&comp.relative_path);
-                let emitted = collect_component_emitted_files(
-                    adapter.as_ref(),
-                    comp.kind,
-                    &comp.id,
-                    &src_file,
-                    include_scripts,
-                )
-                .map_err(|e| e.to_string())?;
-                for (target_rel, content) in emitted {
-                    desired.push(DesiredInjection {
-                        component_id: comp.id.clone(),
-                        source_id: index.source_id.clone(),
-                        source_url: index.source_url.clone(),
-                        commit_sha: index.commit_sha.clone(),
-                        risk_tier: comp.risk_tier,
+                if adapter.config_target_for(&project, comp.kind).is_some() {
+                    if let Some(mut patch) = collect_component_config_patch(
+                        adapter.as_ref(),
+                        &project,
+                        comp,
+                        &src_file,
                         mode,
-                        target_rel_path: target_rel,
-                        content,
-                        scope_paths: scopes.clone(),
-                    });
+                    )
+                    .map_err(|e| e.to_string())?
+                    {
+                        patch.source_url = index.source_url.clone();
+                        patch.commit_sha = index.commit_sha.clone().unwrap_or_default();
+                        desired_patches.push(patch);
+                    }
+                } else {
+                    let emitted = collect_component_emitted_files(
+                        adapter.as_ref(),
+                        comp.kind,
+                        &comp.id,
+                        &src_file,
+                        include_scripts,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    for (target_rel, content) in emitted {
+                        desired.push(DesiredInjection {
+                            component_id: comp.id.clone(),
+                            source_id: index.source_id.clone(),
+                            source_url: index.source_url.clone(),
+                            commit_sha: index.commit_sha.clone(),
+                            risk_tier: comp.risk_tier,
+                            mode,
+                            target_rel_path: target_rel,
+                            content,
+                            scope_paths: scopes.clone(),
+                        });
+                    }
                 }
             }
 
             let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;
-            let report = apply_project_injection(
+            let report = apply_project_injection_with_patches(
                 &project,
                 &prev_lock,
                 &std::collections::BTreeMap::new(),
                 &desired,
+                &desired_patches,
                 dry_run,
             )
             .map_err(|e| e.to_string())?;

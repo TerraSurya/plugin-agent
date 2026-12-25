@@ -8,6 +8,7 @@ pub mod error;
 pub mod graph;
 pub mod injector;
 pub mod inventory;
+pub mod merge;
 pub mod model;
 pub mod skill;
 pub mod sync;
@@ -18,19 +19,25 @@ pub use graph::{GraphPreview, SkillGraph};
 pub use injector::{
     DesiredInjection, InjectionReport, LOCKFILE_REL_PATH, MANIFEST_REL_PATH, MemberFolderKind,
     MultiTargetInjectionReport, TargetSyncResult, apply_multi_target_injection,
-    apply_project_injection, build_project_manifest, classify_member_folders,
-    inject_paths_frontmatter, load_lockfile, load_manifest, plan_project_injection, save_lockfile,
-    save_manifest, sync_git_info_exclude,
+    apply_multi_target_injection_with_patches, apply_project_injection,
+    apply_project_injection_with_patches, build_project_manifest, classify_member_folders,
+    inject_cursor_mdc_globs, inject_paths_frontmatter, load_lockfile, load_manifest,
+    plan_project_injection, save_lockfile, save_manifest, sync_git_info_exclude,
 };
 pub use inventory::{
     ComponentOwnership, FolderRole, NativeCollisionKind, NativeCollisionWarning,
     NativeComponentEntry, ProjectInventory, classify_ownership, detect_native_collisions,
     extract_frontmatter_paths,
 };
+pub use merge::{
+    ConfigFileMergeResult, ConfigFormat, ConfigKeyPatch, DesiredConfigPatch, PlannedKeyMerge,
+    canonical_json_hash, canonical_toml_hash, canonical_value_hash, infer_config_format,
+    merge_config_file, parse_json_pointer, parse_toml_path,
+};
 pub use model::{
     ComponentKind, ComponentOrigin, ComponentSelection, InjectionMode, InjectionStrategy,
-    LockEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace, ProviderKind,
-    RiskTier, UpstreamSpec,
+    LockEntry, OwnedKeyEntry, PlatformTarget, ProjectLockfile, ProjectManifest, ProjectWorkspace,
+    ProviderKind, RiskTier, UpstreamSpec,
 };
 pub use skill::{SkillDocument, parse_skill_markdown};
 pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha256_hex};

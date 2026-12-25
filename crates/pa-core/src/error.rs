@@ -23,6 +23,12 @@ pub enum CoreError {
     #[error("lockfile serialization/deserialization failed: {0}")]
     LockfileJson(#[from] serde_json::Error),
 
+    #[error("invalid config key path `{0}`")]
+    InvalidKeyPath(String),
+
+    #[error("config merge failed at `{path}`: {message}")]
+    ConfigMerge { path: PathBuf, message: String },
+
     #[error("I/O error at `{path}`: {source}")]
     Io {
         path: PathBuf,
