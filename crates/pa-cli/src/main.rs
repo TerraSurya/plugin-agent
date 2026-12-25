@@ -9,10 +9,11 @@ use pa_adapters::{
     run_plugin_doctor, sniff_plugin_dir,
 };
 use pa_core::{
-    BudgetWarning, ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, ProviderKind,
-    ReduceOptions, RetrievalRequest, SkillCandidate, apply_project_injection_with_patches,
-    detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile,
-    parse_skill_markdown, reduce_skill_markdown, retrieve_within_budget, save_lockfile,
+    BudgetWarning, ComponentKind, DesiredInjection, HubEntry, InjectionMode, PlatformTarget,
+    ProviderKind, ReduceOptions, RetrievalRequest, RouterOptions, SkillCandidate,
+    apply_project_injection_with_patches, compile_hub_router, detect_overlapping_scopes,
+    estimate_skill_dir_tokens, estimate_skill_tokens, load_lockfile, parse_skill_markdown,
+    reduce_skill_markdown, retrieve_within_budget, save_lockfile, split_oversized_skill,
     summarize_budget,
 };
 
@@ -166,6 +167,32 @@ enum Commands {
         /// Drop recognized non-actionable prose sections (Background, Overview, History, etc.).
         #[arg(long)]
         aggressive: bool,
+    },
+    /// Split an oversized `SKILL.md` into a router skill + `references/`, or compile a group hub.
+    CompileRouter {
+        /// Skill directory / `SKILL.md` (split mode) or skills root directory (`--hub` mode).
+        path: PathBuf,
+        /// Output directory where compiled files will be written (never inside source).
+        #[arg(long)]
+        out: PathBuf,
+        /// Body line threshold above which `SKILL.md` is split on `## ` headings.
+        #[arg(long, default_value_t = 400)]
+        max_lines: usize,
+        /// Run SkillReducer before measuring/splitting.
+        #[arg(long)]
+        reduce: bool,
+        /// Run SkillReducer in aggressive mode (implies `--reduce`).
+        #[arg(long)]
+        aggressive: bool,
+        /// Compile a hub Router Skill indexing all skills under `path`.
+        #[arg(long)]
+        hub: bool,
+        /// Skill name for `--hub` mode (default: `skill-router`).
+        #[arg(long)]
+        name: Option<String>,
+        /// Skill description for `--hub` mode.
+        #[arg(long)]
+        description: Option<String>,
     },
 }
 
@@ -687,25 +714,7 @@ fn run(cli: Cli) -> Result<(), String> {
             out,
             aggressive,
         } => {
-            let src_meta = fs::symlink_metadata(&path)
-                .map_err(|e| format!("failed inspecting {}: {e}", path.display()))?;
-            let src_file = if src_meta.is_dir() {
-                path.join("SKILL.md")
-            } else {
-                path.clone()
-            };
-            let file_meta = fs::symlink_metadata(&src_file)
-                .map_err(|e| format!("missing SKILL.md at {}: {e}", src_file.display()))?;
-            if file_meta.file_type().is_symlink() {
-                return Err(format!(
-                    "refusing to read symlinked SKILL.md at {}",
-                    src_file.display()
-                ));
-            }
-            if !file_meta.is_file() {
-                return Err(format!("{} is not a regular file", src_file.display()));
-            }
-
+            let src_file = resolve_regular_skill_file(&path)?;
             let raw = fs::read_to_string(&src_file)
                 .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
             let opts = ReduceOptions {
@@ -718,52 +727,9 @@ fn run(cli: Cli) -> Result<(), String> {
                 let src_dir = src_file
                     .parent()
                     .unwrap_or_else(|| std::path::Path::new("."));
-                let src_dir_canon = fs::canonicalize(src_dir).map_err(|e| {
-                    format!("failed resolving source dir {}: {e}", src_dir.display())
-                })?;
-
-                let check_out_target = |candidate: &std::path::Path| -> Result<(), String> {
-                    if candidate == src_dir_canon || candidate.starts_with(&src_dir_canon) {
-                        return Err(format!(
-                            "refusing to write reduced SKILL.md inside source directory {}",
-                            src_dir.display()
-                        ));
-                    }
-                    Ok(())
-                };
-
-                if out_dir.exists() {
-                    let out_canon = fs::canonicalize(&out_dir).map_err(|e| {
-                        format!("failed resolving output dir {}: {e}", out_dir.display())
-                    })?;
-                    check_out_target(&out_canon)?;
-                } else if let Some(ancestor) = out_dir.ancestors().skip(1).find(|p| p.exists()) {
-                    let anc_canon = fs::canonicalize(ancestor).map_err(|e| {
-                        format!(
-                            "failed resolving output ancestor {}: {e}",
-                            ancestor.display()
-                        )
-                    })?;
-                    check_out_target(&anc_canon)?;
-                }
-
-                fs::create_dir_all(&out_dir).map_err(|e| {
-                    format!("failed creating output dir {}: {e}", out_dir.display())
-                })?;
-                let out_canon = fs::canonicalize(&out_dir).map_err(|e| {
-                    format!("failed resolving output dir {}: {e}", out_dir.display())
-                })?;
-                check_out_target(&out_canon)?;
-
+                let out_canon = prepare_out_dir(src_dir, &out_dir)?;
                 let dest_file = out_canon.join("SKILL.md");
-                if let Ok(dest_meta) = fs::symlink_metadata(&dest_file)
-                    && dest_meta.file_type().is_symlink()
-                {
-                    return Err(format!(
-                        "refusing to overwrite symlinked file at {}",
-                        dest_file.display()
-                    ));
-                }
+                refuse_symlink_destination(&dest_file)?;
                 fs::write(&dest_file, &reduced.content)
                     .map_err(|e| format!("failed writing {}: {e}", dest_file.display()))?;
                 Some(dest_file)
@@ -807,7 +773,249 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::CompileRouter {
+            path,
+            out,
+            max_lines,
+            reduce,
+            aggressive,
+            hub,
+            name,
+            description,
+        } => {
+            if hub {
+                let commit_sha = resolve_head_sha(&path).ok();
+                let index = index_upstream_tree("hub", "local", "main", commit_sha, &path)
+                    .map_err(|e| e.to_string())?;
+                let mut entries = Vec::new();
+                for comp in &index.components {
+                    if comp.kind != ComponentKind::Skill {
+                        continue;
+                    }
+                    let src_file = path.join(&comp.relative_path);
+                    let desc = fs::read_to_string(&src_file)
+                        .ok()
+                        .and_then(|raw| parse_skill_markdown(&raw).ok())
+                        .map(|doc| doc.description)
+                        .filter(|d| !d.trim().is_empty())
+                        .unwrap_or_else(|| comp.description.clone());
+                    let rel_path = comp.relative_path.to_string_lossy().replace('\\', "/");
+                    entries.push(HubEntry {
+                        id: comp.id.clone(),
+                        description: desc,
+                        rel_path,
+                    });
+                }
+
+                let hub_name = name.unwrap_or_else(|| "skill-router".to_string());
+                let hub_desc = description
+                    .unwrap_or_else(|| format!("Router skill indexing {} skills.", entries.len()));
+                let content = compile_hub_router(&hub_name, &hub_desc, &entries);
+
+                let out_canon = prepare_out_dir(&path, &out)?;
+                let dest_file = out_canon.join("SKILL.md");
+                refuse_symlink_destination(&dest_file)?;
+                fs::write(&dest_file, &content)
+                    .map_err(|e| format!("failed writing {}: {e}", dest_file.display()))?;
+
+                if cli.json {
+                    let payload = serde_json::json!({
+                        "hub": true,
+                        "skills": entries.len(),
+                        "out": out_canon.display().to_string(),
+                    });
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    println!("hub skills={} out={}", entries.len(), out_canon.display());
+                }
+                return Ok(());
+            }
+
+            let src_file = resolve_regular_skill_file(&path)?;
+            let src_dir = src_file
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let raw = fs::read_to_string(&src_file)
+                .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
+
+            let src_refs_dir = src_dir.join("references");
+            let mut reserved_names = std::collections::BTreeSet::new();
+            let mut existing_refs: Vec<(String, PathBuf)> = Vec::new();
+            if let Ok(meta) = fs::symlink_metadata(&src_refs_dir)
+                && meta.is_dir()
+                && !meta.file_type().is_symlink()
+                && let Ok(read_dir) = fs::read_dir(&src_refs_dir)
+            {
+                let mut ref_paths: Vec<PathBuf> = read_dir
+                    .filter_map(|e| e.ok().map(|entry| entry.path()))
+                    .collect();
+                ref_paths.sort();
+                for ref_path in ref_paths {
+                    let Ok(entry_meta) = fs::symlink_metadata(&ref_path) else {
+                        continue;
+                    };
+                    if entry_meta.file_type().is_symlink() || !entry_meta.is_file() {
+                        continue;
+                    }
+                    if let Some(file_name) = ref_path.file_name().and_then(|n| n.to_str()) {
+                        reserved_names.insert(file_name.to_string());
+                        existing_refs.push((file_name.to_string(), ref_path));
+                    }
+                }
+            }
+
+            let reduce_opt = if reduce || aggressive {
+                Some(ReduceOptions {
+                    aggressive,
+                    ..ReduceOptions::default()
+                })
+            } else {
+                None
+            };
+            let opts = RouterOptions {
+                max_body_lines: max_lines,
+                reduce: reduce_opt,
+                reserved_names,
+            };
+            let result = split_oversized_skill(&raw, &opts).map_err(|e| e.to_string())?;
+
+            let out_canon = prepare_out_dir(src_dir, &out)?;
+            let dest_skill = out_canon.join("SKILL.md");
+            refuse_symlink_destination(&dest_skill)?;
+            fs::write(&dest_skill, &result.router_skill)
+                .map_err(|e| format!("failed writing {}: {e}", dest_skill.display()))?;
+
+            let mut written_refs = Vec::new();
+            if result.split || !existing_refs.is_empty() {
+                let out_refs = out_canon.join("references");
+                fs::create_dir_all(&out_refs).map_err(|e| {
+                    format!("failed creating references dir {}: {e}", out_refs.display())
+                })?;
+
+                for (file_name, src_ref_path) in &existing_refs {
+                    let dest_ref = out_refs.join(file_name);
+                    refuse_symlink_destination(&dest_ref)?;
+                    fs::copy(src_ref_path, &dest_ref).map_err(|e| {
+                        format!(
+                            "failed copying {} to {}: {e}",
+                            src_ref_path.display(),
+                            dest_ref.display()
+                        )
+                    })?;
+                }
+
+                if result.split {
+                    for (rel_path, content) in &result.references {
+                        let dest_ref = out_canon.join(rel_path);
+                        refuse_symlink_destination(&dest_ref)?;
+                        fs::write(&dest_ref, content)
+                            .map_err(|e| format!("failed writing {}: {e}", dest_ref.display()))?;
+                        written_refs.push(rel_path.clone());
+                    }
+                }
+            }
+
+            if cli.json {
+                let payload = serde_json::json!({
+                    "split": result.split,
+                    "original_body_lines": result.original_body_lines,
+                    "router_body_lines": result.router_body_lines,
+                    "references": written_refs,
+                    "out": out_canon.display().to_string(),
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "split={} body_lines={}->{} references={} out={}",
+                    result.split,
+                    result.original_body_lines,
+                    result.router_body_lines,
+                    written_refs.len(),
+                    out_canon.display()
+                );
+            }
+            Ok(())
+        }
     }
+}
+
+fn resolve_regular_skill_file(path: &std::path::Path) -> Result<PathBuf, String> {
+    let src_meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("failed inspecting {}: {e}", path.display()))?;
+    let src_file = if src_meta.is_dir() {
+        path.join("SKILL.md")
+    } else {
+        path.to_path_buf()
+    };
+    let file_meta = fs::symlink_metadata(&src_file)
+        .map_err(|e| format!("missing SKILL.md at {}: {e}", src_file.display()))?;
+    if file_meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to read symlinked SKILL.md at {}",
+            src_file.display()
+        ));
+    }
+    if !file_meta.is_file() {
+        return Err(format!("{} is not a regular file", src_file.display()));
+    }
+    Ok(src_file)
+}
+
+fn prepare_out_dir(
+    src_dir: &std::path::Path,
+    out_dir: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let src_dir_canon = fs::canonicalize(src_dir)
+        .map_err(|e| format!("failed resolving source dir {}: {e}", src_dir.display()))?;
+
+    let check_out_target = |candidate: &std::path::Path| -> Result<(), String> {
+        if candidate == src_dir_canon || candidate.starts_with(&src_dir_canon) {
+            return Err(format!(
+                "refusing to write output inside source directory {}",
+                src_dir.display()
+            ));
+        }
+        Ok(())
+    };
+
+    if out_dir.exists() {
+        let out_canon = fs::canonicalize(out_dir)
+            .map_err(|e| format!("failed resolving output dir {}: {e}", out_dir.display()))?;
+        check_out_target(&out_canon)?;
+    } else if let Some(ancestor) = out_dir.ancestors().skip(1).find(|p| p.exists()) {
+        let anc_canon = fs::canonicalize(ancestor).map_err(|e| {
+            format!(
+                "failed resolving output ancestor {}: {e}",
+                ancestor.display()
+            )
+        })?;
+        check_out_target(&anc_canon)?;
+    }
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed creating output dir {}: {e}", out_dir.display()))?;
+    let out_canon = fs::canonicalize(out_dir)
+        .map_err(|e| format!("failed resolving output dir {}: {e}", out_dir.display()))?;
+    check_out_target(&out_canon)?;
+    Ok(out_canon)
+}
+
+fn refuse_symlink_destination(dest: &std::path::Path) -> Result<(), String> {
+    if let Ok(dest_meta) = fs::symlink_metadata(dest)
+        && dest_meta.file_type().is_symlink()
+    {
+        return Err(format!(
+            "refusing to overwrite symlinked file at {}",
+            dest.display()
+        ));
+    }
+    Ok(())
 }
 
 fn parse_provider_kind(raw: &str) -> Result<ProviderKind, String> {
@@ -996,6 +1204,102 @@ A long historical explanation that should be dropped in aggressive mode.
         ]))
         .unwrap_err();
         assert!(err.contains("refusing to write"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_compile_router_split_hub_and_source_guard() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("pa-cli-110-{}-{nanos}", std::process::id()));
+        let src_dir = root.join("src-mega");
+        let out_dir = root.join("out-mega");
+        fs::create_dir_all(src_dir.join("references")).unwrap();
+        fs::write(
+            src_dir.join("references").join("setup.md"),
+            "existing ref\n",
+        )
+        .unwrap();
+
+        let mut mega = String::from(
+            "---\nname: mega-cli\ndescription: Oversized CLI skill.\n---\n\n## Setup\n\nSetup intro.\n",
+        );
+        for i in 1..=150 {
+            mega.push_str(&format!("Setup line {i}.\n"));
+        }
+        mega.push_str("\n## Run\n\nRun intro.\n");
+        for i in 1..=150 {
+            mega.push_str(&format!("Run line {i}.\n"));
+        }
+        mega.push_str("\n## Verify\n\nVerify intro.\n");
+        for i in 1..=150 {
+            mega.push_str(&format!("Verify line {i}.\n"));
+        }
+        fs::write(src_dir.join("SKILL.md"), &mega).unwrap();
+
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "compile-router",
+            src_dir.to_str().unwrap(),
+            "--out",
+            out_dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+
+        let router_md = fs::read_to_string(out_dir.join("SKILL.md")).unwrap();
+        let parsed = parse_skill_markdown(&router_md).expect("router parses");
+        assert_eq!(parsed.name, "mega-cli");
+        assert!(out_dir.join("references").join("setup.md").exists());
+        assert!(out_dir.join("references").join("setup-2.md").exists());
+        assert!(out_dir.join("references").join("run.md").exists());
+        assert!(out_dir.join("references").join("verify.md").exists());
+
+        let err = run(Cli::parse_from([
+            "pa",
+            "compile-router",
+            src_dir.to_str().unwrap(),
+            "--out",
+            src_dir.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(err.contains("refusing to write"));
+
+        // Hub mode
+        let hub_root = root.join("hub-src");
+        let hub_out = root.join("hub-out");
+        fs::create_dir_all(hub_root.join("skills").join("alpha")).unwrap();
+        fs::create_dir_all(hub_root.join("skills").join("beta")).unwrap();
+        fs::write(
+            hub_root.join("skills").join("alpha").join("SKILL.md"),
+            "---\nname: alpha\ndescription: Alpha workflow.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(
+            hub_root.join("skills").join("beta").join("SKILL.md"),
+            "---\nname: beta\ndescription: Beta workflow.\n---\nBody.\n",
+        )
+        .unwrap();
+
+        run(Cli::parse_from([
+            "pa",
+            "--json",
+            "compile-router",
+            hub_root.to_str().unwrap(),
+            "--hub",
+            "--out",
+            hub_out.to_str().unwrap(),
+        ]))
+        .unwrap();
+
+        let hub_md = fs::read_to_string(hub_out.join("SKILL.md")).unwrap();
+        let hub_doc = parse_skill_markdown(&hub_md).expect("hub parses");
+        assert_eq!(hub_doc.name, "skill-router");
+        assert!(hub_md.contains("`alpha`"));
+        assert!(hub_md.contains("`beta`"));
 
         let _ = fs::remove_dir_all(&root);
     }
