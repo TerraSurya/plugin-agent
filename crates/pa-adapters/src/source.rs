@@ -31,12 +31,16 @@ pub type AdapterResult<T> = Result<T, AdapterError>;
 /// Optional upstream provenance metadata declared in `plugin-source.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginUpstreamMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub provider: ProviderKind,
     pub url: String,
     #[serde(default)]
     pub git_ref: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
     pub risk_tier: RiskTier,
 }
 

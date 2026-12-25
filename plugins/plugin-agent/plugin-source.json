@@ -2,14 +2,15 @@
   "name": "plugin-agent",
   "displayName": "PA - Plugin Agent - Authoring",
   "version": "0.2.0",
-  "description": "Plan, create, edit, and add target platforms for plugins across Antigravity, Codex, OpenCode, and Claude Code, in both the plugin-agent monorepo and standalone repositories.",
+  "description": "Plan, create, edit, and add target platforms for plugins across Antigravity, Codex, OpenCode, Claude Code, and Cursor, in both the plugin-agent monorepo and standalone repositories.",
   "author": "Plugin Agent Team",
   "license": "MIT OR Apache-2.0",
   "supported_platforms": [
     "antigravity",
     "codex-local",
     "opencode",
-    "claude-code"
+    "claude-code",
+    "cursor"
   ],
   "components": [
     {
@@ -20,7 +21,8 @@
         "antigravity",
         "codex-local",
         "opencode",
-        "claude-code"
+        "claude-code",
+        "cursor"
       ]
     },
     {
@@ -31,7 +33,8 @@
         "antigravity",
         "codex-local",
         "opencode",
-        "claude-code"
+        "claude-code",
+        "cursor"
       ]
     },
     {
@@ -42,7 +45,8 @@
         "antigravity",
         "codex-local",
         "opencode",
-        "claude-code"
+        "claude-code",
+        "cursor"
       ]
     },
     {
@@ -53,7 +57,8 @@
         "antigravity",
         "codex-local",
         "opencode",
-        "claude-code"
+        "claude-code",
+        "cursor"
       ]
     },
     {
@@ -64,7 +69,8 @@
         "antigravity",
         "codex-local",
         "opencode",
-        "claude-code"
+        "claude-code",
+        "cursor"
       ],
       "riskTier": 1
     }
@@ -121,6 +127,20 @@
       }
     },
     "claude-code": {
+      "capabilities": ["skills", "mcp-stdio"],
+      "prerequisites": [
+        "Python 3.10+",
+        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+      ],
+      "mcp": {
+        "mcp": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+        }
+      }
+    },
+    "cursor": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
         "Python 3.10+",

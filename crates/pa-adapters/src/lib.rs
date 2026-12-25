@@ -17,8 +17,9 @@ pub use git::{
 };
 pub use local::LocalPluginsSource;
 pub use manifest::{
-    ParsedComponentSpec, ParsedPluginMeta, PluginComponentDecl, PluginSourceManifest,
-    PluginUpstreamDecl, parse_component_kind, parse_platforms, parse_risk_tier,
+    ComponentUpstreamRef, ParsedComponentSpec, ParsedPluginMeta, PluginComponentDecl,
+    PluginSourceManifest, PluginUpstreamDecl, parse_component_kind, parse_platforms,
+    parse_risk_tier,
 };
 pub use platform::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter, OpenCodeAdapter,

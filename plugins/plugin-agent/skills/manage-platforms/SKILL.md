@@ -13,7 +13,7 @@ Use the `add_target` MCP tool or CLI to add a platform profile to `plugin-source
 
 ```sh
 python3 tools/plugin_builder.py add-target <plugin-id-or-standalone-path> \
-  --target <antigravity|codex-local|chatgpt-web|opencode|claude-code> \
+  --target <antigravity|codex-local|chatgpt-web|opencode|claude-code|cursor> \
   --capability skills
 ```
 

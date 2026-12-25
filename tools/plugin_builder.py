@@ -24,9 +24,11 @@ TARGETS = {
     "chatgpt-web": ("ChatGPT/Codex", "skills"),
     "opencode": ("OpenCode", ".opencode/skills"),
     "claude-code": ("Claude Code", "skills"),
+    "cursor": ("Cursor", ".cursor/skills"),
 }
 PLATFORM_NAMES = set(TARGETS.keys()) | {"codex"}
-UPSTREAM_PROVIDERS = {"git", "local", "npm", "pypi", "cargo", "release-asset", "remote-http"}
+UPSTREAM_PROVIDERS = {"git", "local", "npm", "pypi", "cargo", "homebrew", "release-asset", "remote-http"}
+UPSTREAM_RUNNERS = {"npx", "uvx", "brew", "cargo", "pipx"}
 UPSTREAM_MODES = {"vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package"}
 COMPONENT_KINDS = {"skill", "rule", "agent", "command", "hook", "cli", "mcp-server"}
 RISK_TIER_STRINGS = {
@@ -34,12 +36,13 @@ RISK_TIER_STRINGS = {
     "tier1-executable": 1,
     "tier2-runtime": 2,
 }
-UPSTREAM_FIELDS = {"provider", "url", "ref", "mode", "riskTier"}
-COMPONENT_FIELDS = {"id", "kind", "path", "platforms", "description", "riskTier", "dependsOn"}
+UPSTREAM_FIELDS = {"id", "provider", "url", "ref", "mode", "riskTier", "runner"}
+COMPONENT_FIELDS = {"id", "kind", "path", "platforms", "description", "riskTier", "dependsOn", "upstream"}
 FRONTMATTER = re.compile(r"(?m)^([a-z][a-z0-9-]*):[ \t]*")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONTROL_FILES = {"SKILL.md", "append.md", "frontmatter.json"}
 MANIFESTS = {"plugin.json", ".antigravity-plugin/plugin.json", ".claude-plugin/plugin.json",
+             ".cursor-plugin/plugin.json", ".cursor/mcp.json",
              "mcp.json", ".mcp.json", "mcp_config.json", "opencode.json", ".plugin-build.json"}
 IGNORE = shutil.ignore_patterns("node_modules", "dist", "__pycache__", "*.pyc", ".venv", ".git",
                                 ".env", ".env.*", "config.env", "*.local.json", "*.local.toml",
@@ -96,6 +99,49 @@ def validate_platform_list(value: object, label: str) -> list[str]:
     return value
 
 
+def _validate_upstream_obj(upstream: object, label: str, *, require_id: bool = False) -> dict:
+    if not isinstance(upstream, dict):
+        raise ValueError(f"Invalid {label}: expected an object")
+    unknown_keys = upstream.keys() - UPSTREAM_FIELDS
+    if unknown_keys:
+        raise ValueError(f"Unknown field(s) in {label}: {', '.join(sorted(unknown_keys))}")
+    out: dict = {}
+    if require_id or ("id" in upstream and upstream["id"] is not None):
+        out["id"] = identifier(upstream.get("id"))
+    provider = upstream.get("provider")
+    if not isinstance(provider, str) or provider not in UPSTREAM_PROVIDERS:
+        raise ValueError(
+            f"Invalid {label}.provider: expected one of {', '.join(sorted(UPSTREAM_PROVIDERS))}"
+        )
+    url = upstream.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(f"Invalid {label}.url: expected a non-empty string")
+    ref = upstream.get("ref")
+    if ref is not None and (not isinstance(ref, str) or not ref.strip()):
+        raise ValueError(f"Invalid {label}.ref: expected a non-empty string")
+    mode = upstream.get("mode")
+    if mode is not None and (not isinstance(mode, str) or mode not in UPSTREAM_MODES):
+        raise ValueError(
+            f"Invalid {label}.mode: expected one of {', '.join(sorted(UPSTREAM_MODES))}"
+        )
+    runner = upstream.get("runner")
+    if runner is not None and (not isinstance(runner, str) or runner not in UPSTREAM_RUNNERS):
+        raise ValueError(
+            f"Invalid {label}.runner: expected one of {', '.join(sorted(UPSTREAM_RUNNERS))}"
+        )
+    risk_tier = validate_risk_tier(upstream.get("riskTier"), f"{label}.riskTier")
+    out["provider"] = provider
+    out["url"] = url.strip()
+    out["riskTier"] = risk_tier
+    if ref is not None:
+        out["ref"] = ref.strip()
+    if mode is not None:
+        out["mode"] = mode
+    if runner is not None:
+        out["runner"] = runner
+    return out
+
+
 def validate_handoff_contract(manifest: dict, name: str, *, source_dir: Path | None = None, check_paths: bool = False) -> dict:
     summary: dict = {"plugin": name, "hasContractFields": False}
 
@@ -113,38 +159,23 @@ def validate_handoff_contract(manifest: dict, name: str, *, source_dir: Path | N
         summary["hasContractFields"] = True
 
     if "upstream" in manifest:
-        upstream = manifest["upstream"]
-        if not isinstance(upstream, dict):
-            raise ValueError(f"Invalid upstream for {name}: expected an object")
-        unknown_keys = upstream.keys() - UPSTREAM_FIELDS
-        if unknown_keys:
-            raise ValueError(f"Unknown upstream field(s) for {name}: {', '.join(sorted(unknown_keys))}")
-        provider = upstream.get("provider")
-        if not isinstance(provider, str) or provider not in UPSTREAM_PROVIDERS:
-            raise ValueError(
-                f"Invalid upstream.provider for {name}: expected one of {', '.join(sorted(UPSTREAM_PROVIDERS))}"
-            )
-        url = upstream.get("url")
-        if not isinstance(url, str) or not url.strip():
-            raise ValueError(f"Invalid upstream.url for {name}: expected a non-empty string")
-        ref = upstream.get("ref")
-        if ref is not None and (not isinstance(ref, str) or not ref.strip()):
-            raise ValueError(f"Invalid upstream.ref for {name}: expected a non-empty string")
-        mode = upstream.get("mode")
-        if mode is not None and (not isinstance(mode, str) or mode not in UPSTREAM_MODES):
-            raise ValueError(
-                f"Invalid upstream.mode for {name}: expected one of {', '.join(sorted(UPSTREAM_MODES))}"
-            )
-        risk_tier = validate_risk_tier(upstream.get("riskTier"), f"upstream.riskTier for {name}")
-        summary["upstream"] = {
-            "provider": provider,
-            "url": url.strip(),
-            "riskTier": risk_tier,
-        }
-        if ref is not None:
-            summary["upstream"]["ref"] = ref.strip()
-        if mode is not None:
-            summary["upstream"]["mode"] = mode
+        summary["upstream"] = _validate_upstream_obj(manifest["upstream"], f"upstream for {name}")
+        summary["hasContractFields"] = True
+
+    upstream_ids: set[str] = set()
+    if "upstreams" in manifest:
+        raw_upstreams = manifest["upstreams"]
+        if not isinstance(raw_upstreams, list) or not raw_upstreams:
+            raise ValueError(f"Invalid upstreams for {name}: expected a non-empty list")
+        normalized_upstreams: list[dict] = []
+        for idx, item in enumerate(raw_upstreams):
+            entry = _validate_upstream_obj(item, f"upstreams[{idx}] for {name}", require_id=True)
+            uid = entry["id"]
+            if uid in upstream_ids:
+                raise ValueError(f"Duplicate upstream id {uid!r} in {name}")
+            upstream_ids.add(uid)
+            normalized_upstreams.append(entry)
+        summary["upstreams"] = normalized_upstreams
         summary["hasContractFields"] = True
 
     if "components" in manifest:
@@ -182,13 +213,28 @@ def validate_handoff_contract(manifest: dict, name: str, *, source_dir: Path | N
                     raise ValueError(f"Invalid dependsOn in {label}: expected a list of skill IDs")
                 for dep in deps:
                     identifier(dep)
+            comp_summary: dict = {"id": comp_id, "kind": kind, "path": rel_path, "platforms": platforms}
+            if "upstream" in item and item["upstream"] is not None:
+                comp_up = item["upstream"]
+                if isinstance(comp_up, str):
+                    if comp_up not in upstream_ids:
+                        raise ValueError(
+                            f"Unknown upstream reference {comp_up!r} in {label} (not declared in upstreams[])"
+                        )
+                    comp_summary["upstream"] = comp_up
+                elif isinstance(comp_up, dict):
+                    comp_summary["upstream"] = _validate_upstream_obj(comp_up, f"{label}.upstream")
+                else:
+                    raise ValueError(
+                        f"Invalid upstream in {label}: expected an upstream ID string or object"
+                    )
             if check_paths and source_dir is not None:
                 resolved = (source_dir / rel_path).resolve()
                 if not resolved.is_relative_to(source_dir.resolve()):
                     raise ValueError(f"Component path escapes plugin root in {label}: {rel_path}")
                 if not resolved.exists():
                     raise ValueError(f"Declared component path does not exist in {label}: {rel_path}")
-            normalized.append({"id": comp_id, "kind": kind, "path": rel_path, "platforms": platforms})
+            normalized.append(comp_summary)
         summary["components"] = normalized
         summary["hasContractFields"] = True
 
@@ -420,6 +466,7 @@ def catalog(root: Path) -> dict:
                     ),
                     "opencode": "Open the generated directory as an OpenCode workspace bundle.",
                     "claude-code": "Load the generated directory with claude --plugin-dir.",
+                    "cursor": "Install the generated directory as a Cursor plugin or copy .cursor/ rules, skills, and mcp.json.",
                 }[target],
             }
         plugins.append({key: manifest[key] for key in fields if key in manifest} | {"targets": profiles})
@@ -579,7 +626,7 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
             if not isinstance(env, dict) or any(not isinstance(value, str) for value in env.values()):
                 raise ValueError(f"Invalid MCP environment for {name}")
             cwd = server.get("cwd")
-            if cwd is not None and (not isinstance(cwd, str) or target in ("opencode", "claude-code")):
+            if cwd is not None and (not isinstance(cwd, str) or target in ("opencode", "claude-code", "cursor")):
                 raise ValueError(f"Unsupported explicit MCP cwd on {target}: {name}")
             paths = [command, *args]
             if cwd:
@@ -601,6 +648,11 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                     server["env"] = {
                         key: value.replace("${PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}") for key, value in env.items()
                     }
+            elif target == "cursor":
+                launch = [part.replace("${PLUGIN_ROOT}", ".") for part in [command, *args]]
+                server = {"command": launch[0], "args": launch[1:]}
+                if env:
+                    server["env"] = {key: value.replace("${PLUGIN_ROOT}", ".") for key, value in env.items()}
             elif target == "antigravity":
                 server = {key: value for key, value in server.items() if key != "type"}
         elif transport == "streamable-http":
@@ -615,6 +667,8 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                 server = {"url": server["url"]} | headers | extras
             elif target == "claude-code":
                 server = {"type": "http", "url": server["url"]} | headers
+            elif target == "cursor":
+                server = {"url": server["url"]} | headers
         else:
             raise ValueError(f"Unsupported MCP transport for {name}: {transport}")
         result[name] = server
@@ -635,6 +689,10 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
         write_json(package / ".claude-plugin/plugin.json", display | native | identity | {"author": {"name": author}})
         if servers:
             write_json(package / ".mcp.json", {"mcpServers": servers})
+    elif target == "cursor":
+        write_json(package / ".cursor-plugin/plugin.json", display | native | identity | {"author": {"name": author}})
+        if servers:
+            write_json(package / ".cursor/mcp.json", {"mcpServers": servers})
     elif target == "opencode":
         config = {
             "$schema": "https://opencode.ai/config.json",
@@ -696,7 +754,7 @@ def build_plugin(root: Path, name: str, target: str, output_root: Path, *, repla
         for path in MANIFESTS:
             if (package / path).exists():
                 raise ValueError(f"Only the builder may write {path}")
-        if (package / "skills").exists() or (package / ".opencode/skills").exists():
+        if (package / "skills").exists() or (package / ".opencode/skills").exists() or (package / ".cursor/skills").exists():
             raise ValueError("Put skills in the source skills directory or a target's skills overlay")
         render_skills(layers, package, target, options)
         write_package_manifest(package, manifest, target, options)
@@ -725,6 +783,70 @@ def build_plugin(root: Path, name: str, target: str, output_root: Path, *, repla
     return destination
 
 
+def _validate_cursor_package(path: Path) -> tuple[bool, dict]:
+    errors: list[str] = []
+    forbidden_names = {".env", "config.env", "credentials.json", "token.json"}
+    if path.is_symlink() or not path.is_dir():
+        return False, {"errors": ["Cursor package root must be a non-symlink directory"]}
+    for root_dir, dirs, files in os.walk(path):
+        cur = Path(root_dir)
+        for name in dirs + files:
+            entry = cur / name
+            if entry.is_symlink():
+                errors.append(f"Symlink not allowed: {entry.relative_to(path).as_posix()}")
+            if name in forbidden_names or name.startswith(".env.") and name != ".env.example" or name.endswith((".key", ".pem")):
+                errors.append(f"Forbidden secret-like file: {entry.relative_to(path).as_posix()}")
+    manifest_path = path / ".cursor-plugin/plugin.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        errors.append("Missing .cursor-plugin/plugin.json")
+    else:
+        try:
+            manifest = read_json(manifest_path)
+            for field in ("name", "version", "description"):
+                if not isinstance(manifest.get(field), str) or not manifest[field].strip():
+                    errors.append(f"Invalid .cursor-plugin/plugin.json field: {field}")
+        except (ValueError, OSError) as exc:
+            errors.append(f"Invalid .cursor-plugin/plugin.json: {exc}")
+    skills_dir = path / ".cursor/skills"
+    if skills_dir.is_dir():
+        for skill_dir in sorted(skills_dir.iterdir()):
+            if not skill_dir.is_dir():
+                continue
+            skill_md = skill_dir / "SKILL.md"
+            if not skill_md.is_file():
+                errors.append(f"Missing SKILL.md in .cursor/skills/{skill_dir.name}")
+                continue
+            try:
+                fields, _ = parse_skill(skill_md.read_text(encoding="utf-8"), skill_dir.name)
+                validate_skill_fields(fields, "cursor", skill_dir.name, shared=True)
+            except (ValueError, OSError) as exc:
+                errors.append(str(exc))
+    mcp_path = path / ".cursor/mcp.json"
+    if mcp_path.exists():
+        if mcp_path.is_symlink() or not mcp_path.is_file():
+            errors.append(".cursor/mcp.json must be a regular non-symlink file")
+        else:
+            try:
+                mcp_data = read_json(mcp_path)
+                servers = mcp_data.get("mcpServers")
+                if not isinstance(servers, dict):
+                    errors.append(".cursor/mcp.json requires an mcpServers object")
+                else:
+                    for srv_name, cfg in servers.items():
+                        if not isinstance(cfg, dict):
+                            errors.append(f"Invalid MCP entry {srv_name}")
+                            continue
+                        if "url" in cfg:
+                            parsed = urlsplit(str(cfg["url"]))
+                            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                                errors.append(f"MCP server {srv_name} requires HTTPS URL without credentials")
+                        elif not isinstance(cfg.get("command"), str) or not cfg["command"]:
+                            errors.append(f"MCP server {srv_name} requires command or https url")
+            except (ValueError, OSError) as exc:
+                errors.append(f"Invalid .cursor/mcp.json: {exc}")
+    return (not errors), {"ok": not errors, "errors": errors, "target": "cursor"}
+
+
 def check_plugin(root: Path, name: str, target: str) -> dict:
     validators = {
         "antigravity": "antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py",
@@ -739,6 +861,9 @@ def check_plugin(root: Path, name: str, target: str) -> dict:
     staging = nullcontext() if native else tempfile.TemporaryDirectory(prefix="plugin-check-")
     with staging as directory:
         path = root / native[0] if native else build_plugin(root, name, target, Path(directory))
+        if target == "cursor":
+            ok, report = _validate_cursor_package(path)
+            return {"ok": ok, "plugin": name, "target": target, "checks": [{"tool": "cursor-validator", "ok": ok, "report": report}]}
         cmd = [sys.executable, "-B", str(root / validators[target]), str(path), "--strict", "--json"]
         if target in ("codex-local", "chatgpt-web"):
             cmd += ["--surface", "all" if target == "chatgpt-web" else target]
@@ -799,6 +924,7 @@ def main() -> int:
     initialize.add_argument("--upstream-url")
     initialize.add_argument("--upstream-ref")
     initialize.add_argument("--upstream-mode", choices=sorted(UPSTREAM_MODES))
+    initialize.add_argument("--upstream-runner", choices=sorted(UPSTREAM_RUNNERS))
     initialize.add_argument("--risk-tier", type=int, choices=(0, 1, 2))
     add_target = commands.add_parser("add-target", help="Add a target platform profile to an existing plugin-source.json")
     add_target.add_argument("plugin", help="Plugin ID under plugins/ or path to plugin dir / plugin-source.json")
@@ -851,7 +977,7 @@ def main() -> int:
             )
         elif args.action == "init":
             upstream = None
-            if args.upstream_provider or args.upstream_url:
+            if args.upstream_provider or args.upstream_url or args.upstream_runner:
                 if not args.upstream_provider or not args.upstream_url:
                     raise ValueError("Provide both --upstream-provider and --upstream-url")
                 upstream = {
@@ -863,6 +989,8 @@ def main() -> int:
                     upstream["ref"] = args.upstream_ref
                 if args.upstream_mode:
                     upstream["mode"] = args.upstream_mode
+                if args.upstream_runner:
+                    upstream["runner"] = args.upstream_runner
             path = init_plugin(
                 root,
                 args.plugin,
