@@ -167,7 +167,7 @@ fn creates_project_via_modal_and_computes_stacked_context_cost() {
         .parent()
         .and_then(|p| p.parent())
         .expect("workspace root")
-        .join("plugins");
+        .join("tests/fixtures/catalog/plugins");
 
     let _ = app.update(Message::SourcePathChanged(
         plugins_dir.to_string_lossy().into_owned(),
@@ -200,7 +200,10 @@ fn creates_project_via_modal_and_computes_stacked_context_cost() {
     let _ = app.update(Message::ToggleBreakdown(BreakdownCategory::Skills));
     assert_eq!(app.expanded_breakdown, Some(BreakdownCategory::Skills));
 
-    let _ = app.update(Message::RequestToggleComponent("artcraft-gridcraft".into()));
+    let _ = app.update(Message::RequestToggleComponent(make_selection_key(
+        "local",
+        "record-note",
+    )));
     let (_, budget, breakdown) = app.compute_preview();
     assert!(budget.total_active_tokens > 0);
     assert!(breakdown.skills_tokens > 0);

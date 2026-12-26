@@ -1,0 +1,26 @@
+{
+  "name": "field-notes",
+  "displayName": "PA - Example - Field Notes",
+  "version": "0.1.0",
+  "description": "Organize observations into short field notes.",
+  "author": "Plugin Agent Team",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity", "codex-local", "chatgpt-web", "claude-code", "opencode", "cursor"],
+  "components": [
+    {
+      "id": "record-note",
+      "kind": "skill",
+      "path": "skills/record-note/SKILL.md",
+      "riskTier": 0,
+      "platforms": ["antigravity", "codex-local", "chatgpt-web", "claude-code", "opencode", "cursor"]
+    }
+  ],
+  "targets": {
+    "antigravity": {},
+    "codex-local": {},
+    "chatgpt-web": {"variant": "web"},
+    "claude-code": {},
+    "opencode": {},
+    "cursor": {}
+  }
+}

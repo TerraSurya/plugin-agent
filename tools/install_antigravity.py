@@ -51,7 +51,8 @@ def uninstall(plugin_id: str, installed: dict, dry_run: bool) -> None:
         raise ValueError(f"Antigravity still lists {plugin_id} after uninstalling")
 
 
-def install_package(source_id: str, plugin_id: str, installed: dict, *, update: bool, dry_run: bool) -> None:
+def install_package(source_id: str, plugin_id: str, installed: dict, *,
+                    catalog: Path, update: bool, dry_run: bool) -> None:
     previous = installed.get(plugin_id)
     if update:
         if previous is None:
@@ -65,11 +66,10 @@ def install_package(source_id: str, plugin_id: str, installed: dict, *, update: 
     elif source_id in installed:
         raise ValueError(f"{source_id} is already installed under its canonical ID")
 
-    root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="plugin-agent-antigravity-") as stage:
         result = subprocess.check_output(
             ["pa", "--json", "build", source_id, "--target", "antigravity", "--output-root", stage],
-            cwd=root, text=True, timeout=60,
+            cwd=catalog, text=True, timeout=60,
         )
         package = Path(json.loads(result)["path"])
         manifest_file = package / "plugin.json"
@@ -105,9 +105,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plugin", nargs="?", help="Canonical source ID, or installed ID when uninstalling")
     parser.add_argument("--action", choices=("install", "list", "update", "uninstall"), default="install")
+    parser.add_argument("--catalog", type=Path, help="Source catalog root for install or update")
     parser.add_argument("--plugin-id", help="Use this manifest ID when installing or updating")
     parser.add_argument("--dry-run", action="store_true", help="Preview without changing the profile")
     args = parser.parse_args()
+    if args.catalog is not None and args.action not in ("install", "update"):
+        parser.error("--catalog is only valid for install or update")
     if args.action == "list" and (args.plugin or args.plugin_id or args.dry_run):
         parser.error("list takes no plugin, plugin ID, or dry-run option")
     if args.action != "list" and args.plugin is None:
@@ -124,7 +127,9 @@ def main() -> int:
         else:
             source_id = identifier(args.plugin)
             plugin_id = identifier(args.plugin_id) if args.plugin_id is not None else source_id
-            install_package(source_id, plugin_id, installed, update=args.action == "update", dry_run=args.dry_run)
+            catalog = args.catalog or Path(__file__).resolve().parents[1]
+            install_package(source_id, plugin_id, installed, catalog=catalog,
+                            update=args.action == "update", dry_run=args.dry_run)
     except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"Antigravity {args.action} failed: {exc}", file=sys.stderr)
         return 1

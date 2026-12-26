@@ -21,7 +21,7 @@ codex plugin marketplace add ./codex-local
 
 `COMMIT_SHA` must match the source commit for that run. Extract the matching `plugin-agent-<target>.tar.gz` archive and follow the installation instructions in [README.md](../README.md) (replacing `dist/plugins/` with the extracted path). The Codex marketplace lives at `.agents/plugins/marketplace.json` inside `codex-local/`.
 
-The OpenPLC & Factory I/O package does not bundle third-party MCP server source code. Follow the [Factory I/O guide](../plugins/openplc-factoryio/files/README.md) to clone and build that server locally and configure the simulator.
+The OpenPLC & Factory I/O package does not bundle third-party MCP server source code. Follow the [Factory I/O guide](https://github.com/TerraSurya/plugin-agent-catalog/blob/main/plugins/openplc-factoryio/files/README.md) to clone and build that server locally and configure the simulator.
 
 Use the CLI and workspace layout from the same revision. The v0.5.0 tag uses top-level native directories. See the [workspace migration guide](../platforms/README.md#migrate-a-checkout-from-v050) when upgrading.
 
@@ -78,7 +78,7 @@ git push origin "refs/tags/$tag"
 
 The [v0.5.0 release notes](releases/v0.5.0.md) cover all five milestones from `v0.2.0` through `v0.5.0` without retroactive tags. Include the cumulative notes when reviewing the generated GitHub draft. Confirm artifact scope again for every subsequent release.
 
-The release workflow builds `pa` first and uses it to generate all six plugin archives. It then builds `pa-cockpit` from the same locked workspace. The draft and preview contain `COMMIT_SHA`, `SHA256SUMS`, `plugin-agent-<target>.tar.gz` and two independent archives. The version comes from the workspace, so previews before version sync can still carry an earlier version.
+The release workflow builds `pa` first and archives each generated target. The core checkout now generates five authoring profiles. The [application catalog](application-catalog.md) builds 19 profiles separately. The v0.5.0 archives still contain the combined distribution across six targets. Review the distribution plan in [#177](https://github.com/TerraSurya/plugin-agent/issues/177) before preparing the next release. The core workflow builds `pa-cockpit` from the same locked workspace as `pa`. The draft and preview contain `COMMIT_SHA`, `SHA256SUMS`, `plugin-agent-<target>.tar.gz` and two independent archives. The version comes from the workspace, so previews before version sync can still carry an earlier version.
 
 | Archive | Contents and requirements |
 | --- | --- |

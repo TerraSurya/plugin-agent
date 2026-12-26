@@ -1,5 +1,8 @@
 # Plugin Agent Cockpit (`pa-cockpit`) User Guide
 
+For the split repositories, follow the [application catalog guide](application-catalog.md) to register the two local `plugins/` directories and review existing selections.
+
+
 `pa-cockpit` is the desktop manager for discovering, staging, auditing, editing, and syncing AI agent components (Skills, Rules, Agents, Hooks, Commands, and MCP servers) into your projects across Antigravity, Claude Code, Codex, OpenCode, and Cursor.
 
 ---
