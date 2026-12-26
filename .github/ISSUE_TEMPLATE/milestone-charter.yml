@@ -28,23 +28,34 @@ body:
       value: |
         - [ ] Discussion #<D> — <title> (`open` / `RESOLVED` / deferred)
   - type: textarea
-    id: deliverables
+    id: tracked_issues
     attributes:
-      label: Tracked Issues & Non-Issue Deliverables
-      description: Include all scoped Issues plus docs, architecture decisions, and non-issue work.
+      label: Tracked Issues
+      description: Link each scoped issue and record its order and merged PR.
       value: |
         - [ ] #<N> — <issue title>
-        - [ ] Non-issue deliverable: <docs / audit / config check>
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Non-Issue Deliverables
+      description: Check technical items only with evidence for the applicable revision. Keep human and owner approvals separate.
+      value: |
+        - [ ] <docs, audit or configuration change and supporting evidence>
   - type: textarea
     id: release_sync
     attributes:
       label: Release & Version Sync Checklist
-      description: Complete via a `chore/release-vX.Y.Z` Release-Prep PR once the 5-Point Milestone Audit passes.
+      description: Confirm scope before preparation. Verify the merged revision before tagging.
       value: |
-        - [ ] `Cargo.toml` `[workspace.package] version` synced to `X.Y.Z`
-        - [ ] Active docs and release notes updated (including any carried-over *Pending Human Verification* items)
-        - [ ] `Plugin release` preview (`workflow_dispatch` on `main`) green on release commit
-        - [ ] Owner-approved annotated tag `vX.Y.Z` pushed and draft release verified
+        - [ ] [Owner Decision] Confirm sequential or cumulative releases, versions covered and artifact scope per milestone.
+        - [ ] Reconcile technical deliverables and check English-only active docs and release notes, including authorized carry-overs under **Pending Human Verification**.
+        - [ ] Confirm external Actions use verified 40-character commit SHAs.
+        - [ ] Sync `Cargo.toml` workspace version and `Cargo.lock` entries to `X.Y.Z` in `chore/release-vX.Y.Z` and run locked tests.
+        - [ ] Verify four green checks and successful `Plugin release` preview on `main`. Record the URL and match `headSha` and `COMMIT_SHA` to the merge commit and current `origin/main`.
+        - [ ] Check `SHA256SUMS`, artifact contents and target system tests against the approved scope.
+        - [ ] [Owner Decision] Approve the annotated tag after the final audit.
+        - [ ] Verify the draft release against the approved commit.
+        - [ ] [Owner Decision] Authorize publication.
   - type: textarea
     id: human_verification
     attributes:

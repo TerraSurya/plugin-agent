@@ -1,8 +1,11 @@
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import unittest
 
 
@@ -27,6 +30,101 @@ class ReleaseTests(unittest.TestCase):
         return subprocess.run(["bash", TOOLS / "check-release-ref.sh", ref], cwd=self.root,
                               capture_output=True, text=True, timeout=10)
 
+    def test_workflows_pin_third_party_actions_to_full_sha(self):
+        workflows = sorted(p for p in (TOOLS.parent / ".github/workflows").iterdir()
+                           if p.suffix in {".yml", ".yaml"})
+        self.assertTrue(workflows)
+        # Inspect step actions and job-level reusable workflows, including quoted refs.
+        uses = re.compile(r"""(?:^\s*(?:-\s*)?|[{,]\s*)["']?uses["']?\s*:\s*["']?([^\s"',}]+)""")
+        for path in workflows:
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                for ref in uses.findall(line):
+                    if ref.startswith("./"):
+                        continue
+                    with self.subTest(workflow=path.name, line=number):
+                        self.assertRegex(ref, r"^[^@]+@[0-9a-fA-F]{40}$", ref)
+
+    def test_release_prep_dispatch_requires_current_merge(self):
+        workflow = (TOOLS.parent / ".github/workflows/release-preview.yml").read_text()
+        # Use the actual inline shell with a fake gh. Never dispatch a workflow in tests.
+        script = workflow.split("        run: |\n", 1)[1]
+        sha = "a" * 40
+        mock = self.root / "gh"
+        mock.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = api ]; then echo "$MAIN_SHA"; else echo "$*"; fi\n'
+        )
+        mock.chmod(0o755)
+        for branch, main, code, dispatch in [
+            ("chore/release-v1.2.3", sha, 0, True),
+            ("chore/release-v1.2.3", "b" * 40, 1, False),
+            ("chore/release-v1.2.3-rc1", sha, 0, False),
+            ("chore/release-v1.02.3", sha, 0, False),
+            ("feat/other", sha, 0, False),
+        ]:
+            with self.subTest(branch=branch, main=main):
+                env = dict(PATH=str(self.root), GITHUB_REPOSITORY="example/test",
+                           GITHUB_HEAD_REF=branch, MERGED_SHA=sha, MAIN_SHA=main)
+                result = subprocess.run(["/bin/bash", "-ec", script], cwd=self.root, env=env,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, code, result.stderr)
+                expected = f"workflow run release.yml -R example/test --ref main -f expected_sha={sha}"
+                self.assertEqual(result.stdout.strip(), expected if dispatch else "")
+
+    def test_preview_rejects_stale_sha_and_wrong_branch(self):
+        workflow = (TOOLS.parent / ".github/workflows/release.yml").read_text()
+        step = workflow.split("          EXPECTED_SHA:", 1)[1].split("        run: |\n", 1)[1]
+        script = textwrap.dedent(step.split("\n\n", 1)[0])
+        for ref, expected, ok in [
+            ("refs/heads/main", "a" * 40, True),
+            ("refs/heads/main", "", True),
+            ("refs/heads/main", "b" * 40, False),
+            ("refs/heads/topic", "a" * 40, False),
+        ]:
+            with self.subTest(ref=ref, expected=expected):
+                env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF=ref,
+                           EXPECTED_SHA=expected, GITHUB_SHA="a" * 40)
+                result = subprocess.run(["bash", "-ec", script], cwd=TOOLS.parent, env=env,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    @staticmethod
+    def workspace_members():
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
+            cwd=TOOLS.parent, text=True, timeout=30,
+        ))
+        return {p["name"] for p in metadata["packages"] if p["id"] in metadata["workspace_members"]}
+
+    def test_check_release_ref_covers_all_workspace_crates(self):
+        members = self.workspace_members()
+        self.assertTrue(members)
+        ref = "refs/tags/v1.2.3"
+        self.git("tag", "v1.2.3")
+        (self.root / ".github").mkdir()
+        (self.root / ".github/release-policy").write_text("source-redistribution-approved=true\n")
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+        lock = self.root / "Cargo.lock"
+        self.assertNotEqual(self.verify_ref(ref).returncode, 0)
+        self.write_lock(members)
+        self.assertEqual(self.verify_ref(ref).returncode, 0)
+        for member in sorted(members):
+            with self.subTest(crate=member):
+                self.write_lock(members - {member})
+                self.assertNotEqual(self.verify_ref(ref).returncode, 0)
+                with lock.open("a") as out:
+                    out.write(f'[[package]]\nname = "{member}"\nversion = "1.2.2"\n')
+                mismatch = self.verify_ref(ref)
+                self.assertNotEqual(mismatch.returncode, 0)
+                self.assertIn(member, mismatch.stderr)
+
+    def write_lock(self, names):
+        (self.root / "Cargo.lock").write_text("".join(
+            f'[[package]]\nname = "{name}"\nversion = "1.2.3"\n\n' for name in sorted(names)
+        ))
+
     def test_tag_checks_format_main_ancestry_and_redistribution(self):
         self.git("tag", "v1.2.3")
         self.git("tag", "v1.2.3-preview")
@@ -42,13 +140,13 @@ class ReleaseTests(unittest.TestCase):
         cargo_toml = self.root / "Cargo.toml"
         cargo_toml.write_text('[workspace.package]\nversion = "1.2.3" # inline comment\n')
         cargo_lock = self.root / "Cargo.lock"
-        cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "1.2.3"\n')
+        self.write_lock(self.workspace_members())
         self.assertEqual(self.verify_ref("refs/tags/v1.2.3").returncode, 0)
         cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "0.1.0"\n')
         lock_mismatch = self.verify_ref("refs/tags/v1.2.3")
         self.assertNotEqual(lock_mismatch.returncode, 0)
         self.assertIn("Cargo.lock", lock_mismatch.stderr)
-        cargo_lock.write_text('[[package]]\nname = "pa-core"\nversion = "1.2.3"\n')
+        self.write_lock(self.workspace_members())
         self.git("tag", "v1.2.5")
         mismatch = self.verify_ref("refs/tags/v1.2.5")
         self.assertNotEqual(mismatch.returncode, 0)

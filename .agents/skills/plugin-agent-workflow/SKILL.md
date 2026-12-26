@@ -36,7 +36,7 @@ Never pick an arbitrary `Todo` issue and never assume a Milestone is finished ju
 
 1. **Fetch full state (Mode A):** Read open Milestones, Charter Issues (`[Milestone] v* Charter`), open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), open Discussions, and Project #1 `Status` + `Order`.
 2. **Global Human Verification Banner (mandatory):** List open Issues with outstanding human checks across all Milestones under **`Pending Human Verification (N items)`**. Compare labels with checklists, flag discrepancies and list **Needs Owner Decision** separately. Count each Issue once per applicable list.
-3. **Active Milestone gate:** Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by explicitly owner-deferred checks or release decisions (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
+3. **Active Milestone gate:** When multiple releases are open, record the owner's sequential vs. cumulative choice in the affected Charters. For a cumulative release, list included scopes and the target tag, keep every approval and unresolved check separate, and skip historical tags. Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by explicitly owner-deferred checks or release decisions (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
 4. **Readiness gate:** Keep only non-Charter issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred`, `needs-decision`, or `needs-verification` labels.
 5. **Sequence & tie-breakers:** Sort remaining candidates by:
    1. Project #1 `Order` ascending (nulls last; Charter = `5`, work items in steps of `10`: `10, 20, 30, ...`)
@@ -46,7 +46,7 @@ Never pick an arbitrary `Todo` issue and never assume a Milestone is finished ju
 6. **5-Point Milestone Completion Audit *(mandatory when zero ready non-Charter Issues remain)*:** Do **not** auto-advance or close the Milestone. Run and report:
    1. **Scope vs. Charter checklist:** Confirm every agreed deliverable in the Milestone Charter has a merged PR, a resolved Discussion, or an explicit deferral decision.
    2. **Linked Discussions check:** Confirm no open Discussion linked to the Milestone carries unresolved `needs-decision` / `needs-design` blockers.
-   3. **Non-issue deliverables check:** Verify docs (`docs/README.md`, user guides, release notes), `Cargo.toml` `[workspace.package] version` sync, and a green `Plugin release` preview run on `main`.
+   3. **Non-issue deliverables check:** Reconcile Charter checkboxes with merged evidence. Review active docs and release notes for English-only content, verify artifact scope against `docs/releases.md` and check external Actions for verified 40-character SHA pins. Confirm `Cargo.toml` workspace version and all `Cargo.lock` workspace entries match the intended tag. Require successful `Plugin checks` and `Plugin release` preview on `main` with `headSha` equal to current `origin/main`, matching `COMMIT_SHA` and verified `SHA256SUMS`. During the readiness audit, list release-prep-only steps as pending. Recheck them before tagging.
    4. **Pending Human Verification check:** Check evidence against the intended revision and list any outstanding human checks or explicit owner carry-over/waiver. Report missing or failed technical checks as gaps.
    5. **Owner Sign-Off:** Emit a structured **Milestone Audit Report** (`Ready to Release` | `Gaps Found` | `Pending Human Verification`) and stop for explicit owner confirmation.
 
@@ -62,16 +62,20 @@ In Modes D and E, inspect the acceptance criteria and existing evidence before c
 
 1. **Exercise the actual behavior.** Use an isolated profile and test files when possible. For a GUI check, open the app, perform the action and inspect the result. A direct MCP call cannot establish automatic chat routing. A screenshot can show a rendered state but cannot prove smooth interaction.
 2. **Record evidence.** Include the commit or build, relevant app versions, inputs and steps, expected and observed results, a sanitized log excerpt, artifact summary or run link, and remaining gaps. Keep private screenshots local. Recheck affected behavior after changes. Failed checks need follow-up work. Untested checks stay unchecked.
-3. **Reconcile legacy checklists.** Move proven technical portions of old manual items to separate `[Agent Verified]` lines. Preserve every unresolved requirement. Never claim human sign-off. Only mark `[Human Verification]` or `[Owner Decision]` complete with explicit owner confirmation. A waiver or carry-over is a decision, never a pass. List carried checks under **Pending Human Verification** in release notes and keep them tracked in an open Issue or Charter.
+3. **Reconcile legacy checklists.** Update technical non-issue deliverables when the evidence matches the applicable commit. Keep them separate from issue completion and owner-only approvals. Move proven technical portions of old manual items to separate `[Agent Verified]` lines. Preserve every unresolved requirement. Never claim human sign-off. Only mark `[Human Verification]` or `[Owner Decision]` complete with explicit owner confirmation. A waiver or carry-over is a decision, never a pass. List carried checks under **Pending Human Verification** in release notes and keep them tracked in an open Issue or Charter.
 4. **Update tracking.** Apply both labels if both blockers exist, with `Needs Verification` taking precedence. Remove a stale blocker label only when no corresponding blocker remains. Future tests on unimplemented features do not block current development. Preserve unrelated metadata and read back the Issue, Charter and board status.
 5. **Complete only eligible Issues.** For a non-Charter Issue, close as completed and set `Done` only when all acceptance criteria have evidence, applicable changes are merged, CI passes and no human or owner gate remains. Use `Closes #<N>` only when merge will satisfy these conditions. Otherwise use `Refs #<N>`, including for Charters and checks that must run after merge. Release approval and Charter closure always require the owner.
 
 ### Mode A — Read-Only Status / Audit / Discussion
 *Zero local edits. Zero GitHub writes. Always surface Milestone Charter progress and a top-level `Pending Human Verification (N items)` banner.*
-Read each open Issue body and any linked evidence needed to classify it. Paginate all lists to include older items.
+Compare the local tracking ref with the live remote SHA. Report stale refs without fetching in Mode A. Read each open Issue body and any linked evidence needed to classify it. Paginate all lists to include older items.
 
 ```bash
 git status -sb
+git rev-parse origin/main
+gh api repos/TerraSurya/plugin-agent/commits/main --jq .sha
+gh run list --workflow ci.yml --branch main --event push --json databaseId,headSha,conclusion,url
+gh run list --workflow release.yml --branch main --event workflow_dispatch --json databaseId,headSha,conclusion,url
 gh issue list --repo TerraSurya/plugin-agent --state open
 gh pr list --repo TerraSurya/plugin-agent
 gh api repos/TerraSurya/plugin-agent/milestones?state=all --jq '.[] | {number, title, state, open_issues, closed_issues}'
@@ -150,6 +154,11 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    ```
 2. Implement only the requested scope. Respect subfolder rules under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/rules/meta-builder.md`.
 3. Run the relevant checks matching `.github/workflows/ci.yml`:
+   - **Workspace and release guards:** Verify `CLAUDE.md` and `GEMINI.md` point to `AGENTS.md` and run `bash -n` on each shell script via the shared CI helper. Check full Action pins and workspace crate coverage offline.
+     ```bash
+     bash tools/check-workspace.sh
+     python3 -m unittest discover -s tests -p test_release.py -v
+     ```
    - **Rust (`crates/`):**
      ```bash
      cargo fmt --all -- --check
@@ -161,14 +170,17 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      cargo build --locked -p pa-cli
      export PATH="$PWD/target/debug:$PATH"
      python3 -m unittest discover -s tests -v
+     pa spec validate
      pa validate-contract --all
      pa audit-builders --strict
+     pa catalog --verify
      python3 tools/plugin_builder.py catalog --verify
+     pa build-all --output-root "$(mktemp -d)/plugin-packages"
      python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
    - **Native plugins when touched:**
      - `zotero-cite`: `python3 -m unittest discover -s antigravity/zotero-cite/tests -v` and `python3 antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py antigravity/zotero-cite --strict --no-cli`
-     - `orchestra-platform`: `uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
+     - `orchestra-platform`: `uv --directory antigravity/orchestra-platform run --locked ruff check .` and `uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
 4. Commit with conventional prefix (`feat(...)`, `fix(...)`, `chore:`, `docs:`, `refactor:`) and push (`git push -u origin <branch>`).
 5. Open a Pull Request targeting `main` using the PR template and required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
    ```bash
@@ -181,8 +193,12 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 6. Watch CI: `gh pr checks <PR> --repo TerraSurya/plugin-agent --watch`.
 7. **Stop and ask the owner** before running `gh pr merge --merge` (canonical merge-commit strategy; branch deletion optional) or tagging/releasing.
 
-**Release-Prep PR flow (once per Milestone release, after 5-Point Audit passes):**
-- Branch `chore/release-vX.Y.Z` off `main`, update `[workspace.package] version` in `Cargo.toml` to `X.Y.Z` and release notes, commit `chore(release): prepare vX.Y.Z`, open PR (`Refs #<charter>` — do **not** `Closes` the Charter), and stop for owner approval before merge + annotated tag `vX.Y.Z`.
+**Release-Prep PR flow**
+1. After the readiness audit and owner approval, branch `chore/release-vX.Y.Z` from current `main`. Update `[workspace.package] version` to `X.Y.Z`, run `cargo update --workspace`, review `Cargo.lock` and run `cargo test --workspace --locked`. Include release notes covering each included milestone and approved carry-overs.
+2. Commit `chore(release): prepare vX.Y.Z`. Open a PR with `Refs` for each Charter, wait for all four jobs and stop for merge approval.
+3. After an approved same-repository release-prep merge, `release-preview.yml` automatically requests one `workflow_dispatch` on `main`. Do not double-dispatch. Other dispatches, retries and changes to live rulesets require explicit owner approval.
+4. Follow [the release guide](../../../docs/releases.md) to match the merge SHA, current `origin/main`, CI and preview `headSha` and downloaded `COMMIT_SHA`. Verify checksums and the intended assets. Stop on drift, missing evidence or failure. Record the run link, repeat the audit and wait for separate approval before tagging, publication or closure.
+
 - Never embed version numbers in regular feature/fix commit messages or PR titles; reserve patch (`z`) strictly for batched bugfix Milestones (never per PR).
 
 *Local-only variant:* If the user explicitly requests local-only work, stay on a local branch (or local edits) and run zero `git push` or `gh` write commands.
@@ -215,7 +231,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
   - `Q&A` (`DIC_kwDOWTa3Ms4DOIJ0`) — Technical or usage questions expecting a single accepted answer.
   - `Show and tell` (`DIC_kwDOWTa3Ms4DOIJ2`) — Plugin demos, `pa-cockpit` UI showcases, and experiments.
 - **Discussion Close Reasons (`DiscussionCloseReason`):** `RESOLVED` (locked decisions shipped or fully promoted to Issues), `OUTDATED` (superseded/obsolete), `DUPLICATE` (covered by another Discussion).
-- **Milestones:** Read current Milestones, Charters and blockers in Mode A before choosing work.
+- **Milestones:** Read current Milestones, Charters and blockers in Mode A before choosing work. The approved cumulative `v0.5.0` release (#9, Charter #155) includes #3 `v0.2.0` (#118), #4 `v0.3.0` (#119), #7 `v0.4.0` (#120) and #8 `v0.4.1` (#130). Check live state for subsequent changes.
 
 - **SemVer (`x.y.z`) Policy:** `x` = breaking public contracts or `1.0.0` graduation; `y` = backwards-compatible Feature Milestone; `z` = batched Patch Milestone (never per PR). `Cargo.toml` `[workspace.package] version` is synced once per Milestone release via a Release-Prep PR and checked on tag pushes by `tools/check-release-ref.sh`.
 - **Verified Labels (29 — existing labels only):** `accessibility`, `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `dependencies`, `github_actions`, `javascript`, `architecture`, `agent-ready`, `needs-decision`, `needs-design`, `needs-reproduction`, `needs-verification`, `deferred`, `experimental`, `breaking-change`, `regression`, `technical-debt`, `performance`, `security`, `ui`, `ux`, `rfc`.

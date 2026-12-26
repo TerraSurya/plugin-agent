@@ -10,11 +10,12 @@ Thank you for contributing! To keep `main` clean, traceable, and always deployab
   - `fix/<short-description>` — bug fix
   - `chore/<short-description>` — tooling, CI, dependencies, or repo maintenance
   - `docs/<short-description>` — documentation updates
+  - `design/<short-description>` — design work and assets
   - `refactor/<short-description>` — code restructuring without behavior change
 
 ```bash
 git checkout main
-git pull origin main
+git pull --ff-only origin main
 git checkout -b feat/my-change
 ```
 
@@ -43,35 +44,48 @@ git checkout -b feat/my-change
      --template PULL_REQUEST_TEMPLATE.md
    ```
    Use `Closes #<number>` only when merging completes the Issue. Use `Refs #<number>` for Charters, pending decisions, partial work and post-merge checks.
-6. **Merge** only after review and required checks pass (canonical merge-commit strategy; branch deletion optional):
+6. **Merge** only after owner approval and all four required checks pass. Use a merge commit.
    ```bash
    gh pr merge --merge
    ```
 
 ## 3. Verification Before Opening a PR
 
-Build the local authoring CLI before testing. The Python parity suite and the native host adapters use Python 3.11+.
+Use the [CI workflow](.github/workflows/ci.yml) as the reference. All four jobs are required on `main`. Run the relevant checks from the repository root with Bash, Python 3.11+ (CI uses 3.12), Node 24, stable Rust and uv. The Rust GUI job lists its Linux development libraries.
+
+### Builders
 
 ```bash
+bash tools/check-workspace.sh
 cargo build --locked -p pa-cli
 export PATH="$PWD/target/debug:$PATH"
+python3 -m unittest discover -s tests -v
 pa spec validate
 pa validate-contract --all
-python3 -m unittest discover -s tests -v
+pa audit-builders --strict
+pa catalog --verify
+python3 tools/plugin_builder.py catalog --verify
+python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+pa build-all --output-root "$(mktemp -d)/plugin-packages"
 ```
 
-Run the relevant checks before pushing:
+The workspace check verifies both root symlinks and runs `bash -n` on each tracked script under tools, plugins and Zotero Cite scripts. The Python suite checks release archives, workflow pins and workspace crate coverage. For changed plugins also run `pa check <plugin> --target <target> --strict --native --timeout 60` in a trusted checkout.
 
-- **Platform builders audit (strict):**
-  ```bash
-  pa audit-builders --strict
-  python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
-  ```
-- **Canonical plugin check** (when editing `plugins/<name>/`):
-  ```bash
-  pa check <plugin> --target <target> --native --timeout 60
-  ```
-- **Plugin unit tests** for any modified plugin under `antigravity/`, `codex/`, `opencode/`, or `claude-code/`.
+### Zotero Cite, Orchestra and Rust
+
+```bash
+python3 -m unittest discover -s antigravity/zotero-cite/tests -v
+python3 antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py antigravity/zotero-cite --strict --no-cli
+uv --directory antigravity/orchestra-platform run --locked ruff check .
+uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+### Workflow dependencies
+
+Pin external actions and reusable workflows to verified 40-character commit SHAs. Keep a readable upstream version comment. Check the commit against the upstream repository, including on weekly Dependabot PRs. Review the diff, confirm toolchain compatibility and wait for all four jobs. Local `./` workflow references use the checked-out revision. Ruleset changes require explicit owner approval.
 
 ## 4. Pull Request, Issue & Discussion Standards
 
@@ -81,13 +95,15 @@ Run the relevant checks before pushing:
 
 ### Language Policy
 
-Write all repository documentation, commit messages, Issues, Pull Requests, Discussions, and AI-agent interactions in **clear, concise English** for consistency, token efficiency, and international readability.
+Write all repository documentation, commit messages, Issues, Pull Requests and Discussions in **clear, concise English** and use the user’s language in chat.
 
 ### Milestone-Centric Organization & Charter Issues
 
 Every active Milestone acts as the central organizing hub across Discussions, Issues, non-issue deliverables, PRs, and manual verification. When opening a Milestone `vX.Y.Z - <Short Title>`, create one native `Task` **Charter Issue** titled `[Milestone] vX.Y.Z Charter & Release Gate` (`.github/ISSUE_TEMPLATE/milestone-charter.yml`, Project #1 `Order: 5`):
 
 - Link all relevant **Discussions** (from any category) and promote agreed items either to scoped **Issues** or directly to **non-issue deliverables** in the Charter checklist.
+- Reconcile tracked issues and non-issue deliverables separately. Check technical items only with evidence at the applicable revision. Keep human attestations and owner decisions separate.
+- When releases overlap, record the owner's choice of sequential tags or one cumulative release in the affected Charters. List the included milestones in release notes. Keep unresolved checks and closure decisions visible.
 - Track progress across Issue `Status`, `Order`, `blockedBy`, linked PRs, and Charter checkboxes.
 - Never treat `open_issues == 0` alone as completion. Before tagging or closing a Milestone, run the **5-Point Milestone Completion Audit**: (1) Scope vs. Charter checklist, (2) Linked open Discussions, (3) Non-issue deliverables (`docs/`, `Cargo.toml` workspace version sync, release preview on `main`), (4) Pending Human Verification items, and (5) Explicit owner sign-off.
 
@@ -97,7 +113,8 @@ Every active Milestone acts as the central organizing hub across Discussions, Is
 - **`y` (MINOR):** Backwards-compatible features or capabilities. Maps 1-to-1 to a **Feature Milestone** (`v0.4.0`, `v0.5.0`, `v1.1.0`).
 - **`z` (PATCH):** Bug fixes, security patches, regressions, and minor polish — **batched into a Patch Milestone (`v0.4.1`), never per PR**.
 - **Commits & PR titles:** Omit version numbers on regular feature/fix commits and PR titles; target versions live in the native GitHub `--milestone` field and Project #1 `Target Release`.
-- **Single sync per release:** Sync `[workspace.package] version` in `Cargo.toml` once per Milestone release via a dedicated `chore/release-vX.Y.Z` PR before pushing the annotated tag `vX.Y.Z` (`tools/check-release-ref.sh` enforces the match on tag pushes). Individual plugins keep independent versions in `plugin-source.json`.
+- **Single sync per release:** Sync `[workspace.package] version` in `Cargo.toml` and workspace entries in `Cargo.lock` once per release via a dedicated `chore/release-vX.Y.Z` PR before pushing the annotated tag `vX.Y.Z` (`tools/check-release-ref.sh` enforces the match on tag pushes). Run `cargo update --workspace` and `cargo test --workspace --locked`. Individual plugins keep independent versions in `plugin-source.json`.
+- **Pre-tag check:** Follow the [release guide](docs/releases.md). After the release-prep merge, require a successful `Plugin release` preview whose `headSha` and artifact `COMMIT_SHA` equal current `origin/main`. Check checksums and artifact scope before requesting tag approval.
 
 ### Verification and sign-off
 

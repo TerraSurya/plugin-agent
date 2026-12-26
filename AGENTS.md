@@ -13,7 +13,7 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 - `docs/` — Active docs indexed in [docs/README.md](./docs/README.md) (including `docs/design/plugin-agent.figcraft`), releases, and upstream maintenance guides.
 - `tests/` & `tools/` — Python builder tests and `plugin_builder.py`.
 - `.agents/` — Workspace-scoped customizations (`rules/meta-builder.md`, `plugins/meta-builder/`, `skills/plugin-agent-workflow/`). Do not create global symlinks.
-- `.github/` — CI workflows (`ci.yml`, `release.yml`), YAML issue forms, and `PULL_REQUEST_TEMPLATE.md`.
+- `.github/` — CI and preview workflows (`ci.yml`, `release-preview.yml`, `release.yml`), YAML issue forms, and `PULL_REQUEST_TEMPLATE.md`.
 
 ## When to Load the Workflow Skill
 Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-agent-workflow/SKILL.md) before:
@@ -30,6 +30,11 @@ Split each acceptance criterion by what can be observed and who can approve it. 
 - **Agent Verified** — Run objective checks directly, including opening the actual app when possible. Record the revision, environment, steps, expected and observed results, and sanitized evidence. Only mark the exact checks that passed. Never present agent evidence as human sign-off.
 - **Needs Human Verification** — Keep checks requiring unavailable access, physical equipment, personal judgment or explicit human attestation open. Record the remaining steps and retain `needs-verification` while blocked.
 - **Needs Owner Decision** — Track unresolved scope, release and approval choices separately with `needs-decision`. Passing tests never grants approval.
+
+## Release checks
+- Reconcile technical Charter deliverables with the merged revision and evidence. Only the owner can confirm human attestations, release decisions and closure.
+- For multiple open milestones, record the owner's sequential or cumulative release choice. Sync `Cargo.toml` and `Cargo.lock` once per release. Verify the successful `Plugin release` preview, `COMMIT_SHA` and current `origin/main` all identify the same commit before tagging.
+- Pin external Actions to verified 40-character commit SHAs. The approved automatic `workflow_dispatch` runs only after merging a same-repository `chore/release-vX.Y.Z` PR into `main`. Other dispatches, retries and ruleset edits require explicit owner approval.
 
 ## Permanent Safety Guardrails
 - **English for repository artifacts; match user language in chat:** Write all documentation, Issues, PRs, Discussions, commit messages, and handoff notes in clear, concise English. For interactive chat discussions with the human, reply in the language the human uses (e.g., Indonesian, Japanese, English).
