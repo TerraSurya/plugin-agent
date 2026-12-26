@@ -4,9 +4,15 @@
 
 The shared Meta Builder generates OpenCode workspaces with `.opencode/skills/<id>/SKILL.md` and `opencode.json`. Keep skill IDs stable and match the repository's `name` to the directory. Give each skill a description that helps the agent choose it. Keep supporting files inside the skill directory and link them from the skill. [Skills](https://opencode.ai/docs/skills/)
 
-Use `mcp.servers` in `opencode.json` for MCP. A local server uses `type: "local"` and a `command` argument array. A remote server uses `type: "remote"` and a `url`. The Factory I/O package controls its read-only surface in the MCP server. [MCP servers](https://opencode.ai/docs/mcp-servers/)
+Use `mcp.servers.<id>` in `opencode.json` for MCP. Set `disabled: true` to keep a server disconnected. Generated servers default to `disabled: false`. A local server uses `type: "local"` and a `command` argument array. A remote server uses `type: "remote"` and a `url`. The Factory I/O package controls its read-only surface in the MCP server. [MCP servers](https://opencode.ai/docs/mcp-servers/)
 
 Project-local commands and agents use `.opencode/commands/` and `.opencode/agents/` when the project needs them. [Commands](https://opencode.ai/docs/commands/) · [Agents](https://opencode.ai/docs/agents/)
+
+### Migrating existing projects
+
+Back up the config before following the [OpenCode v2 migration guide](https://opencode.ai/docs/migrate-v1). Move each direct `mcp.<id>` entry under `mcp.servers`, invert `enabled` to `disabled`, and convert the `permission` map to ordered `permissions` rules. Preserve deny rules and review conflicts before enabling a server. Check the result with `opencode debug config` and `opencode mcp list`. If the first query returns an empty list during startup, retry after the background service has initialized.
+
+Plugin Agent accepts legacy MCP source entries for import. Sync stops before patching a legacy target, including an existing `.opencode/opencode.json`. For v2 targets the adapter merges only the selected server keys. It leaves project permissions, sibling servers and unrelated settings under user control.
 
 ## SDK plugins
 

@@ -107,23 +107,45 @@ def _validate_opencode_config(root: Path, cfg_path: Path, findings: list[dict[st
     if "plugin" in cfg and "plugins" not in cfg:
         _add(findings, "warning", rel, "Singular 'plugin' key is legacy v1; OpenCode v2 uses plural 'plugins'.")
 
-    perm = cfg.get("permission")
-    read_perm = perm.get("read") if isinstance(perm, dict) else None
-    has_env_deny = isinstance(read_perm, dict) and any("env" in k and v == "deny" for k, v in read_perm.items())
-    rules = cfg.get("permissions")
-    if isinstance(rules, list):
-        has_env_deny = has_env_deny or any(
-            isinstance(rule, dict) and rule.get("action") == "read"
-            and rule.get("effect") == "deny" and "env" in str(rule.get("resource", ""))
-            for rule in rules
-        )
+    if "permission" in cfg:
+        _add(findings, "warning", rel, "Legacy 'permission' map. Migrate to ordered v2 'permissions' rules.")
+    rules = cfg.get("permissions", [])
+    if not isinstance(rules, list):
+        _add(findings, "error", rel, "permissions must be an array.")
+        rules = []
+    has_env_deny = False
+    for rule in rules:
+        if (not isinstance(rule, dict) or not isinstance(rule.get("action"), str)
+                or not isinstance(rule.get("resource"), str) or rule.get("effect") not in ("deny", "allow", "ask")):
+            _add(findings, "error", rel, "Each permissions rule requires action, resource and a valid effect.")
+        elif rule["action"] in ("read", "*") and rule["resource"] in ("*.env*", "*"):
+            has_env_deny = rule["effect"] == "deny"
     if not has_env_deny:
-        _add(
-            findings,
-            "warning",
-            rel,
-            "permission.read does not explicitly deny '*.env*'; headless runs may hang on built-in 'ask' defaults.",
-        )
+        _add(findings, "warning", rel, "permissions does not explicitly deny reading '*.env*'.")
+
+    mcp = cfg.get("mcp", {})
+    if not isinstance(mcp, dict) or not isinstance(mcp.get("servers", {}), dict):
+        _add(findings, "error", rel, "mcp and mcp.servers must be objects.")
+        return
+    for key in mcp.keys() - {"servers", "timeout"}:
+        _add(findings, "warning", rel, f"Unexpected mcp.{key}. Put servers under mcp.servers.<id>.")
+    for name, server in mcp.get("servers", {}).items():
+        label = f"mcp.servers.{name}"
+        if not isinstance(server, dict):
+            _add(findings, "error", rel, f"{label} must be an object.")
+            continue
+        if "enabled" in server or not isinstance(server.get("disabled", False), bool):
+            _add(findings, "error", rel, f"{label} must use boolean disabled instead of enabled.")
+        if server.get("type") == "local":
+            command = server.get("command")
+            if (not isinstance(command, list) or not command or not all(isinstance(v, str) for v in command)
+                    or not command[0].strip()):
+                _add(findings, "error", rel, f"{label} requires a command array with an executable.")
+        elif server.get("type") == "remote":
+            if not isinstance(server.get("url"), str) or not server["url"].strip():
+                _add(findings, "error", rel, f"{label} requires a URL.")
+        else:
+            _add(findings, "error", rel, f"{label} requires type local or remote.")
 
 
 def _validate_dot_opencode(root: Path, dot_dir: Path, findings: list[dict[str, str]]) -> dict[str, int]:
@@ -199,8 +221,9 @@ def validate_plugin(target_dir: str | Path, *, strict: bool = True) -> dict[str,
 
     if pkg_path.is_file():
         _validate_package_plugin(root, pkg_path, findings)
-    if cfg_path.is_file():
-        _validate_opencode_config(root, cfg_path, findings)
+    for config in (cfg_path, dot_dir / "opencode.json"):
+        if config.is_file():
+            _validate_opencode_config(root, config, findings)
     dot_counts = _validate_dot_opencode(root, dot_dir, findings) if dot_dir.is_dir() else {}
 
     has_errors = any(f["severity"] == "error" for f in findings)

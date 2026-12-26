@@ -622,7 +622,7 @@ mod tests {
         );
         write_file(
             &primary.join(".opencode/opencode.json"),
-            r#"{"mcp":{"oc":{"type":"local","command":["npx"]}}}"#,
+            r#"{"mcp":{"servers":{"oc":{"type":"local","command":["npx"],"disabled":false}}}}"#,
         );
 
         // Antigravity managed team + native skill with scripts + local overlay rule + nested rule + cursor mdc
@@ -715,7 +715,7 @@ mod tests {
         let mut prim_overlay = BTreeMap::new();
         prim_overlay.insert(".agents/rules/local-rule.md".into(), "ovhash".into());
         prim_overlay.insert(
-            encode_overlay_config_key(".opencode/opencode.json", "/mcp/oc"),
+            encode_overlay_config_key(".opencode/opencode.json", "/mcp/servers/oc"),
             "ochash".into(),
         );
         overlay_map.insert(

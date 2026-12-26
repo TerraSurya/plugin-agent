@@ -32,7 +32,7 @@ pub(crate) fn build_standard_stdio_mcp_value(
 }
 
 /// Builds an OpenCode local MCP configuration JSON value (`type: "local"`,
-/// `command: [...]`, optional `environment`, `enabled: true`).
+/// `command: [...]`, optional `environment`, `disabled: false`).
 pub(crate) fn build_opencode_local_mcp_value(
     command: &str,
     args: &[String],
@@ -52,60 +52,81 @@ pub(crate) fn build_opencode_local_mcp_value(
             serde_json::Value::Object(env_map.clone()),
         );
     }
-    obj.insert("enabled".to_string(), serde_json::json!(true));
+    obj.insert("disabled".to_string(), serde_json::json!(false));
     serde_json::Value::Object(obj)
 }
 
 /// Translates between Standard MCP (`command` string + `args` + `env`) and
-/// OpenCode MCP (`type: "local"|"remote"`, `command` array, `environment`, `enabled`).
+/// OpenCode MCP (`type: "local"|"remote"`, `command` array, `environment`, `disabled`).
 pub(crate) fn translate_mcp_server_for_target(
     target: PlatformTarget,
     val: &serde_json::Value,
     comp_id: &str,
 ) -> AdapterResult<serde_json::Value> {
-    let Some(obj) = val.as_object() else {
-        return Ok(val.clone());
+    let invalid = |reason: &str| AdapterError::Unavailable {
+        id: comp_id.to_string(),
+        reason: reason.to_string(),
     };
+    let obj = val
+        .as_object()
+        .ok_or_else(|| invalid("MCP server must be an object"))?;
 
     if target == PlatformTarget::OpenCode {
-        // Already OpenCode format? Preserve and default `enabled: true`.
-        if obj.get("command").is_some_and(|c| c.is_array())
-            || matches!(
-                obj.get("type").and_then(|t| t.as_str()),
-                Some("local" | "remote")
-            )
-        {
-            let mut out = obj.clone();
-            out.entry("enabled".to_string())
-                .or_insert_with(|| serde_json::json!(true));
-            return Ok(serde_json::Value::Object(out));
-        }
-        // Standard stdio -> OpenCode local
-        if let Some(cmd) = obj.get("command").and_then(|c| c.as_str()) {
+        // Accept v1 sources, but never silently reactivate a disabled server.
+        let disabled = match (obj.get("disabled"), obj.get("enabled")) {
+            (None, None) => false,
+            (Some(serde_json::Value::Bool(value)), None) => *value,
+            (None, Some(serde_json::Value::Bool(value))) => !value,
+            _ => return Err(invalid("Use a single boolean disabled or enabled flag")),
+        };
+        let mut out = if let Some(command) = obj.get("command").and_then(|v| v.as_str()) {
+            if command.trim().is_empty() {
+                return Err(invalid("OpenCode command must not be empty"));
+            }
             let args: Vec<String> = obj
                 .get("args")
-                .and_then(|a| a.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect()
-                })
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| invalid("MCP args must be an array of strings"))?
                 .unwrap_or_default();
-            let env = obj.get("env").and_then(|e| e.as_object());
-            return Ok(build_opencode_local_mcp_value(cmd, &args, env));
-        }
-        // Standard remote -> OpenCode remote
-        if let Some(url) = obj.get("url").and_then(|u| u.as_str()) {
-            let mut out = serde_json::Map::new();
-            out.insert("type".to_string(), serde_json::json!("remote"));
-            out.insert("url".to_string(), serde_json::json!(url));
-            if let Some(headers) = obj.get("headers") {
-                out.insert("headers".to_string(), headers.clone());
+            let env = obj.get("env").and_then(|v| v.as_object());
+            build_opencode_local_mcp_value(command, &args, env)
+        } else if let Some(command) = obj.get("command").and_then(|v| v.as_array()) {
+            if command
+                .first()
+                .and_then(|v| v.as_str())
+                .is_none_or(|s| s.trim().is_empty())
+                || !command.iter().all(serde_json::Value::is_string)
+            {
+                return Err(invalid(
+                    "OpenCode command must be a non-empty array of strings",
+                ));
             }
-            out.insert("enabled".to_string(), serde_json::json!(true));
-            return Ok(serde_json::Value::Object(out));
+            let mut local = val.clone();
+            local["type"] = serde_json::json!("local");
+            local
+        } else if let Some(url) = obj.get("url").and_then(|v| v.as_str()) {
+            if url.trim().is_empty() {
+                return Err(invalid("OpenCode URL must not be empty"));
+            }
+            let mut remote = if obj.get("type").and_then(|v| v.as_str()) == Some("remote") {
+                val.clone()
+            } else {
+                serde_json::json!({"type":"remote","url":url})
+            };
+            if let Some(headers) = obj.get("headers") {
+                remote["headers"] = headers.clone();
+            }
+            remote
+        } else {
+            return Err(invalid("OpenCode server requires a command or URL"));
+        };
+        if let Some(map) = out.as_object_mut() {
+            map.remove("enabled");
         }
-        return Ok(val.clone());
+        out["disabled"] = serde_json::json!(disabled);
+        return Ok(out);
     }
 
     // OpenCode -> Standard translation when targeting non-OpenCode platforms.
@@ -427,10 +448,11 @@ fn collect_mcp_patches(
         });
     }
 
-    let servers: Vec<(String, serde_json::Value)> = if let Some(container) =
-        ["mcpServers", "mcp", "mcp_servers"]
-            .iter()
-            .find_map(|key| root_map.get(*key))
+    let servers: Vec<(String, serde_json::Value)> = if let Some(container) = root_map
+        .get("mcpServers")
+        .or_else(|| parsed.pointer("/mcp/servers"))
+        .or_else(|| root_map.get("mcp"))
+        .or_else(|| root_map.get("mcp_servers"))
     {
         let map = container
             .as_object()

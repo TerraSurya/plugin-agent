@@ -645,6 +645,29 @@ impl ConfigDocument {
     }
 }
 
+fn has_legacy_opencode_config(root: &serde_json::Value) -> bool {
+    if root.get("permission").is_some() {
+        return true;
+    }
+    let Some(mcp) = root.get("mcp").and_then(|value| value.as_object()) else {
+        return false;
+    };
+    mcp.iter().any(|(key, value)| match key.as_str() {
+        // A v1 server could itself be named "servers" or "timeout".
+        "servers" => value.as_object().is_none_or(|servers| {
+            servers
+                .values()
+                .any(|server| !server.is_object() || server.get("enabled").is_some())
+        }),
+        "timeout" => value.as_object().is_none_or(|timeouts| {
+            timeouts
+                .keys()
+                .any(|k| !matches!(k.as_str(), "startup" | "catalog" | "execution"))
+        }),
+        _ => true,
+    })
+}
+
 /// Plans or applies key-level merges and unmerges for a single JSON/TOML config file.
 ///
 /// Conflict safety rules:
@@ -731,6 +754,23 @@ pub fn merge_config_file(
     } else {
         ConfigDocument::empty(format)
     };
+
+    // A v1 entry and a v2 entry can refer to the same server despite having
+    // different ownership keys. Check the parsed target before any prune or write.
+    if full_path
+        .file_name()
+        .is_some_and(|name| name == "opencode.json")
+        && desired_map
+            .keys()
+            .any(|key| key.starts_with("/mcp/servers/"))
+        && let ConfigDocument::Json(root) = &doc
+        && has_legacy_opencode_config(root)
+    {
+        return Err(CoreError::ConfigMerge {
+            path: full_path,
+            message: "Legacy OpenCode configuration detected. Migrate permission and direct MCP entries to v2 before syncing.".into(),
+        });
+    }
 
     // Snapshot original disk document so overlapping ancestor/descendant keys evaluate
     // against the true pre-mutation state rather than earlier loop iterations.
@@ -924,6 +964,48 @@ mod tests {
             format,
             patches,
         }
+    }
+
+    #[test]
+    fn opencode_v2_sync_preserves_legacy_targets_and_v2_siblings() {
+        let root = temp_dir("opencode-v2");
+        let rel = "opencode.json";
+        let file = root.join(rel);
+        let patch = make_patch(
+            "demo",
+            rel,
+            ConfigFormat::Json,
+            vec![ConfigKeyPatch {
+                key_path: "/mcp/servers/demo".into(),
+                serialized_value: r#"{"type":"local","command":["pa"],"disabled":false}"#.into(),
+            }],
+        );
+        for legacy in [
+            r#"{"permission":{"read":"deny"}}"#,
+            r#"{"mcp":{"demo":{"command":["pa"],"enabled":false}}}"#,
+            r#"{"mcp":{"servers":{"type":"local","command":["old"]}}}"#,
+        ] {
+            fs::write(&file, legacy).unwrap();
+            for dry_run in [true, false] {
+                let err =
+                    merge_config_file(&root, rel, ConfigFormat::Json, &[], &[&patch], dry_run)
+                        .unwrap_err();
+                assert!(err.to_string().contains("Legacy OpenCode"));
+                assert_eq!(fs::read_to_string(&file).unwrap(), legacy);
+            }
+        }
+        let original = serde_json::json!({"permissions":[],"mcp":{"timeout":{"catalog":1500},"servers":{"other":{"disabled":true}}}});
+        fs::write(&file, original.to_string()).unwrap();
+        merge_config_file(&root, rel, ConfigFormat::Json, &[], &[&patch], false).unwrap();
+        let mut result: serde_json::Value =
+            serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(result["mcp"]["servers"]["demo"]["disabled"], false);
+        result["mcp"]["servers"]
+            .as_object_mut()
+            .unwrap()
+            .remove("demo");
+        assert_eq!(result, original);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

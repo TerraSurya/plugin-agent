@@ -288,7 +288,15 @@ pub(crate) fn file_has_non_empty_mcp_json(path: &Path) -> bool {
     let Some(obj) = val.as_object() else {
         return false;
     };
-    if ["mcpServers", "mcp", "mcp_servers"]
+    if let Some(mcp) = obj.get("mcp").and_then(|value| value.as_object())
+        && (mcp.get("servers").is_some_and(json_value_non_empty_mcp)
+            || mcp
+                .keys()
+                .any(|key| !matches!(key.as_str(), "servers" | "timeout")))
+    {
+        return true;
+    }
+    if ["mcpServers", "mcp_servers"]
         .iter()
         .any(|k| obj.get(*k).is_some_and(json_value_non_empty_mcp))
     {
@@ -449,7 +457,11 @@ mod tests {
 
         // OpenCode prefers .opencode/opencode.json over root opencode.json.
         let oc_dir = root.join("opencode");
-        write_file(&oc_dir.join("opencode.json"), r#"{"name":"root-name"}"#);
+        write_file(
+            &oc_dir.join("opencode.json"),
+            r#"{"name":"root-name","mcp":{"timeout":{"startup":2000},"servers":{}}}"#,
+        );
+        assert!(!sniff_plugin_dir(&oc_dir).unwrap().has_mcp);
         write_file(
             &oc_dir.join(".opencode/opencode.json"),
             r#"{"name":"nested-name","mcp":{"gh":{"type":"local","command":["npx"]}}}"#,

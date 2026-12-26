@@ -812,7 +812,7 @@ mod tests {
         .expect("opencode patch")
         .expect("some patch");
         assert_eq!(opencode_patch.target_rel_path, "opencode.json");
-        assert_eq!(opencode_patch.patches[0].key_path, "/mcp/context7");
+        assert_eq!(opencode_patch.patches[0].key_path, "/mcp/servers/context7");
         let oc_val: serde_json::Value =
             serde_json::from_str(&opencode_patch.patches[0].serialized_value).unwrap();
         assert_eq!(oc_val["type"], "local");
@@ -821,7 +821,40 @@ mod tests {
             serde_json::json!(["npx", "-y", "@upstash/context7-mcp"])
         );
         assert_eq!(oc_val["environment"], serde_json::json!({"KEY": "val"}));
-        assert_eq!(oc_val["enabled"], true);
+        assert_eq!(oc_val["disabled"], false);
+        assert!(oc_val.get("enabled").is_none());
+
+        for (source, expected) in [
+            (
+                r#"{"mcp":{"context7":{"type":"remote","url":"https://example.org","enabled":false}}}"#,
+                true,
+            ),
+            (
+                r#"{"mcp":{"timeout":{"catalog":1000},"servers":{"context7":{"type":"remote","url":"https://example.org","disabled":true}}}}"#,
+                true,
+            ),
+            (r#"{"url":"https://example.org"}"#, false),
+        ] {
+            let file = work.join("remote.json");
+            write_file(&file, source);
+            let patch = collect_component_config_patch(
+                adapter_for(PlatformTarget::OpenCode).as_ref(),
+                &target_root,
+                &comp,
+                &file,
+                InjectionMode::TeamCommitted,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(patch.patches.len(), 1);
+            assert_eq!(patch.patches[0].key_path, "/mcp/servers/context7");
+            let value: serde_json::Value =
+                serde_json::from_str(&patch.patches[0].serialized_value).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({"type":"remote","url":"https://example.org","disabled":expected})
+            );
+        }
 
         // OpenCode -> Standard reverse translation
         let oc_mcp_json = work.join("mcp/oc-srv.json");
@@ -1040,14 +1073,14 @@ env = { KEY = "val" }
                 &target_root,
                 "opencode.json",
                 ConfigFormat::Json,
-                "/mcp/plugin-agent-gateway",
+                "/mcp/servers/plugin-agent-gateway",
             ),
             (
                 PlatformTarget::OpenCode,
                 &nested_opencode_root,
                 ".opencode/opencode.json",
                 ConfigFormat::Json,
-                "/mcp/plugin-agent-gateway",
+                "/mcp/servers/plugin-agent-gateway",
             ),
             (
                 PlatformTarget::Cursor,
