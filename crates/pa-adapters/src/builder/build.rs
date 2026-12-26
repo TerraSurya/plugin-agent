@@ -139,6 +139,17 @@ pub fn build_all(root: &Path, output: &Path, replace: bool) -> Result<Value> {
     Ok(json!({"ok":true,"packages":outputs}))
 }
 pub fn check(root: &Path, name: &str, id: &str, native: bool, timeout: Duration) -> Result<Value> {
+    check_with_policy(root, name, id, native, false, timeout)
+}
+
+pub fn check_with_policy(
+    root: &Path,
+    name: &str,
+    id: &str,
+    native: bool,
+    strict: bool,
+    timeout: Duration,
+) -> Result<Value> {
     let profile = spec(id)?;
     let temp = tempfile::tempdir()?;
     let package = match name {
@@ -165,6 +176,44 @@ pub fn check(root: &Path, name: &str, id: &str, native: bool, timeout: Duration)
         }
     }
     checks.push(json!({"tool":"builtin","ok":true}));
+    if strict {
+        use std::collections::BTreeSet;
+        let (_, source) = contract::load(root, name)?;
+        let license = contract::audit_policy(&source)?;
+        let mut declared = BTreeSet::new();
+        for component in array(&source["components"])? {
+            if component["kind"] == "skill"
+                && array(&component["platforms"])?
+                    .iter()
+                    .any(|value| value == id || value == &profile["target"]["id"])
+            {
+                declared.insert(text(&component["id"])?.to_owned());
+            }
+        }
+        let folder = package.join(text(&layout["skills_dir"])?);
+        let mut emitted = BTreeSet::new();
+        if folder.try_exists()? {
+            for entry in fs::read_dir(folder)? {
+                let entry = entry?;
+                if entry.path().join("SKILL.md").is_file() {
+                    emitted.insert(
+                        entry
+                            .file_name()
+                            .into_string()
+                            .map_err(|_| "non-UTF8 skill")?,
+                    );
+                }
+            }
+        }
+        if emitted != declared {
+            return Err(format!(
+                "declared and emitted skills differ for {id}: {:?}",
+                declared.symmetric_difference(&emitted).collect::<Vec<_>>()
+            )
+            .into());
+        }
+        checks.push(json!({"tool":"strict","license":license,"skills":emitted.len(),"ok":true}));
+    }
     if native && profile.get("native_validator").is_some() {
         checks.extend(audit::validate(root, id, &package, true, timeout)?);
     }

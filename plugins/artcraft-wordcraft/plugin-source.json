@@ -3,6 +3,13 @@
   "displayName": "PA - ArtCraft - WordCraft",
   "version": "0.1.0",
   "description": "Create, edit, inspect, and render DOCX documents with WordCraft.",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity"],
+  "components": [
+    {"id": "artcraft-wordcraft", "kind": "skill", "path": "skills/artcraft-wordcraft/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "wordcraft-document-craft", "kind": "skill", "path": "skills/wordcraft-document-craft/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "wordcraft-review-and-redline", "kind": "skill", "path": "skills/wordcraft-review-and-redline/SKILL.md", "platforms": ["antigravity"], "riskTier": 0}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

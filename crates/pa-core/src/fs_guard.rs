@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -118,6 +118,34 @@ pub fn validate_relative_path(root: &Path, rel_path: &str) -> CoreResult<PathBuf
     }
 
     Ok(cursor)
+}
+
+/// Maximum size for `SKILL.md` files loaded into memory by the gateway and sync preview (1 MiB).
+pub const MAX_SKILL_BYTES: u64 = 1_048_576;
+
+/// Read UTF-8 from a regular file, limiting bytes even if the file grows.
+pub fn read_regular_file_utf8_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("stat failed: {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("path must be a regular non-symlink file".to_string());
+    }
+    let file = fs::File::open(path).map_err(|e| format!("open failed: {e}"))?;
+    if !file
+        .metadata()
+        .map_err(|e| format!("metadata failed: {e}"))?
+        .is_file()
+    {
+        return Err("path is not a regular file".to_string());
+    }
+    let mut buf = Vec::new();
+    let limit = max_bytes.saturating_add(1);
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read failed: {e}"))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!("file exceeds {max_bytes} byte limit"));
+    }
+    String::from_utf8(buf).map_err(|_| "file is not valid UTF-8 text".to_string())
 }
 
 /// Iteratively collects all regular files beneath `root`, refusing to follow

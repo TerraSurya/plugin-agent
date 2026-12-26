@@ -4,6 +4,11 @@
   "version": "1.0.0",
   "description": "Run Python on Google Colab, retrieve job results, and manage the runtimes used for the job.",
   "author": "Plugin Agent Team",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code"],
+  "components": [
+    {"id": "colab", "kind": "skill", "path": "skills/colab/SKILL.md", "platforms": ["antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code"], "riskTier": 0}
+  ],
   "targets": {
     "antigravity": {
       "variant": "cli",

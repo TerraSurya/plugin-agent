@@ -152,9 +152,10 @@ class RustAuthor(unittest.TestCase):
                     command = [entry["command"], *entry["args"]]
                 self.assertEqual(command, ["pa", "mcp-author"])
                 calls = [
-                    ("init", {"plugin": "demo", "targets": [target], "output_dir": "."}),
+                    ("init", {"plugin": "demo", "targets": [target], "standalone": True, "license": "MIT"}),
                     ("validate_contract", {"target": "./demo"}),
-                    ("check", {"plugin": "./demo", "target": target}),
+                    ("check", {"plugin": "./demo", "target": target, "strict": True}),
+                    ("get_architecture_guide", {}),
                     ("build", {"plugin": "./demo", "target": target}),
                     ("audit_platform_builder", {}),
                 ]
@@ -169,7 +170,8 @@ class RustAuthor(unittest.TestCase):
                 )
                 frames = [json.loads(line)["result"] for line in result.stdout.splitlines()]
                 self.assertEqual(frames[0]["protocolVersion"], "2025-03-26")
-                self.assertEqual([f["isError"] for f in frames[1:]], [False] * 4 + [True], frames)
+                self.assertEqual([f["isError"] for f in frames[1:]], [False] * 5 + [True], frames)
+                self.assertIn("audit-builders", frames[4]["structuredContent"]["guide"])
                 self.assertTrue((profile / "dist/plugins" / target / "demo/.plugin-build.json").exists())
 
     def test_native_check_timeout_and_audit_inventory(self):

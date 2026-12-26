@@ -3,6 +3,13 @@
   "displayName": "PA - ArtCraft - PDFCraft",
   "version": "0.1.0",
   "description": "Inspect, edit, combine, extract, and render PDF documents with PDFCraft.",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity"],
+  "components": [
+    {"id": "artcraft-pdfcraft", "kind": "skill", "path": "skills/artcraft-pdfcraft/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "pdfcraft-forms-ocr-and-batch", "kind": "skill", "path": "skills/pdfcraft-forms-ocr-and-batch/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "pdfcraft-redaction-and-compliance", "kind": "skill", "path": "skills/pdfcraft-redaction-and-compliance/SKILL.md", "platforms": ["antigravity"], "riskTier": 0}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

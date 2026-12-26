@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Debug, Subcommand)]
 pub enum AuthorCommand {
-    /// Create a canonical source or a standalone source under --output-dir.
+    /// Create a canonical source or use --standalone for a project in the current directory.
     Init(Box<Create>),
     /// Add a new package profile without replacing existing targets.
     AddTarget {
@@ -45,6 +45,9 @@ pub enum AuthorCommand {
         target: String,
         #[arg(long)]
         native: bool,
+        /// Require a declared license, minimum risk tiers and exact skill inventory.
+        #[arg(long)]
+        strict: bool,
         #[arg(long, default_value_t = 60)]
         timeout: u64,
     },
@@ -113,6 +116,10 @@ pub struct Create {
     targets: Vec<String>,
     #[arg(long)]
     output_dir: Option<PathBuf>,
+    /// Create ./<plugin> instead of ./plugins/<plugin>.
+    #[arg(long, conflicts_with = "output_dir")]
+    #[serde(default)]
+    standalone: bool,
     #[arg(long)]
     app_name: Option<String>,
     #[arg(long)]
@@ -150,6 +157,9 @@ fn parse_upstream(s: &str) -> std::result::Result<Value, String> {
 }
 impl Create {
     pub(super) fn execute(self, root: &Path) -> Result<Value> {
+        if self.standalone && self.output_dir.is_some() {
+            return Err("choose either standalone or output_dir".into());
+        }
         let mut upstream = json!({});
         for (key, value) in [
             ("provider", self.upstream_provider),
@@ -188,7 +198,9 @@ impl Create {
                 targets: self.targets,
                 app: self.app_name,
                 display: self.display_name,
-                output: self.output_dir,
+                output: self
+                    .output_dir
+                    .or_else(|| self.standalone.then(|| PathBuf::from("."))),
                 license: self.license,
                 lang: self.lang,
                 component_languages: [self.cli_lang, self.hook_lang, self.mcp_lang],
@@ -240,8 +252,16 @@ pub fn run(command: AuthorCommand, json_mode: bool) -> Result<ExitCode> {
             plugin,
             target,
             native,
+            strict,
             timeout,
-        } => builder::check(root, &plugin, &target, native, Duration::from_secs(timeout))?,
+        } => builder::check_with_policy(
+            root,
+            &plugin,
+            &target,
+            native,
+            strict,
+            Duration::from_secs(timeout),
+        )?,
         AuthorCommand::AuditBuilders {
             platform,
             strict,

@@ -635,6 +635,40 @@ impl Cockpit {
             effective_comp.id = effective_slug.clone();
             let full_src = src_root.join(&comp.relative_path);
             if use_gateway && comp.kind == ComponentKind::Skill {
+                // A gateway-only project must never silently drop a native skill or copy it.
+                let delivery = pa_core::validate_relative_path(
+                    src_root,
+                    comp.relative_path.to_str().unwrap_or_default(),
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|path| {
+                    let file = if path.is_dir() {
+                        path.join("SKILL.md")
+                    } else {
+                        path
+                    };
+                    pa_core::fs_guard::read_regular_file_utf8_bounded(
+                        &file,
+                        pa_core::fs_guard::MAX_SKILL_BYTES,
+                    )
+                });
+                match delivery {
+                    Ok(body) if pa_core::frontmatter::is_native_only(&body) => {
+                        self.set_status(
+                            format!("Skill '{}' requires native delivery. Use Managed Copy or deselect it before gateway sync.", comp.id),
+                            true,
+                        );
+                        return;
+                    }
+                    Err(err) => {
+                        self.set_status(
+                            format!("Cannot check delivery for '{}': {err}", comp.id),
+                            true,
+                        );
+                        return;
+                    }
+                    Ok(_) => {}
+                }
                 let abs_root = if src_root.is_absolute() {
                     src_root.to_path_buf()
                 } else {

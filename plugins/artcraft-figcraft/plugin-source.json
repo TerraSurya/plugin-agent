@@ -3,6 +3,12 @@
   "displayName": "PA - ArtCraft - FigCraft",
   "version": "0.1.0",
   "description": "Design, inspect, audit, prototype, and hand off .figcraft and .fig interface files with FigCraft.",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity", "codex-local", "chatgpt-web"],
+  "components": [
+    {"id": "artcraft-figcraft", "kind": "skill", "path": "skills/artcraft-figcraft/SKILL.md", "platforms": ["antigravity", "codex-local", "chatgpt-web"], "riskTier": 0},
+    {"id": "artcraft-figcraft-mcp", "kind": "mcp-server", "path": "variants/codex-local/files/scripts/run-figcraft-codex.sh", "platforms": ["codex-local"], "riskTier": 2}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

@@ -4,6 +4,20 @@
   "version": "1.0.0",
   "description": "Inspect local OpenPLC projects and verify Factory I/O simulations.",
   "author": "Plugin Agent Team",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity", "codex-local", "opencode", "claude-code"],
+  "components": [
+    {"id": "openplc-factoryio", "kind": "skill", "path": "skills/openplc-factoryio/SKILL.md", "platforms": ["codex-local", "opencode", "claude-code"], "riskTier": 0},
+    {"id": "factory-io", "kind": "skill", "path": "variants/antigravity/skills/factory-io/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "industrial-design", "kind": "skill", "path": "variants/antigravity/skills/industrial-design/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "openplc-editor", "kind": "skill", "path": "variants/antigravity/skills/openplc-editor/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "openplc-runtime", "kind": "skill", "path": "variants/antigravity/skills/openplc-runtime/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "scene-layout-and-safety", "kind": "skill", "path": "variants/antigravity/skills/scene-layout-and-safety/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "openplc-factoryio-mcp", "kind": "mcp-server", "path": "files/scripts/simulator-mcp.py", "platforms": ["antigravity", "codex-local", "opencode", "claude-code"], "riskTier": 2},
+    {"id": "capture-simulator-window", "kind": "cli", "path": "files/scripts/capture-simulator-window.sh", "platforms": ["antigravity", "codex-local", "opencode", "claude-code"], "riskTier": 1},
+    {"id": "check-stack", "kind": "cli", "path": "variants/antigravity/files/scripts/check-stack.sh", "platforms": ["antigravity"], "riskTier": 1},
+    {"id": "openplc-rules", "kind": "rule", "path": "variants/antigravity/files/rules/AGENTS.md", "platforms": ["antigravity"], "riskTier": 0}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

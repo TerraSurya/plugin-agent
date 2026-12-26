@@ -1,7 +1,7 @@
 //! Check the selected source and bind readiness to its reviewed contents.
 use super::*;
-use crate::{builder, languages, parse_risk_tier};
-use pa_core::{RiskTier, sha256_hex};
+use crate::{builder, languages};
+use pa_core::sha256_hex;
 use regex::bytes::Regex;
 use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
@@ -88,57 +88,13 @@ pub(super) fn fingerprint(root: &Path, plugin: Option<&str>) -> Result<String> {
     Ok(sha256_hex(&serde_json::to_vec(&files)?))
 }
 
-fn audit(manifest: &Value) -> Result<&str> {
-    let license = manifest["license"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && !matches!(
-                    s.to_ascii_uppercase().as_str(),
-                    "TODO" | "UNKNOWN" | "NOASSERTION"
-                )
-        })
-        .ok_or("declare the plugin license before review")?;
-    let components = manifest["components"]
-        .as_array()
-        .ok_or("missing components")?;
-    for c in components {
-        let minimum = match c["kind"].as_str() {
-            Some("mcp-server") => RiskTier::Tier2Runtime,
-            Some("cli" | "command" | "hook") => RiskTier::Tier1Executable,
-            _ => RiskTier::Tier0Declarative,
-        };
-        if parse_risk_tier(&c["riskTier"]).unwrap_or_default() < minimum {
-            return Err("component riskTier missing or below the required minimum".into());
-        }
-    }
-    for u in manifest
-        .get("upstream")
-        .into_iter()
-        .chain(manifest["upstreams"].as_array().into_iter().flatten())
-        .chain(
-            components
-                .iter()
-                .filter_map(|c| c.get("upstream").filter(|v| v.is_object())),
-        )
-    {
-        let tier =
-            parse_risk_tier(&u["riskTier"]).ok_or("declare upstream riskTier before review")?;
-        if matches!(u["provider"].as_str(), Some("go" | "java")) && tier < RiskTier::Tier2Runtime {
-            return Err("Go and Java runtime dependencies require riskTier 2".into());
-        }
-    }
-    Ok(license)
-}
-
 pub(super) fn run(root: &Path, plugin: Option<&str>) -> Result<(String, Value)> {
     let id = reference(root, plugin)?;
     let before = fingerprint(root, plugin)?;
     builder::validate_contract(root, Some(&id))?;
     let path = builder::descriptor(root, &id)?;
     let manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    let license = audit(&manifest)?;
+    let license = builder::audit_policy(&manifest)?;
     let mut targets = vec![];
     for target in manifest["targets"]
         .as_object()

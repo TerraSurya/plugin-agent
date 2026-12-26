@@ -14,6 +14,25 @@ pub struct FrontmatterSplit<'a> {
     pub body_lines: Vec<&'a str>,
 }
 
+/// Recognize the operator's delivery marker without interpreting examples in the body.
+pub fn is_native_only(input: &str) -> bool {
+    let Ok(header) = split_frontmatter(input) else {
+        return false;
+    };
+    let mut metadata = false;
+    for line in header.frontmatter_lines {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        if !line.starts_with(char::is_whitespace) {
+            metadata = line.trim() == "metadata:";
+        } else if metadata && line.trim() == "pa-delivery: native" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Top-level scalars and lists parsed from YAML-subset frontmatter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedFrontmatter {

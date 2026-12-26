@@ -1,4 +1,6 @@
 use super::*;
+use crate::parse_risk_tier;
+use pa_core::RiskTier;
 use std::collections::BTreeSet;
 
 fn platforms(v: &Value) -> Result<()> {
@@ -73,23 +75,6 @@ pub(super) fn validate(source: &Path, m: &Value) -> Result<()> {
         for u in array(us)? {
             upstream(u)?;
         }
-    }
-    // Existing profile-only packages predate the extended handoff format.
-    if m.get("components").is_none()
-        && m.get("supported_platforms").is_none()
-        && matches!(
-            name,
-            "artcraft-deckcraft"
-                | "artcraft-figcraft"
-                | "artcraft-gridcraft"
-                | "artcraft-pdfcraft"
-                | "artcraft-wordcraft"
-                | "colab"
-                | "github"
-                | "openplc-factoryio"
-        )
-    {
-        return Ok(());
     }
     platforms(&m["supported_platforms"])?;
     for target in targets.keys() {
@@ -238,4 +223,48 @@ pub fn catalog(root: &Path) -> Result<Value> {
         }
     }
     Ok(json!({"plugins":plugins,"platforms":platforms}))
+}
+
+pub(crate) fn audit_policy(manifest: &Value) -> Result<&str> {
+    let license = manifest["license"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && !matches!(
+                    s.to_ascii_uppercase().as_str(),
+                    "TODO" | "UNKNOWN" | "NOASSERTION"
+                )
+        })
+        .ok_or("declare the plugin license before review")?;
+    let components = manifest["components"]
+        .as_array()
+        .ok_or("missing components")?;
+    for c in components {
+        let minimum = match c["kind"].as_str() {
+            Some("mcp-server") => RiskTier::Tier2Runtime,
+            Some("cli" | "command" | "hook") => RiskTier::Tier1Executable,
+            _ => RiskTier::Tier0Declarative,
+        };
+        if parse_risk_tier(&c["riskTier"]).unwrap_or_default() < minimum {
+            return Err("component riskTier missing or below the required minimum".into());
+        }
+    }
+    for u in manifest
+        .get("upstream")
+        .into_iter()
+        .chain(manifest["upstreams"].as_array().into_iter().flatten())
+        .chain(
+            components
+                .iter()
+                .filter_map(|c| c.get("upstream").filter(|v| v.is_object())),
+        )
+    {
+        let tier =
+            parse_risk_tier(&u["riskTier"]).ok_or("declare upstream riskTier before review")?;
+        if matches!(u["provider"].as_str(), Some("go" | "java")) && tier < RiskTier::Tier2Runtime {
+            return Err("Go and Java runtime dependencies require riskTier 2".into());
+        }
+    }
+    Ok(license)
 }

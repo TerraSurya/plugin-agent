@@ -1,8 +1,3 @@
----
-name: manage-platforms
-description: Add new target platform profiles to existing plugins and inspect, maintain, or audit the four native platform builders.
----
-
 # Manage Target Platforms & Platform Builders
 
 Use this skill when adding a new target platform to an existing plugin or maintaining the native platform builders in `plugin-agent`.
@@ -25,7 +20,7 @@ Then:
 
 ```sh
 pa validate-contract <plugin-id-or-standalone-path>
-pa check <plugin-id> --target <target>
+pa check --strict <plugin-id> --target <target>
 pa build <plugin-id> --target <target>
 ```
 
@@ -45,3 +40,9 @@ Each native builder scaffolds its own applications into `<platform>/<plugin-name
 ```sh
 pa audit-builders --strict --json
 ```
+
+## Registry changes
+
+Read `spec/platforms/README.md` before adding an adapter. Use an existing spec with the same transport and fill every field required by `schema.json`. Distinguish the package ID from the runtime target ID. Check the manifest path and version, skill destination, local and remote MCP shapes, merge keys and capability flags. Avoid claiming support until the host has loaded the package.
+
+Run `pa spec validate <file>`, rebuild `pa`, then run `pa spec validate` and `pa spec list`. Exercise a fresh package and a project with existing settings. Preserve sibling config entries and disabled servers. Check that a second preview is clean. Add a regression test for each host-specific rule. Update the platform documentation and compatibility renderer if the format changes.

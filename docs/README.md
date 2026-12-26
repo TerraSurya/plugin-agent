@@ -7,6 +7,7 @@ Peta cepat dokumentasi di `docs/` agar manusia dan AI agent dapat langsung membe
 | Path | Isi |
 | --- | --- |
 | [Rust plugin authoring](../README.md) | Standalone authoring, MCP setup, package builds and native checks with `pa`. |
+| [Plugin DevKit](plugin-devkit.md) | Standalone walkthrough, executable recipes, strict checks and Cockpit sync. |
 | [Platform registry](../spec/platforms/README.md) | Embedded profiles, manifest versions and validation. |
 | [Language profiles and tracks](../spec/languages/README.md) | Starter modes, registry queries, review checks and rollback previews. |
 | [`cockpit-guide.md`](cockpit-guide.md) | User guide for `pa-cockpit`: 5-step workflow, `Team-Committed` vs `Local Overlay`, status badges (`Staged`/`Synced`/`Conflict`), context cost, Risk Tiers, shortcuts, and troubleshooting. |

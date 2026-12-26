@@ -543,7 +543,7 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(proc_standalone.returncode, 0, proc_standalone.stdout + proc_standalone.stderr)
 
     def test_plugin_agent_package_builds_all_targets_and_standalone_lifecycle(self):
-        # Verify canonical plugin-agent builds across all 5 targets with 4 lifecycle skills
+        # Verify canonical plugin-agent builds across all 5 targets with the full native operator set
         for target in ("antigravity", "codex-local", "opencode", "claude-code", "cursor"):
             with self.subTest(target=target):
                 package = build_plugin(REPO, "plugin-agent", target, self.root / "pa-out")
@@ -554,7 +554,7 @@ class BuilderTests(unittest.TestCase):
                     if target == "cursor"
                     else "skills"
                 )
-                for skill_id in ("plan-plugin", "create-plugin", "edit-plugin", "manage-platforms"):
+                for skill_id in ("plan-plugin", "create-plugin", "edit-plugin", "add-platform-spec", "track-review-revert", "optimize-tokens"):
                     self.assertTrue((package / skill_root / skill_id / "SKILL.md").is_file())
                 self.assertTrue((package / "scripts/mcp_server.py").is_file())
                 if target == "cursor":
@@ -668,7 +668,7 @@ class BuilderTests(unittest.TestCase):
         tool_names = {tool["name"] for tool in responses[0]["result"]["tools"]}
         self.assertTrue({"init", "add_target", "validate_contract", "build", "check"}.issubset(tool_names))
         self.assertFalse(responses[1]["result"]["isError"])
-        self.assertIn("manage-platforms", responses[1]["result"]["structuredContent"]["guide"].lower())
+        self.assertIn("audit-builders", responses[1]["result"]["structuredContent"]["guide"].lower())
 
     def test_homebrew_runner_multi_upstream_and_cursor_check(self):
         # CLI init with homebrew provider + brew runner
