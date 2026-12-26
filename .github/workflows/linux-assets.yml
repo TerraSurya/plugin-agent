@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/linux-assets.yml
       - .github/workflows/release.yml
+      - tools/check-core-packages.py
       - tools/package-release.sh
       - tools/verify-linux-release.sh
       - tools/linux-notices.py

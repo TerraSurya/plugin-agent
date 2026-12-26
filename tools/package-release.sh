@@ -10,11 +10,8 @@ fi
 
 staging=$1
 destination=$2
+python3 "$(dirname -- "$0")/check-core-packages.py" "$staging"
 targets=("$staging"/*/)
-if ((${#targets[@]} == 0)); then
-  echo 'No target packages to archive.' >&2
-  exit 1
-fi
 
 mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd)
