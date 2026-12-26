@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "pa",
     version,
-    about = "Plugin Agent CLI — skill inspection, token budget preview, and sync automation"
+    about = "Plugin Agent CLI — plugin authoring, validation, skill inspection and sync"
 )]
 struct Cli {
     /// Emit machine-readable JSON output.
@@ -27,6 +27,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    #[command(flatten)]
+    Author(commands::author::AuthorCommand),
     /// Print supported platform targets and their default project skill directories.
     Platforms,
     /// Scan a local directory (e.g. `plugins/`) for `SKILL.md` components.
@@ -221,6 +223,9 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     let json = cli.json;
     match cli.command {
+        Commands::Author(command) => {
+            commands::author::run(command, json).map_err(|err| err.to_string())
+        }
         Commands::Platforms => commands::inspect::platforms(json),
         Commands::Scan { root } => commands::inspect::scan(json, root),
         Commands::Budget { limit, files } => commands::inspect::budget(json, limit, files),

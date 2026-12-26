@@ -1,6 +1,7 @@
 //! Platform target adapters (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`)
 //! and upstream component source providers (`LocalPlugins`, `GitSource`, `EccUpstream`).
 
+pub mod builder;
 pub mod doctor;
 pub mod ecc;
 pub mod git;

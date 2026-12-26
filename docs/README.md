@@ -6,6 +6,8 @@ Peta cepat dokumentasi di `docs/` agar manusia dan AI agent dapat langsung membe
 
 | Path | Isi |
 | --- | --- |
+| [Rust plugin authoring](../README.md) | Standalone authoring, MCP setup, package builds and native checks with `pa`. |
+| [Platform registry](../spec/platforms/README.md) | Embedded profiles, manifest versions and validation. |
 | [`cockpit-guide.md`](cockpit-guide.md) | User guide for `pa-cockpit`: 5-step workflow, `Team-Committed` vs `Local Overlay`, status badges (`Staged`/`Synced`/`Conflict`), context cost, Risk Tiers, shortcuts, and troubleshooting. |
 | [`design/`](design/) | Single-file FigCraft Source of Truth (`plugin-agent.figcraft`), exported `tokens.json`, `figcraft.connect.json`, dan panduan `design/README.md`. |
 | [`releases.md`](releases.md) | Panduan artifact CI, GitHub Releases, dan rollback. |

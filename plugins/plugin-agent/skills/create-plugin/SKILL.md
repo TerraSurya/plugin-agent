@@ -13,7 +13,7 @@ Use the `init` MCP tool or CLI:
 
 **Inside the `plugin-agent` monorepo:**
 ```sh
-python3 tools/plugin_builder.py init <plugin-id> \
+pa init <plugin-id> \
   --app-name "<App Name>" \
   --display-name "<Plugin Name>" \
   --target antigravity --target codex-local --target opencode --target claude-code --target cursor \
@@ -22,7 +22,7 @@ python3 tools/plugin_builder.py init <plugin-id> \
 
 **Inside a standalone repository:**
 ```sh
-python3 tools/plugin_builder.py init <plugin-id> \
+pa init <plugin-id> \
   --output-dir /absolute/path/to/your-repo \
   --app-name "<App Name>" \
   --display-name "<Plugin Name>" \
@@ -34,7 +34,7 @@ For upstream-backed plugins (including **Augment & Wrap** wrappers), include `--
 
 Example wrapping a Homebrew CLI / MCP tool:
 ```sh
-python3 tools/plugin_builder.py init <plugin-id> \
+pa init <plugin-id> \
   --output-dir /absolute/path/to/your-repo \
   --app-name "<App Name>" \
   --display-name "<Plugin Name>" \
@@ -57,10 +57,10 @@ Populate the planned files (`skills/`, `rules/`, `agents/`, `commands/`, `hooks/
 ## 3. Validate & Build
 
 ```sh
-python3 tools/plugin_builder.py validate-contract <plugin-id-or-standalone-path>
-python3 tools/plugin_builder.py doctor <plugin-id-or-standalone-path>
-python3 tools/plugin_builder.py check <plugin-id> --target <target>
-python3 tools/plugin_builder.py build <plugin-id> --target <target>
+pa validate-contract <plugin-id-or-standalone-path>
+pa doctor <path-to-plugin>
+pa check <plugin-id> --target <target>
+pa build <plugin-id> --target <target>
 ```
 
 Once `validate-contract` passes, run `doctor` (or the `doctor` MCP tool / `pa doctor`) to verify required local runners (`npx`, `uvx`, `brew`, `cargo`) and env var presence (without exposing secret values). The plugin is then ready to be indexed and managed inside `pa-cockpit`.

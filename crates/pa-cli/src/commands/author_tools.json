@@ -1,0 +1,413 @@
+[
+  {
+    "name": "list_platform_builders",
+    "description": "List the four platform builders, their templates, and the app plugins in each workspace.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "audit_platform_builder",
+    "description": "Validate and run unit tests for one or all four platform builders. Requires --trusted-native in a trusted checkout.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string"
+        },
+        "strict": {
+          "type": "boolean"
+        },
+        "run_tests": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "get_architecture_guide",
+    "description": "Read the plugin authoring lifecycle and platform architecture guide.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "catalog",
+    "description": "List shared and native plugin packages and their target profiles.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "init",
+    "description": "Create a canonical plugin source (in monorepo plugins/ or a standalone output_dir) with the extended handoff contract.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "description": "Lowercase kebab-case plugin ID."
+        },
+        "app_name": {
+          "type": "string",
+          "description": "App or product family. Defaults to Plugin Agent."
+        },
+        "display_name": {
+          "type": "string",
+          "description": "Plugin label or full PA - App Name - Plugin Name."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "output_dir": {
+          "type": "string",
+          "description": "Optional parent directory for standalone repositories."
+        },
+        "license": {
+          "type": "string",
+          "description": "Optional SPDX license identifier or note."
+        },
+        "upstream_provider": {
+          "type": "string",
+          "enum": [
+            "git",
+            "local",
+            "npm",
+            "pypi",
+            "cargo",
+            "homebrew",
+            "release-asset",
+            "remote-http"
+          ]
+        },
+        "upstream_url": {
+          "type": "string"
+        },
+        "upstream_ref": {
+          "type": "string"
+        },
+        "upstream_mode": {
+          "type": "string",
+          "enum": [
+            "vendored",
+            "local-fetch-only",
+            "pinned-ref",
+            "detached",
+            "remote-mcp",
+            "package"
+          ]
+        },
+        "upstream_runner": {
+          "type": "string",
+          "enum": [
+            "npx",
+            "uvx",
+            "brew",
+            "cargo",
+            "pipx"
+          ]
+        },
+        "risk_tier": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "lang": {
+          "type": "string",
+          "enum": [
+            "sh",
+            "python",
+            "typescript",
+            "rust",
+            "go",
+            "java"
+          ]
+        },
+        "upstreams": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "targets"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "add_target",
+    "description": "Add a target platform profile to an existing plugin-source.json (monorepo ID or standalone path).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "description": "Canonical plugin source name or standalone path."
+        },
+        "target": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "validate_contract",
+    "description": "Validate the extended plugin-source.json handoff contract for one plugin ID, standalone path, or all plugins.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Plugin ID under plugins/ or path to plugin dir / plugin-source.json."
+        },
+        "all": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "sniff_plugin",
+    "description": "Read-only, symlink-safe format sniffer for an external plugin or marketplace.json directory.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Directory path to inspect."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "inspect_upstream",
+    "description": "Read-only metadata inspector for open Git catalogs and standard package registries (npm, pypi/uv, homebrew, cargo, remote-http).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "git",
+            "local",
+            "npm",
+            "pypi",
+            "cargo",
+            "homebrew",
+            "release-asset",
+            "remote-http"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "description": "Package identifier, Git URL, local path, or HTTPS MCP URL."
+        },
+        "runner": {
+          "type": "string",
+          "enum": [
+            "npx",
+            "uvx",
+            "brew",
+            "cargo",
+            "pipx"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "doctor",
+    "description": "Check required local runners, referenced env var presence (without values), and optional read-only upstream updates.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Plugin ID under plugins/ or path to plugin dir / plugin-source.json."
+        },
+        "check_updates": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "scaffold_native",
+    "description": "Create a platform-native project from an existing template. Requires --trusted-native in a trusted checkout.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "template": {
+          "type": "string"
+        },
+        "app_name": {
+          "type": "string",
+          "description": "App or product family. Defaults to Plugin Agent."
+        },
+        "display_name": {
+          "type": "string",
+          "description": "Plugin label or full PA - App Name - Plugin Name."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "target",
+        "template"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "build",
+    "description": "Build one canonical plugin for the selected target in the configured workspace.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "Replace existing generated output for this profile."
+        },
+        "output_root": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "check",
+    "description": "Validate one canonical plugin for the selected target.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "target"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true
+    }
+  }
+]

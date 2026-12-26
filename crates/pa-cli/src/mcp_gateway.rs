@@ -164,8 +164,18 @@ fn is_valid_request_id(id: &Value) -> bool {
 /// - Emits zero diagnostics on the protocol stream.
 pub fn run_stdio_loop<R: BufRead, W: Write>(
     state: &GatewayState,
+    reader: R,
+    writer: W,
+) -> Result<(), String> {
+    serve(reader, writer, |method, params| {
+        handle_request(state, method, params)
+    })
+}
+
+pub(crate) fn serve<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
+    dispatch: impl Fn(&str, Option<&Value>) -> Result<Value, (i64, String)>,
 ) -> Result<(), String> {
     loop {
         let frame = match read_bounded_line(&mut reader, MAX_FRAME_BYTES) {
@@ -272,7 +282,7 @@ pub fn run_stdio_loop<R: BufRead, W: Write>(
             continue;
         };
 
-        match handle_request(state, method, obj.get("params")) {
+        match dispatch(method, obj.get("params")) {
             Ok(result) => send_result(&mut writer, req_id, result)?,
             Err((code, message)) => send_error(&mut writer, req_id, code, message)?,
         }

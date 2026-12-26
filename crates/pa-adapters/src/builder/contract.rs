@@ -1,0 +1,241 @@
+use super::*;
+use std::collections::BTreeSet;
+
+fn platforms(v: &Value) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for p in array(v)? {
+        let id = text(p)?;
+        if !seen.insert(id)
+            || !SPECS
+                .iter()
+                .any(|s| s["id"] == id || s["target"]["id"] == id)
+        {
+            return Err(format!("unknown or duplicate platform {id}").into());
+        }
+    }
+    if seen.is_empty() {
+        return Err("empty platform list".into());
+    }
+    Ok(())
+}
+fn upstream(u: &Value) -> Result<()> {
+    if object(u)?.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "id" | "url" | "provider" | "ref" | "runner" | "mode" | "riskTier"
+        )
+    }) {
+        return Err("unknown upstream field".into());
+    }
+    if let Some(id) = u.get("id") {
+        slug(text(id)?)?;
+    }
+    if let Some(r) = u.get("ref") {
+        text(r)?;
+    }
+    if let Some(mode) = u.get("mode")
+        && !matches!(
+            text(mode)?,
+            "vendored" | "local-fetch-only" | "pinned-ref" | "detached" | "remote-mcp" | "package"
+        )
+    {
+        return Err("invalid upstream mode".into());
+    }
+    Ok(())
+}
+pub(super) fn validate(source: &Path, m: &Value) -> Result<()> {
+    let name = slug(text(&m["name"])?)?;
+    text(&m["version"])?;
+    text(&m["description"])?;
+    let targets = object(&m["targets"])?;
+    if targets.is_empty() {
+        return Err("no target profiles".into());
+    }
+    for (id, p) in targets {
+        spec(id)?;
+        object(p)?;
+        if let Some(variant) = p.get("variant") {
+            slug(text(variant)?)?;
+        }
+    }
+    // Share provider, tier, dependency and upstream reference checks with discovery.
+    crate::ParsedPluginMeta::parse_json(&m.to_string(), name)?;
+    if let Some(v) = m.get("license") {
+        text(v)?;
+    }
+    if let Some(u) = m.get("upstream") {
+        upstream(u)?;
+    }
+    if let Some(us) = m.get("upstreams") {
+        if array(us)?.is_empty() {
+            return Err("empty upstreams".into());
+        }
+        for u in array(us)? {
+            upstream(u)?;
+        }
+    }
+    // Existing profile-only packages predate the extended handoff format.
+    if m.get("components").is_none()
+        && m.get("supported_platforms").is_none()
+        && matches!(
+            name,
+            "artcraft-deckcraft"
+                | "artcraft-figcraft"
+                | "artcraft-gridcraft"
+                | "artcraft-pdfcraft"
+                | "artcraft-wordcraft"
+                | "colab"
+                | "github"
+                | "openplc-factoryio"
+        )
+    {
+        return Ok(());
+    }
+    platforms(&m["supported_platforms"])?;
+    for target in targets.keys() {
+        let alias = &spec(target)?["target"]["id"];
+        if !array(&m["supported_platforms"])?
+            .iter()
+            .any(|id| id == target || id == alias)
+        {
+            return Err(format!("missing supported platform {target}").into());
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for c in array(&m["components"])? {
+        if object(c)?.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "id" | "kind"
+                    | "path"
+                    | "platforms"
+                    | "description"
+                    | "riskTier"
+                    | "dependsOn"
+                    | "upstream"
+            )
+        }) {
+            return Err("unknown component field".into());
+        }
+        let id = slug(text(&c["id"])?)?;
+        if !seen.insert((id, text(&c["kind"])?)) {
+            return Err(format!("duplicate component {id}").into());
+        }
+        if let Some(desc) = c.get("description") {
+            text(desc)?;
+        }
+        if let Some(deps) = c.get("dependsOn") {
+            for d in array(deps)? {
+                slug(text(d)?)?;
+            }
+        }
+        if c["upstream"].is_object() {
+            upstream(&c["upstream"])?;
+        }
+        platforms(&c["platforms"])?;
+        let path = validate_relative_path(source, text(&c["path"])?)?;
+        if !path.exists() {
+            return Err(format!("missing component {id}").into());
+        }
+    }
+    if seen.is_empty() {
+        return Err("no components".into());
+    }
+    Ok(())
+}
+pub(super) fn load(root: &Path, reference: &str) -> Result<(PathBuf, Value)> {
+    let path = descriptor(root, reference)?;
+    let source = path.parent().ok_or("missing source")?.to_owned();
+    let m = read(&path)?;
+    if source.parent() == Some(root.join("plugins").as_path())
+        && source.file_name().and_then(|n| n.to_str()) != m["name"].as_str()
+    {
+        return Err("plugin name must match source directory".into());
+    }
+    validate(&source, &m)?;
+    Ok((source, m))
+}
+pub(super) fn sources(root: &Path) -> Result<Vec<String>> {
+    let mut items = vec![];
+    if root.join("plugin-source.json").is_file() {
+        return Ok(vec![".".into()]);
+    }
+    let plugins = safe(&root.join("plugins"))?;
+    if plugins.exists() {
+        for entry in fs::read_dir(plugins)? {
+            let entry = entry?;
+            if entry.path().join("plugin-source.json").is_file() {
+                items.push(
+                    slug(entry.file_name().to_str().ok_or("non-UTF8 plugin name")?)?.to_owned(),
+                );
+            }
+        }
+    }
+    items.sort();
+    Ok(items)
+}
+pub fn validate_contract(root: &Path, id: Option<&str>) -> Result<Value> {
+    let ids = match id {
+        Some(s) => vec![s.to_owned()],
+        None => sources(root)?,
+    };
+    if ids.is_empty() {
+        return Err("no plugin sources found".into());
+    }
+    let mut reports = vec![];
+    for id in ids {
+        let (dir, m) = load(root, &id)?;
+        reports.push(json!({"plugin":m["name"],"source":dir,"targets":object(&m["targets"])?.keys().collect::<Vec<_>>() }));
+    }
+    Ok(json!({"ok":true,"plugins":reports}))
+}
+pub fn catalog(root: &Path) -> Result<Value> {
+    let mut plugins = Vec::new();
+    for id in sources(root)? {
+        let (_, m) = load(root, &id)?;
+        let mut profiles = json!({});
+        for (target, opt) in object(&m["targets"])? {
+            let package = &spec(target)?["package"];
+            let installation = if target == "chatgpt-web"
+                && opt["mcp"].as_object().is_some_and(|v| !v.is_empty())
+            {
+                json!("Connect the remote MCP in ChatGPT and follow the package README.")
+            } else {
+                package["installation"].clone()
+            };
+            profiles[target] = json!({"platform":package["label"],"installation":installation,"capabilities":opt.get("capabilities").cloned().unwrap_or(json!([])),"prerequisites":opt.get("prerequisites").cloned().unwrap_or(json!([]))});
+        }
+        plugins.push(json!({"name":m["name"],"displayName":m["displayName"],"description":m["description"],"version":m["version"],"targets":profiles}));
+    }
+    for dir in [
+        "antigravity/zotero-cite",
+        "antigravity/orchestra-platform/plugin",
+    ] {
+        let path = safe(&root.join(dir).join("plugin.json"))?;
+        if path.is_file() {
+            let m = read(&path)?;
+            let location = dir.trim_end_matches("/plugin");
+            let feature = if dir.ends_with("/plugin") {
+                "sidecar"
+            } else {
+                "citation panel"
+            };
+            plugins.push(json!({
+                "name":text(&m["name"])?,"displayName":m["displayName"],"description":m["description"],
+                "version":m["version"],"nativePath":dir,"targets":{"antigravity":{
+                    "platform":"Antigravity","capabilities":["skills","mcp-stdio",feature],
+                    "installation":format!("Follow the native setup instructions under {location}.")
+                }}
+            }));
+        }
+    }
+    plugins.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    let mut platforms = vec![];
+    for p in SPECS.iter() {
+        let label = &p["package"]["label"];
+        if !platforms.contains(&label) {
+            platforms.push(label);
+        }
+    }
+    Ok(json!({"plugins":plugins,"platforms":platforms}))
+}

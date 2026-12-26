@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build native packages from the shared plugin sources in this checkout."""
+"""Deprecated transition CLI. Source and output mutations go through pa.
+
+The Python functions remain an independent reference for parity tests for
+one milestone. Read-only checks still work on uncompiled profile fixtures.
+"""
 
 from __future__ import annotations
 
@@ -105,12 +109,6 @@ NATIVE_SCAFFOLDERS = {
     name: str(Path(spec["native_validator"]).with_name("scaffold_plugin.py"))
     for name, spec in PLATFORM_SPECS.items() if spec["target"] and "native_validator" in spec
 }
-AUTHORING_TARGETS = {
-    "platforms": ["all", *(PLATFORM_SPECS[name]["target"]["id"] for name in NATIVE_SCAFFOLDERS)],
-    "targets": list(TARGETS),
-    "scaffold": list(NATIVE_SCAFFOLDERS),
-}
-
 
 def validate_risk_tier(value: object, label: str) -> int:
     if isinstance(value, bool):
@@ -870,8 +868,6 @@ def build_plugin(root: Path, name: str, target: str, output_root: Path, *, repla
             raise ValueError("Put skills in the source skills directory or a target's skills overlay")
         render_skills(layers, package, target, options)
         write_package_manifest(package, manifest, target, options)
-        if name in ("plugin-agent", "meta-builder") and (package / "scripts/mcp_server.py").is_file():
-            write_json(package / "scripts/authoring-targets.json", AUTHORING_TARGETS)
         write_json(package / ".plugin-build.json", marker)
         with output_lock(destination.parent):
             backup = staging / "previous"
@@ -1646,6 +1642,7 @@ def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
 
 
 def main() -> int:
+    print("Deprecated compatibility builder. Use pa for new authoring workflows.", file=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="action", required=True)
@@ -1708,66 +1705,18 @@ def main() -> int:
                         report = check_plugin(root, plugin["name"], target)
                         profile["validation"] = report
                         result["ok"] = result["ok"] and report["ok"]
-        elif args.action == "build-all":
-            packages = []
-            for plugin in catalog(root)["plugins"]:
-                if "nativePath" in plugin:
-                    continue
-                name = plugin["name"]
-                for target in plugin["targets"]:
-                    path = build_plugin(root, name, target, args.output_root, replace=args.replace)
-                    packages.append({"plugin": name, "target": target, "path": str(path)})
-            result = {"ok": True, "packages": packages}
-        elif args.action == "scaffold-native":
-            result = scaffold_native(
-                root, args.plugin, args.target, args.template, args.output_dir,
-                args.display_name, app_name=args.app_name,
-            )
-        elif args.action == "init":
-            upstream = None
-            has_upstream_opt = any((
-                args.upstream_provider,
-                args.upstream_url,
-                args.upstream_ref,
-                args.upstream_mode,
-                args.upstream_runner,
-                args.risk_tier is not None,
-            ))
-            if has_upstream_opt:
-                if not args.upstream_provider or not args.upstream_url:
-                    raise ValueError(
-                        "Provide both --upstream-provider and --upstream-url when specifying upstream options"
-                    )
-                upstream = {
-                    "provider": args.upstream_provider,
-                    "url": args.upstream_url,
-                    "riskTier": 0 if args.risk_tier is None else args.risk_tier,
-                }
-                if args.upstream_ref:
-                    upstream["ref"] = args.upstream_ref
-                if args.upstream_mode:
-                    upstream["mode"] = args.upstream_mode
-                if args.upstream_runner:
-                    upstream["runner"] = args.upstream_runner
-            path = init_plugin(
-                root,
-                args.plugin,
-                args.target,
-                args.display_name,
-                app_name=args.app_name,
-                output_dir=args.output_dir,
-                license_id=args.license_id,
-                upstream=upstream,
-            )
-            result = {"ok": True, "plugin": args.plugin, "targets": args.target, "path": str(path)}
-        elif args.action == "add-target":
-            result = add_target_to_plugin(
-                root,
-                args.plugin,
-                args.target,
-                capabilities=args.capabilities,
-                variant=args.variant,
-            )
+        elif args.action in {"build-all", "build", "init", "scaffold-native", "add-target"}:
+            # Preserve the old CLI's JSON-on-stdout contract for existing callers.
+            argv = sys.argv[1:]
+            if argv[0] == "--workspace":
+                argv = argv[2:]
+            elif argv[0].startswith("--workspace="):
+                argv = argv[1:]
+            child = subprocess.run(["pa", "--json", *argv], cwd=root, capture_output=True, text=True)
+            try:
+                result = json.loads(child.stdout or child.stderr)
+            except json.JSONDecodeError:
+                result = {"ok": False, "error": child.stderr.strip() or "pa returned no result"}
         elif args.action == "check":
             result = check_plugin(root, args.plugin, args.target)
         elif args.action == "validate-contract":
@@ -1787,12 +1736,6 @@ def main() -> int:
             result = inspect_upstream(args.provider, args.target, runner=args.runner)
         elif args.action == "doctor":
             result = run_doctor(root, args.target, check_updates=args.check_updates)
-        else:
-            path = build_plugin(root, args.plugin, args.target, args.output_root or root / "dist/plugins",
-                                replace=args.replace)
-            result = {"ok": True, "plugin": args.plugin, "target": args.target, "path": str(path)}
-            if args.target == "codex-local":
-                result["marketplace"] = str(path.parent / ".agents/plugins/marketplace.json")
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         result = {"ok": False, "error": str(exc)}
     print(json.dumps(result, ensure_ascii=False, indent=2))

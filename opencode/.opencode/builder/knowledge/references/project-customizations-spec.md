@@ -2,7 +2,7 @@
 
 ## Workspace bundles
 
-The shared Meta Builder generates OpenCode workspaces with `.opencode/skills/<id>/SKILL.md` and `opencode.json`. Keep skill IDs stable and match the repository's `name` to the directory. Give each skill a description that helps the agent choose it. Keep supporting files inside the skill directory and link them from the skill. [Skills](https://opencode.ai/docs/skills/)
+The shared Plugin Agent generates OpenCode workspaces with `.opencode/skills/<id>/SKILL.md` and `opencode.json`. Keep skill IDs stable and match the repository's `name` to the directory. Give each skill a description that helps the agent choose it. Keep supporting files inside the skill directory and link them from the skill. [Skills](https://opencode.ai/docs/skills/)
 
 Use `mcp.servers.<id>` in `opencode.json` for MCP. Set `disabled: true` to keep a server disconnected. Generated servers default to `disabled: false`. A local server uses `type: "local"` and a `command` argument array. A remote server uses `type: "remote"` and a `url`. The Factory I/O package controls its read-only surface in the MCP server. [MCP servers](https://opencode.ai/docs/mcp-servers/)
 

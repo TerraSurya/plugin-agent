@@ -27,6 +27,6 @@
 <!-- Include Agent Verified evidence and any outstanding human checks or owner decisions. -->
 
 - [ ] Changes are on a dedicated branch (not committed directly to `main`).
-- [ ] Ran `python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict` and confirmed `PASS`.
-- [ ] Ran relevant plugin checks (`tools/plugin_builder.py check`) or unit tests.
+- [ ] Ran `pa audit-builders --strict` and the transition Python audit.
+- [ ] Ran relevant plugin checks (`pa check`) or unit tests.
 - [ ] No secrets, credentials, or temporary/unintended files are included.

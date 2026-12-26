@@ -31,12 +31,18 @@ jobs:
           done
           bash -n tools/*.sh
           find plugins -type f -name '*.sh' -exec bash -n {} +
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p pa-cli
+      - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
       - run: python3 -m unittest discover -s tests -v
-      - run: python3 tools/plugin_builder.py validate-contract --all
-      - run: python3 tools/plugin_builder.py catalog --verify
+      - run: pa spec validate
+      - run: pa validate-contract --all
+      - run: pa audit-builders --strict
+      - run: pa catalog --verify
       - run: python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
       - name: Build all generated profiles
-        run: python3 tools/plugin_builder.py build-all --output-root "$RUNNER_TEMP/plugin-packages"
+        run: pa build-all --output-root "$RUNNER_TEMP/plugin-packages"
       - name: Archive preview with modes and hidden manifests
         if: github.event_name == 'pull_request'
         run: tar -czf "$RUNNER_TEMP/plugin-packages.tar.gz" -C "$RUNNER_TEMP" plugin-packages

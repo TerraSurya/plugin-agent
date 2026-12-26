@@ -27,6 +27,9 @@ class BuilderTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.write("plugin-source.json", json.dumps({
             "name": "demo", "version": "1.0.0", "description": "Shared demo.",
+            "supported_platforms": ["antigravity", "opencode", "claude-code", "chatgpt-web"],
+            "components": [{"id": "sample", "kind": "skill", "path": "skills/sample/SKILL.md",
+                            "platforms": ["antigravity", "opencode", "claude-code", "chatgpt-web"]}],
             "targets": {"antigravity": {"variant": "local"}, "opencode": {"variant": "local"},
                         "claude-code": {"variant": "local"}, "chatgpt-web": {}},
         }))
@@ -284,7 +287,7 @@ class BuilderTests(unittest.TestCase):
             for index, arguments in enumerate(calls, 1)
         ]
         child = subprocess.run(
-            [sys.executable, str(REPO / "plugins/meta-builder/files/scripts/mcp_server.py"),
+            [sys.executable, str(REPO / "plugins/plugin-agent/files/scripts/mcp_server.py"),
              "--workspace", str(self.root)],
             input="".join(json.dumps(request) + "\n" for request in requests),
             text=True, capture_output=True, check=True, timeout=10,
@@ -557,8 +560,8 @@ class BuilderTests(unittest.TestCase):
                 if target == "cursor":
                     self.assertTrue((package / ".cursor-plugin/plugin.json").is_file())
                     cursor_mcp = json.loads((package / ".cursor/mcp.json").read_text(encoding="utf-8"))
-                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["command"], "python3")
-                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["args"], ["./scripts/mcp_server.py"])
+                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["command"], "pa")
+                    self.assertEqual(cursor_mcp["mcpServers"]["mcp"]["args"], ["mcp-author"])
 
         # Verify standalone init + add-target + validate-contract flow
         standalone_parent = self.root / "standalone-repo"

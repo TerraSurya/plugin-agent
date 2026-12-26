@@ -20,7 +20,7 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 - **Auth check before any GitHub write:** Verify `gh auth status` shows active account **`TerraSurya`** (the keyring holds other inactive accounts).
 - **Local boundaries:**
   - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
-  - `plugins/` → `dist/plugins/` — Canonical multi-target sources built with `tools/plugin_builder.py`.
+  - `plugins/` → `dist/plugins/` — Canonical multi-target sources built with `pa build`.
   - `antigravity/`, `claude-code/`, `codex/`, `opencode/` — Native platform builders and app plugins (`zotero-cite`, `orchestra-platform`, `openplc-factoryio`).
   - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.
@@ -148,7 +148,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    git checkout main && git pull --ff-only origin main
    git checkout -b <feat|fix|chore|docs|refactor|design>/<short-slug>
    ```
-2. Implement only the requested scope. Respect subfolder rules under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/plugins/meta-builder/rules/`.
+2. Implement only the requested scope. Respect subfolder rules under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/rules/meta-builder.md`.
 3. Run the relevant checks matching `.github/workflows/ci.yml`:
    - **Rust (`crates/`):**
      ```bash
@@ -158,7 +158,11 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      ```
    - **Builders & canonical plugins (`plugins/`, `tools/`, `.agents/plugins/meta-builder/`):**
      ```bash
+     cargo build --locked -p pa-cli
+     export PATH="$PWD/target/debug:$PATH"
      python3 -m unittest discover -s tests -v
+     pa validate-contract --all
+     pa audit-builders --strict
      python3 tools/plugin_builder.py catalog --verify
      python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
