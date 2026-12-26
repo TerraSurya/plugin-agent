@@ -11,6 +11,7 @@ mod languages;
 pub mod local;
 pub mod manifest;
 pub mod platform;
+pub mod plugins;
 pub mod scanner;
 pub mod sniffer;
 pub mod source;

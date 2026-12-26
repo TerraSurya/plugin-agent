@@ -34,6 +34,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::track::Track,
     },
+    /// Inspect native host plugin registrations without installing anything.
+    Plugins {
+        #[command(subcommand)]
+        action: commands::plugins::Plugins,
+    },
     /// Print supported platform targets and their default project skill directories.
     Platforms,
     /// Scan a local directory (e.g. `plugins/`) for `SKILL.md` components.
@@ -232,6 +237,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Commands::Author(command) => {
             commands::author::run(command, json).map_err(|err| err.to_string())
         }
+        Commands::Plugins { action } => commands::plugins::run(action, json),
         Commands::Platforms => commands::inspect::platforms(json),
         Commands::Scan { root } => commands::inspect::scan(json, root),
         Commands::Budget { limit, files } => commands::inspect::budget(json, limit, files),
