@@ -4,7 +4,9 @@
 
 Submit all source changes through a Pull Request targeting `main` (public repository with the active `Protect main` ruleset). The **Plugin checks** workflow runs four jobs: `builders`, `zotero-cite`, `orchestra`, and `rust`. Ensure all four checks pass on the latest PR revision, review the diff, and merge using merge commits (`gh pr merge --merge`; branch deletion is optional).
 
-PR runs archive built packages as `plugin-packages-preview`. To test the same packaging layout used for releases, run **Actions → Plugin release → Run workflow → main** and download the `plugin-release-assets` artifact (the draft release job is skipped for previews).
+PR runs archive built packages as `plugin-packages-preview`. Merging a same-repository `chore/release-vX.Y.Z` PR into `main` automatically requests one `Plugin release` preview. The dispatch job never checks out PR code. It checks the merge SHA before dispatch and the preview rejects a different SHA. Other dispatches and retries require explicit owner approval. A preview produces `plugin-release-assets` and skips the draft job.
+
+Pin external Actions to verified 40-character commit SHAs with upstream version comments. Run `python3 -m unittest discover -s tests -p test_release.py -v` offline to check pins, workspace crate coverage, dispatch behavior and archive integrity.
 
 ## Verify and Install Packages
 
@@ -33,24 +35,48 @@ Project tags follow **`vMAJOR.MINOR.PATCH`** (`vX.Y.Z`) independently of individ
 
 ### Steps to Cut a Milestone Release
 
-1. **Pass the 5-Point Milestone Completion Audit:** Re-check the Milestone's **Charter Issue** (`[Milestone] vX.Y.Z Charter & Release Gate`), linked open Discussions, non-issue deliverables (docs, release preview), and Human Verification Gate.
-   - Do **not** drop unverified items silently. If the owner explicitly chooses to release while manual checks remain pending (e.g., [issue #6](https://github.com/TerraSurya/plugin-agent/issues/6)), list every pending item under a **Pending Human Verification** section in the draft release notes and keep those Issues open in Project #1 `Needs Verification`.
-2. **Verify redistribution policy:** Keep `source-redistribution-approved=true` in [`.github/release-policy`](../.github/release-policy) as long as no unapproved third-party code is committed.
-3. **Open a Release-Prep PR (`chore/release-vX.Y.Z`):**
-   - Bump `[workspace.package] version` in [`Cargo.toml`](../Cargo.toml) to `X.Y.Z` and run `cargo check --workspace` (or `cargo update -w`) so `Cargo.lock` workspace crate entries stay synced with `Cargo.toml` (never embed version bumps in feature PRs).
-   - Commit as `chore(release): prepare vX.Y.Z`, reference the Charter (`Refs #<charter>`), wait for all 4 CI jobs, and merge with `--merge` after owner approval.
-4. **Create and push the annotated tag** (owner approval required). [`tools/check-release-ref.sh`](../tools/check-release-ref.sh) verifies the tag format, `origin/main` ancestry, redistribution policy, and exact match against both `Cargo.toml`'s `[workspace.package] version` and workspace crate entries in `Cargo.lock`:
-   ```sh
-   git fetch origin main --tags
-   git tag -a vX.Y.Z origin/main -m "Plugin Agent vX.Y.Z"
-   git push origin refs/tags/vX.Y.Z
-   ```
-5. **Verify and publish the draft release:** The tag workflow re-runs all 4 CI jobs, builds packages, verifies `SHA256SUMS`, and creates a draft GitHub Release. Compare `COMMIT_SHA` with the tagged commit, confirm any carried-over **Pending Human Verification** items are documented in the release notes, and publish manually.
-6. **Close the Milestone Charter and Milestone** only after owner confirmation.
+1. **Confirm scope.** Review the five audit points in the [workflow skill](../.agents/skills/plugin-agent-workflow/SKILL.md). If several milestones are open, record the owner's sequential or cumulative decision and artifact scope in their Charters. Separate verified technical work from pending access checks. List any explicitly approved carry-over under **Pending Human Verification** in the release notes and keep those checks open in Project #1. Record release-only steps as pending until tested.
+2. **Check redistribution.** Verify the source and notices for all included files and confirm [the policy](../.github/release-policy) still applies.
+3. **Prepare one release PR.** After owner approval of the scope and readiness audit, branch `chore/release-vX.Y.Z` from current `main`. Update English release notes and `[workspace.package] version` in `Cargo.toml`. Run `cargo update --workspace`, inspect the `Cargo.lock` diff and run `cargo test --workspace --locked`. Commit both files and the notes as `chore(release): prepare vX.Y.Z`. Use `Refs` for each Charter. Wait for four green jobs and owner approval before merging.
+4. **Verify the merged revision.** Wait for the automatic preview. Set `PR` to the merged release-prep PR number. If the merge commit, remote HEAD, CI, preview or artifact disagree, stop and review the new revision. Get approval before retrying a failed or missing dispatch.
+
+```bash
+set -euo pipefail
+git fetch origin main --tags
+sha=$(git rev-parse origin/main)
+test "$(gh pr view "$PR" --json mergeCommit --jq .mergeCommit.oid)" = "$sha"
+ci=$(gh run list --workflow ci.yml --branch main --event push --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+test -n "$ci"
+gh run watch "$ci" --exit-status
+run=$(gh run list --workflow release.yml --branch main --event workflow_dispatch --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+test -n "$run"
+gh run watch "$run" --exit-status
+for id in "$ci" "$run"; do
+  test "$(gh run view "$id" --json headSha,conclusion --jq 'select(.conclusion == "success") | .headSha')" = "$sha"
+done
+assets=$(mktemp -d)
+gh run download "$run" -n plugin-release-assets --dir "$assets"
+(cd "$assets" && sha256sum --check SHA256SUMS && test "$(cat COMMIT_SHA)" = "$sha")
+```
+
+Compare the downloaded files with the approved artifact list, test them on supported systems and record the run URL and SHA in the Charter. Complete the audit and obtain explicit owner sign-off.
+
+5. **Tag only the verified commit.** In the same shell, set `tag` to the approved version including its `v` prefix. Recheck the remote immediately before tagging. The [tag guard](../tools/check-release-ref.sh) checks the tag format, commit, main ancestry, redistribution policy, workspace version and lockfile entries.
+
+```bash
+git fetch origin main
+test "$(git rev-parse origin/main)" = "$sha" || exit 1
+git tag -a "$tag" "$sha" -m "Plugin Agent $tag"
+git push origin "refs/tags/$tag"
+```
+
+6. **Inspect the draft.** The tag workflow rebuilds the assets. Verify their checksums, `COMMIT_SHA` and scope again. Publication and Charter or milestone closure each require explicit owner confirmation.
 
 ## Release Scope & Rust Binaries
 
-GitHub Releases (`release.yml`) currently package canonical multi-target plugin archives (`plugin-agent-<target>.tar.gz`), `COMMIT_SHA`, and `SHA256SUMS`. Native Rust binaries (`pa` and `pa-cockpit`) are built from source via `cargo build --release --workspace --locked` while cross-platform release matrix packaging (Linux GUI/Wayland/X11, macOS, Windows signing) awaits a dedicated follow-up decision.
+The first release is planned as a cumulative `v0.5.0` covering `v0.2.0` through `v0.4.1` plus the unified engine and DevKit. Document each milestone without retroactive tags. Confirm artifact scope again for every subsequent release.
+
+Current previews contain `plugin-agent-<target>.tar.gz`, `COMMIT_SHA` and `SHA256SUMS`. Build the native tools from source with `cargo build --release --workspace --locked`. [Issue #141](https://github.com/TerraSurya/plugin-agent/issues/141) tracks separate Linux x86_64 GNU archives for `pa` first and `pa-cockpit` next. Announce downloads only after testing the actual preview binaries. Other operating systems and architectures follow separately.
 
 ## Rollback
 

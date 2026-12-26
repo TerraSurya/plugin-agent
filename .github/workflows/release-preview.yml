@@ -1,0 +1,31 @@
+name: Request release preview
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'chore/release-v') &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # No checkout or PR code runs with the dispatch token.
+      - name: Request one preview for the merged release-prep commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          [[ "$GITHUB_HEAD_REF" =~ ^chore/release-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$MERGED_SHA"
+          gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref main -f expected_sha="$MERGED_SHA"

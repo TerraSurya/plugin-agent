@@ -16,7 +16,7 @@
 
 ## PR Metadata (Required)
 
-- [ ] **Milestone** set to match the target release (e.g. `v0.1.0 - Cockpit MVP & ECC Multi-Folder Skill Injector`).
+- [ ] **Milestone** set to match the target release (e.g. `vX.Y.Z - <Title>`).
 - [ ] **Labels** attached using existing repository labels only.
 - [ ] **Assignee** set (e.g. `@me`).
 - [ ] Linked the Issue or Charter using the appropriate `Closes` or `Refs` keyword.
@@ -27,6 +27,19 @@
 <!-- Include Agent Verified evidence and any outstanding human checks or owner decisions. -->
 
 - [ ] Changes are on a dedicated branch (not committed directly to `main`).
-- [ ] Ran `pa audit-builders --strict` and the transition Python audit.
-- [ ] Ran relevant plugin checks (`pa check`) or unit tests.
-- [ ] No secrets, credentials, or temporary/unintended files are included.
+<!-- Record only completed checks. Mark unrelated local checks N/A and link CI results. -->
+- [ ] Builders — root symlinks and shell syntax, full Action SHA pins, release guards, Python tests, specs, contracts, strict audits, catalogs and package build.
+- [ ] Zotero Cite — unit tests and strict validation.
+- [ ] Orchestra — locked Ruff and non-live tests.
+- [ ] Rust — formatting, Clippy and locked workspace tests.
+- [ ] Reconciled applicable Charter non-issue deliverables with evidence. Human checks and owner decisions remain separate.
+- [ ] No secrets, credentials or unintended files included.
+
+## Release-Prep PR Only (`chore/release-vX.Y.Z`)
+
+<!-- Remove this section for ordinary PRs. Record post-merge results in the Charter. -->
+- [ ] Owner confirmed sequential or cumulative scope, included milestones and expected artifacts.
+- [ ] Updated `Cargo.toml` and `Cargo.lock` via `cargo update --workspace` and ran `cargo test --workspace --locked`.
+- [ ] Reviewed English docs and release notes, including explicitly authorized carry-overs.
+- [ ] Linked each Charter with `Refs` and confirmed all four required jobs passed.
+- [ ] After merge, match the automatic preview `headSha` and `COMMIT_SHA` to the merged revision and current `origin/main`. Check `SHA256SUMS` and artifact scope before requesting tag approval.

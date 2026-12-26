@@ -57,25 +57,34 @@ if [[ "$cargo_version" != "$tag_version" ]]; then
   exit 1
 fi
 
-if [[ -f Cargo.lock ]]; then
-  mismatched="$(awk -v expected="$tag_version" '
-    /^\[\[package\]\]$/ { pkg = ""; ver = ""; next }
-    /^name = "(pa-core|pa-adapters|pa-cli|pa-cockpit)"$/ {
-      pkg = $0
-      sub(/^name = "/, "", pkg)
-      sub(/"$/, "", pkg)
-      next
-    }
-    pkg != "" && /^version = "/ {
-      ver = $0
-      sub(/^version = "/, "", ver)
-      sub(/"$/, "", ver)
-      if (ver != expected) print pkg "=" ver
-      pkg = ""
-    }
-  ' Cargo.lock)"
-  if [[ -n "$mismatched" ]]; then
-    echo "Cargo.lock workspace crate version(s) do not match tag $tag_version: $mismatched" >&2
-    exit 1
-  fi
+if [[ ! -f Cargo.lock ]]; then
+  echo 'Cargo.lock is required for a release tag.' >&2
+  exit 1
 fi
+
+# The offline release test checks this list against cargo metadata.
+awk -v expected="$tag_version" '
+  BEGIN {
+    split("pa-core pa-adapters pa-cli pa-cockpit", members, " ")
+    for (i in members) required[members[i]] = 1
+  }
+  /^\[\[package\]\]$/ { pkg = ""; next }
+  /^name = "/ { split($0, fields, "\""); pkg = fields[2]; next }
+  /^version = "/ && (pkg in required) {
+    split($0, fields, "\"")
+    found[pkg]++
+    if (fields[2] != expected) {
+      print "Cargo.lock version mismatch for " pkg ": " fields[2] " (expected " expected ")"
+      failed = 1
+    }
+  }
+  END {
+    for (pkg in required) {
+      if (found[pkg] != 1) {
+        print "Cargo.lock must contain exactly one entry for " pkg
+        failed = 1
+      }
+    }
+    exit failed
+  }
+' Cargo.lock >&2
