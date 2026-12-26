@@ -10,7 +10,7 @@ Use this skill to audit any custom or existing Claude Code plugin directory.
 ## Validation Steps
 
 1. Call MCP tool `validate_plugin` (`strict=true`), OR run:
-   `python3 plugins/claude-plugin-builder/scripts/validate_plugin.py <target-dir> --strict --json`
+   `python3 .claude/builders/claude-plugin-builder/scripts/validate_plugin.py <target-dir> --strict --json`
 2. If the `claude` binary is installed locally, the validator also delegates to `claude plugin validate <target-dir>`.
 3. Review findings across:
    - `.claude-plugin/` layout rule (no `skills/`, `agents/`, `hooks/`, `commands/` nested inside `.claude-plugin/`).

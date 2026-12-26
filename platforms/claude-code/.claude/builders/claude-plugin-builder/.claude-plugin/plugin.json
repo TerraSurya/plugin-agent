@@ -1,5 +1,5 @@
 {
-  "name": "claude-plugin-builder",
+  "name": "pa-plugin-builder",
   "displayName": "PA - Claude Code - Plugin Builder",
   "version": "1.0.0",
   "description": "Design, scaffold, develop, and validate custom Claude Code plugins, skills, subagents, hooks, MCP servers, and LSP integrations.",

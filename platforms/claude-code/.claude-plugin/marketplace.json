@@ -1,11 +1,12 @@
 {
   "name": "claude-code-local-builder",
+  "description": "Local workspace for building and validating Claude Code plugins.",
   "owner": {
     "name": "Plugin Agent Team"
   },
   "plugins": [
     {
-      "name": "claude-plugin-builder",
+      "name": "pa-plugin-builder",
       "source": "./.claude/builders/claude-plugin-builder",
       "description": "Project-local meta-plugin for designing, scaffolding, and validating custom Claude Code plugins."
     }

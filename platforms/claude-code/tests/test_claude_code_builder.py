@@ -27,6 +27,12 @@ class ClaudeCodeBuilderTests(unittest.TestCase):
         entry = market["plugins"][0]
         self.assertEqual((PLATFORM_DIR / entry["source"]).resolve(), BUILDER_DIR)
         self.assertEqual(entry["name"], manifest["name"])
+        self.assertEqual(manifest["name"], "pa-plugin-builder")
+        self.assertEqual(market["name"], "claude-code-local-builder")
+        self.assertNotIn("claude-plugin-builder@claude-code-local-builder", settings["enabledPlugins"])
+        for root in (BUILDER_DIR, PLATFORM_DIR):
+            servers = json.loads((root / ".mcp.json").read_text())["mcpServers"]
+            self.assertIn("claude_plugin_builder", servers)
         self.assertTrue(settings["enabledPlugins"][f"{entry['name']}@{market['name']}"])
         self.assertEqual(manifest["agents"], "./agents/plugin-reviewer.md")
 

@@ -8,6 +8,6 @@
     }
   },
   "enabledPlugins": {
-    "claude-plugin-builder@claude-code-local-builder": true
+    "pa-plugin-builder@claude-code-local-builder": true
   }
 }
