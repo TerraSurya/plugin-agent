@@ -9,11 +9,14 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 ## Local Directory Map
 - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
 - `plugins/` & `dist/plugins/` — Core authoring source and generated packages. Application sources live in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog). Keep core checks independent with `tests/fixtures/catalog/`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
-- `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/` — Native platform builders and platform-scoped app plugins (`zotero-cite`, `orchestra-platform`).
+- `platforms/` — Native builders and workspace configuration. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) own their native implementations.
 - `docs/` — Active docs indexed in [docs/README.md](./docs/README.md) (including `docs/design/plugin-agent.figcraft`), releases, and upstream maintenance guides.
 - `tests/` & `tools/` — Python builder tests and `plugin_builder.py`.
 - `.agents/` — Workspace-scoped customizations (`rules/meta-builder.md`, `plugins/meta-builder/`, `skills/plugin-agent-workflow/`). Do not create global symlinks.
 - `.github/` — CI and preview workflows (`ci.yml`, `release-preview.yml`, `release.yml`), YAML issue forms, and `PULL_REQUEST_TEMPLATE.md`.
+
+## Plugin ownership
+Before creating, importing or moving a plugin, follow [plugin placement](docs/plugin-placement.md). Record the owner, source location, distribution rights and verification plan. Keep shared wrappers in the catalog, independent runtimes in their own projects and private integrations local. Maintain one canonical source per ID.
 
 ## When to Load the Workflow Skill
 Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-agent-workflow/SKILL.md) before:

@@ -1,6 +1,12 @@
 # Migrate to the application catalog
 
-The [application catalog](https://github.com/TerraSurya/plugin-agent-catalog) owns the five ArtCraft plugins, Colab, GitHub and OpenPLC & Factory I/O. The core keeps `plugins/plugin-agent/`, native builders, Zotero Cite and Orchestra. The eight application IDs, MCP keys, variants and relative package paths are unchanged. No application credentials or runtime data need to move.
+The [application catalog](https://github.com/TerraSurya/plugin-agent-catalog) owns the five ArtCraft plugins, Colab, GitHub and OpenPLC & Factory I/O. The core keeps `plugins/plugin-agent/` and the native builders. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) have separate repositories. The eight application IDs, MCP keys, variants and relative package paths are unchanged. No application credentials or runtime data need to move.
+
+## Native installations
+
+Use the [catalog index](https://github.com/TerraSurya/plugin-agent-catalog#native-projects) for tested commits and optional native checkouts. The core registry only loads builders. Keep a backup of your existing native installations, IDs, data paths and configuration. From permanent application checkouts, [export Zotero Cite](https://github.com/TerraSurya/zotero-cite#check-and-install) and [render Orchestra](https://github.com/TerraSurya/orchestra-platform#quick-start) before installation. Recreate the Orchestra environment and update any service working directory, launcher or skill links pointing at a previous checkout. Retain your existing plugin ID and MCP keys. Confirm both entries with `agy plugin list --json` and check tool discovery before retiring old files.
+
+To roll back, restore the previous installations and service paths with the matching checkout and environment. Keep user data outside all source trees. Avoid activating two copies under the same ID.
 
 ## Upgrade
 

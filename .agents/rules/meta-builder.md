@@ -11,4 +11,4 @@ The platform builders live in their native workspaces.
 - OpenCode uses `platforms/opencode/.opencode/plugins/opencode-plugin-builder/` and `platforms/opencode/.opencode/builder/`.
 - Claude Code uses `platforms/claude-code/.claude/builders/claude-plugin-builder/`.
 
-App plugins scaffolded by those builders belong in `platforms/<platform>/<plugin-name>/`. After changing a platform builder, run its `audit_platform_builder` MCP tool or run `pa audit-builders --strict` from the checkout root.
+Choose a [source repository](../../docs/plugin-placement.md) before scaffolding or importing a plugin. Treat builder output under `platforms/` as local staging. Commit application code to its owning repository. After changing a platform builder, run its `audit_platform_builder` MCP tool or run `pa audit-builders --strict` from the checkout root.

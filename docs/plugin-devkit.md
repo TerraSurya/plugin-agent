@@ -2,6 +2,8 @@
 
 Build a standalone plugin, inspect its package and try a skill in a disposable project. The CLI embeds its platform and language profiles. Run `cargo install --locked --path crates/pa-cli` once from the repository if you need `pa` on PATH. You can author elsewhere without setting `PLUGIN_AGENT_WORKSPACE`.
 
+Before creating or importing an application, [choose the owning repository](plugin-placement.md). Use the [native migration guide](application-catalog.md#native-installations) for existing Zotero Cite and Orchestra installations.
+
 ## Five-minute standalone quickstart
 
 Use a new directory with Git, Go, a POSIX shell and jq installed. This example assumes you own the sample and choose MIT. Replace that license for your own project as needed.

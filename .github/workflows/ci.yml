@@ -58,19 +58,32 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: TerraSurya/zotero-cite
+          ref: 49ae8a4c43763b85db37a2c0c79452c43f3c82b7
+          path: native/zotero-cite
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python3 -m unittest discover -s platforms/antigravity/zotero-cite/tests -v
+      - run: python3 -m unittest discover -s native/zotero-cite/tests -v
       - run: >-
           python3 platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py
-          platforms/antigravity/zotero-cite --strict --no-cli
+          native/zotero-cite --strict --no-cli
 
   orchestra:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: TerraSurya/orchestra-platform
+          ref: d8128ce57b69df6e647a25c1db768642303c4513
+          path: native/orchestra-platform
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -78,9 +91,9 @@ jobs:
         with:
           version: "0.13.15"
       - run: uv run --locked ruff check .
-        working-directory: platforms/antigravity/orchestra-platform
+        working-directory: native/orchestra-platform
       - run: uv run --locked python -m pytest -vv -m 'not live_cli' --durations=15
-        working-directory: platforms/antigravity/orchestra-platform
+        working-directory: native/orchestra-platform
 
   rust:
     runs-on: ubuntu-latest

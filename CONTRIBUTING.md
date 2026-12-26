@@ -71,15 +71,13 @@ python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 pa build-all --output-root "$(mktemp -d)/plugin-packages"
 ```
 
-The workspace check verifies both root symlinks and runs `bash -n` on each tracked script under tools, plugins and Zotero Cite scripts. The Python suite checks release archives, workflow pins and workspace crate coverage. For changed plugins also run `pa check <plugin> --target <target> --strict --native --timeout 60` in a trusted checkout.
+The workspace check verifies both root symlinks and runs `bash -n` on each tracked script under `tools/` and `plugins/`. The Python suite checks release archives, workflow pins and workspace crate coverage. For changed plugins also run `pa check <plugin> --target <target> --strict --native --timeout 60` in a trusted checkout.
 
-### Zotero Cite, Orchestra and Rust
+### Native projects and Rust
+
+Check [plugin placement](docs/plugin-placement.md) first. Run native application checks in [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) using their own READMEs. Core CI currently tests pinned snapshots from both projects to preserve the required job names. Run Rust checks from the core root.
 
 ```bash
-python3 -m unittest discover -s platforms/antigravity/zotero-cite/tests -v
-python3 platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py platforms/antigravity/zotero-cite --strict --no-cli
-uv --directory platforms/antigravity/orchestra-platform run --locked ruff check .
-uv --directory platforms/antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
