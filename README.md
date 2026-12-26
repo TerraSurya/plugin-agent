@@ -125,6 +125,8 @@ Tested CLI versions: WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, GridCr
 
 ## Compatibility & Platform Builders
 
+Open the [native workspaces and migration guide](platforms/README.md) for Antigravity, Claude Code, Codex and OpenCode. Rebuild the CLI when upgrading a v0.5.0 checkout to use the new validator paths.
+
 The [platform registry](spec/platforms/README.md) defines package and project layouts, capability levels, MCP conventions, and native validators. Cargo embeds the local adapters from these profiles. Use `pa spec list` and `pa spec validate [file]` to inspect them. The MCP server supports protocol 2025-03-26 over stdio.
 
 `pa check` stages a local package and runs built-in checks. In a trusted checkout, use `pa check <id> --target <target> --native --timeout 60` to run the registered host validator. Native checks, scaffolding, and audits require the corresponding workspace and Python 3.11+. Enable these operations over MCP only with `pa mcp-author --workspace <trusted-checkout> --trusted-native`. The flag allows the server to execute checkout scripts. Keep it off for third-party projects.
@@ -135,7 +137,7 @@ The [platform registry](spec/platforms/README.md) defines package and project la
 pa scaffold-native example-sidecar --app-name "Example App" --display-name "Panel" --target antigravity --template ui-sidecar-plugin
 ```
 
-Zotero Cite and Orchestra are registered with native Antigravity profiles under [antigravity/zotero-cite/](antigravity/zotero-cite/) and [antigravity/orchestra-platform/](antigravity/orchestra-platform/).
+Zotero Cite and Orchestra are registered with native Antigravity profiles under [platforms/antigravity/zotero-cite/](platforms/antigravity/zotero-cite/) and [platforms/antigravity/orchestra-platform/](platforms/antigravity/orchestra-platform/).
 
 ```bash
 pa audit-builders --list --json

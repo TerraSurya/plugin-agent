@@ -1,0 +1,12 @@
+{
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Claude Code plugin bundling lifecycle hooks, worktree subagent, and skills for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Plugin Author"
+  },
+  "skills": "./skills/",
+  "agents": "./agents/{{PLUGIN_NAME}}-worker.md",
+  "hooks": "./hooks/hooks.json"
+}

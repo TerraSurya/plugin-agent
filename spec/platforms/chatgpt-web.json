@@ -61,6 +61,6 @@
       "warning": "ChatGPT Web requires a remote HTTPS MCP server."
     }
   },
-  "native_workspace": "codex",
-  "native_validator": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py"
+  "native_workspace": "platforms/codex",
+  "native_validator": "platforms/codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py"
 }

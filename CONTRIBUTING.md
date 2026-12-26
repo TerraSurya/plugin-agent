@@ -74,10 +74,10 @@ The workspace check verifies both root symlinks and runs `bash -n` on each track
 ### Zotero Cite, Orchestra and Rust
 
 ```bash
-python3 -m unittest discover -s antigravity/zotero-cite/tests -v
-python3 antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py antigravity/zotero-cite --strict --no-cli
-uv --directory antigravity/orchestra-platform run --locked ruff check .
-uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15
+python3 -m unittest discover -s platforms/antigravity/zotero-cite/tests -v
+python3 platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py platforms/antigravity/zotero-cite --strict --no-cli
+uv --directory platforms/antigravity/orchestra-platform run --locked ruff check .
+uv --directory platforms/antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked

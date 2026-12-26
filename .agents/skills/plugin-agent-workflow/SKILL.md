@@ -21,7 +21,7 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 - **Local boundaries:**
   - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
   - `plugins/` → `dist/plugins/` — Canonical multi-target sources built with `pa build`.
-  - `antigravity/`, `claude-code/`, `codex/`, `opencode/` — Native platform builders and app plugins (`zotero-cite`, `orchestra-platform`, `openplc-factoryio`).
+  - `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/` — Native platform builders and app plugins (`zotero-cite`, `orchestra-platform`).
   - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.
 - **Root rule symlinks:** Root `AGENTS.md` is canonical; `GEMINI.md` and `CLAUDE.md` symlink to `AGENTS.md`. Do not break them.
@@ -152,7 +152,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    git checkout main && git pull --ff-only origin main
    git checkout -b <feat|fix|chore|docs|refactor|design>/<short-slug>
    ```
-2. Implement only the requested scope. Respect subfolder rules under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/rules/meta-builder.md`.
+2. Implement only the requested scope. Respect subfolder rules under `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/`, and `.agents/rules/meta-builder.md`.
 3. Run the relevant checks matching `.github/workflows/ci.yml`:
    - **Workspace and release guards:** Verify `CLAUDE.md` and `GEMINI.md` point to `AGENTS.md` and run `bash -n` on each shell script via the shared CI helper. Check full Action pins and workspace crate coverage offline.
      ```bash
@@ -179,8 +179,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
    - **Native plugins when touched:**
-     - `zotero-cite`: `python3 -m unittest discover -s antigravity/zotero-cite/tests -v` and `python3 antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py antigravity/zotero-cite --strict --no-cli`
-     - `orchestra-platform`: `uv --directory antigravity/orchestra-platform run --locked ruff check .` and `uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
+     - `zotero-cite`: `python3 -m unittest discover -s platforms/antigravity/zotero-cite/tests -v` and `python3 platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py platforms/antigravity/zotero-cite --strict --no-cli`
+     - `orchestra-platform`: `uv --directory platforms/antigravity/orchestra-platform run --locked ruff check .` and `uv --directory platforms/antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
 4. Commit with conventional prefix (`feat(...)`, `fix(...)`, `chore:`, `docs:`, `refactor:`) and push (`git push -u origin <branch>`).
 5. Open a Pull Request targeting `main` using the PR template and required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
    ```bash
