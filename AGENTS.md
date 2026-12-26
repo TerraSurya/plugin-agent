@@ -24,8 +24,15 @@ Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-age
 - Branching, implementing, verifying, pushing, or opening a Pull Request.
 - Deferring, pausing, or writing a cross-device/cross-agent handoff.
 
+## Verification and Decisions
+Split each acceptance criterion by what can be observed and who can approve it. Follow the workflow skill for evidence and Project #1 transitions.
+
+- **Agent Verified** — Run objective checks directly, including opening the actual app when possible. Record the revision, environment, steps, expected and observed results, and sanitized evidence. Only mark the exact checks that passed. Never present agent evidence as human sign-off.
+- **Needs Human Verification** — Keep checks requiring unavailable access, physical equipment, personal judgment or explicit human attestation open. Record the remaining steps and retain `needs-verification` while blocked.
+- **Needs Owner Decision** — Track unresolved scope, release and approval choices separately with `needs-decision`. Passing tests never grants approval.
+
 ## Permanent Safety Guardrails
 - **English for repository artifacts; match user language in chat:** Write all documentation, Issues, PRs, Discussions, commit messages, and handoff notes in clear, concise English. For interactive chat discussions with the human, reply in the language the human uses (e.g., Indonesian, Japanese, English).
 - **Public repo:** Never commit secrets, tokens, personal emails, private screenshots, or machine-local home paths.
 - **Branch protection:** Never edit, commit, or push directly to `main`; always work on a dedicated branch (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `design/`).
-- **Owner approval required:** Never force-push, merge PRs (canonical strategy: `--merge`), create git tags or releases, close `needs-verification` Issues or clear `[Human Verification]` boxes, close Milestones or Discussions, run `gh label create`, or execute destructive system commands without explicit owner approval.
+- **Owner approval required:** Never force-push, merge PRs (canonical strategy: `--merge`), create git tags or releases, waive human checks, clear owner gates, close Milestone Charters, Milestones or Discussions, run `gh label create`, or execute destructive system commands without explicit owner approval.

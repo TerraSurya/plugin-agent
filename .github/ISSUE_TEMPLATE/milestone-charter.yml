@@ -2,13 +2,13 @@ name: Milestone Charter
 description: Create the central organizing Charter & Release Gate Issue for a Milestone (vX.Y.Z).
 title: "[Milestone] vX.Y.Z Charter & Release Gate"
 type: Task
-labels: ["documentation", "needs-verification"]
+labels: ["documentation"]
 body:
   - type: markdown
     attributes:
       value: |
         Every active Milestone is anchored by one **Charter Issue** (`Order: 5`, `Module: Tooling`, `Priority: High`, `Effort: S`).
-        Link all related Discussions, scoped Issues, non-issue deliverables, and owner-only `[Human Verification]` gates here.
+        Link all related Discussions, scoped Issues, non-issue deliverables, and verification evidence here. Add blocker labels only when a check or decision is currently blocked.
   - type: textarea
     id: scope
     attributes:
@@ -16,7 +16,7 @@ body:
       description: State target Milestone version (vX.Y.Z), lifecycle state, and core outcomes.
       value: |
         - **Milestone:** `vX.Y.Z - <Short Title>`
-        - **State:** `Active` | `Code Complete · Pending Audit` | `Code Complete · Pending Human Verification` | `Released`
+        - **State:** `Active` | `Code Complete · Pending Audit` | `Code Complete · Pending Human Verification` | `Needs Owner Decision` | `Released`
         - **Summary:**
     validations:
       required: true
@@ -48,10 +48,11 @@ body:
   - type: textarea
     id: human_verification
     attributes:
-      label: Human Verification Gate (Owner-Only Sign-Off)
-      description: AI agents must NEVER check off these boxes, remove `needs-verification`, or close this Milestone without explicit owner confirmation.
+      label: Verification and Decisions
+      description: Mark passed technical checks with [Agent Verified] and evidence. Keep human attestations and owner decisions pending until explicitly confirmed.
       value: |
-        - [ ] [Human Verification] <manual check item>
-        - [ ] [Human Verification] Confirm 5-Point Milestone Audit and approve closing Milestone
+        - [ ] <technical check, expected result and evidence>
+        - [ ] [Human Verification] <remaining human check and reason, if applicable>
+        - [ ] [Owner Decision] Confirm 5-Point Milestone Audit and approve closing Milestone
     validations:
       required: true
