@@ -5,6 +5,26 @@ For the split repositories, follow the [application catalog guide](application-c
 
 `pa-cockpit` is the desktop manager for discovering, staging, auditing, editing, and syncing AI agent components (Skills, Rules, Agents, Hooks, Commands, and MCP servers) into your projects across Antigravity, Claude Code, Codex, OpenCode, and Cursor.
 
+## Choose a plugin scope
+
+In the Linux development build, open **Plugins → Manage**. Choose the scope and platform together. The controls describe a proposed destination. Switching tabs or scopes alone does not write to a host or a project.
+
+| Scope | Destination | How to proceed |
+| --- | --- | --- |
+| Global Platform | Current user of Codex, Claude Code or Antigravity across projects | Choose a native operation and preview it. No registered project is required. |
+| Project | Active workspace and its shared files | Stage components in Catalog. **Save & review sync** saves the target and mode in Cockpit and opens Sync & Diff. |
+| Local Overlay | Active workspace with private files and Git exclusions | Review the exclusions and proposed writes in Sync & Diff. |
+
+For project scopes, check the displayed project and folder before saving. Only **Apply Atomic Sync** writes the proposed files. If a staged source is missing, click **Review missing source**. Refresh the original source or explicitly stage its replacement before unstaging the missing selection. The missing selection pauses sync and prevents accidental removal.
+
+### Manage a global registration
+
+1. Click **List installed** to query the selected host. Check the plugin ID, version, enabled state, ownership and any duplicate scopes. **Select** fills the plugin ID. Resolve duplicates in the host before making a change.
+2. Choose **Install** or **Adopt** and enter the marketplace name or unpacked package directory. Adoption records a matching registration without changing its enabled state. For an already managed plugin, select a supported action such as **Disable**, **Update**, **Remove** or **Rollback**. These use the recorded source.
+3. Click **Preview**. Check the profile, package fingerprint, permissions and native command. Editing the form invalidates the review. Confirm only the intended change. **Verified** means a fresh native process checked the result. Signed-in invocation is a separate test.
+4. For Claude Code, prefer a registered marketplace. If none offers the plugin, choose **Local setup** and preview the package directory. Confirm marketplace registration, then click **Use this marketplace**. Preview and confirm installation separately.
+5. If an operation stops midway, check the host and repeat the same preview. **Finish recovery** can verify an existing result without repeating the native command. A retry with a command requires a fresh review. See [supported operations and rollback limits](plugin-inventory.md#manage-a-user-plugin).
+
 ---
 
 ## 1. The 3-Pane Workspace & 5-Step Workflow
