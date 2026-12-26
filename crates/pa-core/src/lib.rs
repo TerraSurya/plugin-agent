@@ -31,8 +31,8 @@ pub use injector::{
     apply_multi_target_injection_with_patches, apply_project_injection,
     apply_project_injection_with_patches, build_project_manifest, classify_member_folders,
     decode_overlay_config_key, encode_overlay_config_key, inject_cursor_mdc_globs,
-    inject_paths_frontmatter, load_lockfile, load_manifest, plan_project_injection, save_lockfile,
-    save_manifest, sync_git_info_exclude,
+    inject_paths_frontmatter, load_lockfile, load_manifest, plan_project_injection,
+    resolve_git_common_dir, save_lockfile, save_manifest, sync_git_info_exclude,
 };
 pub use inventory::{
     ComponentOwnership, CrossSourceSlugCollision, FolderRole, NativeCollisionKind,

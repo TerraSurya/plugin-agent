@@ -105,7 +105,7 @@ fn validate_git_ref(git_ref: &str) -> AdapterResult<()> {
     Ok(())
 }
 
-fn is_commit_sha(git_ref: &str) -> bool {
+pub(crate) fn is_commit_sha(git_ref: &str) -> bool {
     (7..=40).contains(&git_ref.len()) && git_ref.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

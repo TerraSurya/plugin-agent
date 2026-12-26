@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use iced::widget::text_editor;
 use pa_adapters::{GatewaySavingsPreview, UpstreamIndex};
 use pa_core::{
-    BudgetSummary, ComponentKind, GraphPreview, InjectionMode, MemberFolderKind, PlatformTarget,
-    summarize_budget,
+    BudgetSummary, ComponentKind, InjectionMode, MemberFolderKind, PlatformTarget, summarize_budget,
 };
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 20_000;
@@ -184,7 +183,6 @@ pub enum ComponentSyncState {
 /// never reads `SKILL.md` / `references/**` or probes the filesystem.
 #[derive(Debug, Clone)]
 pub struct PreviewCache {
-    pub graph_preview: Option<GraphPreview>,
     pub budget: BudgetSummary,
     pub breakdown: CategoryBreakdown,
     pub gateway_savings: GatewaySavingsPreview,
@@ -196,7 +194,6 @@ pub struct PreviewCache {
 impl Default for PreviewCache {
     fn default() -> Self {
         Self {
-            graph_preview: None,
             budget: summarize_budget(&[], Some(DEFAULT_CONTEXT_LIMIT)),
             breakdown: CategoryBreakdown::default(),
             gateway_savings: GatewaySavingsPreview::default(),

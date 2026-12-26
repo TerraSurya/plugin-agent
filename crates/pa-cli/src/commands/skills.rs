@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, PathBuf};
 use std::process::ExitCode;
 
 use pa_adapters::{index_upstream_tree, resolve_head_sha};
 use pa_core::{
     BudgetWarning, ComponentKind, HubEntry, ReduceOptions, RetrievalRequest, RouterOptions,
-    compile_hub_router, detect_overlapping_scopes, estimate_skill_dir_tokens,
+    compile_hub_router, detect_overlapping_scopes, estimate_skill_dir_tokens, normalize_lexical,
     reduce_skill_markdown, retrieve_within_budget, split_oversized_skill, summarize_budget,
+    walk_files_no_symlinks,
 };
 
 use crate::skill_loader::load_indexed_skills;
@@ -295,18 +296,19 @@ pub fn compile_router(
 
     let src_refs_dir = src_dir.join("references");
     let mut reserved_names = BTreeSet::new();
-    let mut existing_refs: Vec<(PathBuf, PathBuf)> = Vec::new();
-    if let Ok(meta) = fs::symlink_metadata(&src_refs_dir)
-        && meta.is_dir()
-        && !meta.file_type().is_symlink()
-    {
-        collect_regular_files_recursive(&src_refs_dir, &src_refs_dir, &mut existing_refs);
-        for (rel_path, _) in &existing_refs {
-            if rel_path.components().count() == 1
-                && let Some(file_name) = rel_path.file_name().and_then(|n| n.to_str())
-            {
-                reserved_names.insert(file_name.to_string());
-            }
+    let existing_refs: Vec<(PathBuf, PathBuf)> = walk_files_no_symlinks(&src_refs_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| {
+            let rel = p.strip_prefix(&src_refs_dir).ok()?.to_path_buf();
+            Some((rel, p))
+        })
+        .collect();
+    for (rel_path, _) in &existing_refs {
+        if rel_path.components().count() == 1
+            && let Some(file_name) = rel_path.file_name().and_then(|n| n.to_str())
+        {
+            reserved_names.insert(file_name.to_string());
         }
     }
 
@@ -420,51 +422,6 @@ fn resolve_regular_skill_file(path: &std::path::Path) -> Result<PathBuf, String>
     Ok(src_file)
 }
 
-fn collect_regular_files_recursive(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = read_dir
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .collect();
-    entries.sort();
-    for entry_path in entries {
-        let Ok(meta) = fs::symlink_metadata(&entry_path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_regular_files_recursive(base, &entry_path, out);
-        } else if meta.is_file()
-            && let Ok(rel) = entry_path.strip_prefix(base)
-        {
-            out.push((rel.to_path_buf(), entry_path));
-        }
-    }
-}
-
-fn lexical_normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::Prefix(p) => out.push(p.as_os_str()),
-            Component::RootDir => out.push(comp.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else if !path.is_absolute() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            Component::Normal(seg) => out.push(seg),
-        }
-    }
-    out
-}
-
 pub(crate) fn prepare_out_dir(
     src_dir: &std::path::Path,
     out_dir: &std::path::Path,
@@ -491,7 +448,7 @@ pub(crate) fn prepare_out_dir(
     } else {
         out_dir.to_path_buf()
     };
-    let norm_out = lexical_normalize_path(&abs_out);
+    let norm_out = normalize_lexical(&abs_out);
 
     if let Some(ancestor) = norm_out.ancestors().find(|p| p.exists()) {
         let anc_canon = fs::canonicalize(ancestor).map_err(|e| {

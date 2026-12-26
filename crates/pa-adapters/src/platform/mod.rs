@@ -10,7 +10,9 @@ pub mod emit;
 pub mod gateway;
 pub mod targets;
 
-pub use config_patch::{collect_component_config_patch, combine_hook_patches};
+pub use config_patch::{
+    collect_component_config_patch, combine_hook_patches, expected_mcp_config_key_path,
+};
 pub use emit::collect_component_emitted_files;
 pub use gateway::{
     GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID,

@@ -1850,3 +1850,297 @@ fn issue_126_namespaced_slug_sync_state_and_stage_deps_remaining() {
     assert_eq!(remaining.missing_deps.len(), 1);
     assert_eq!(remaining.missing_deps[0].1, "tail-dep");
 }
+
+#[test]
+fn issue_144_mcp_config_attribution_is_scoped_per_server_key() {
+    use crate::state::ComponentSyncState;
+
+    let tmp = TempDir::new("144-mcp-attribution");
+    let proj_dir = tmp.path().join("proj");
+    fs::create_dir_all(&proj_dir).unwrap();
+    let val_a = r#"{"command":"npx","args":["-y","mcp-a"]}"#;
+    fs::write(
+        proj_dir.join(".mcp.json"),
+        format!("{{\n  \"mcpServers\": {{\n    \"mcp-a\": {val_a}\n  }}\n}}\n"),
+    )
+    .unwrap();
+
+    let mut app = boot_isolated(tmp.path());
+    let mut proj = ProjectEntry::new("Proj", proj_dir.to_string_lossy().into_owned(), false);
+    proj.target_platform = PlatformTarget::ClaudeCode;
+    proj.injection_mode = InjectionMode::LocalOverlay;
+    proj.selected_ids.insert(String::from("local::mcp-a"));
+    proj.selected_ids.insert(String::from("local::mcp-b"));
+
+    let proj_key = proj_dir.to_string_lossy().into_owned();
+    let hash_a = pa_core::canonical_value_hash(pa_core::ConfigFormat::Json, val_a).unwrap();
+    proj.overlay_hashes.insert(
+        proj_key,
+        [(
+            pa_core::encode_overlay_config_key(".mcp.json", "/mcpServers/mcp-a"),
+            hash_a,
+        )]
+        .into_iter()
+        .collect(),
+    );
+    proj.refresh_disk_sync_cache();
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+
+    // LocalOverlay: mcp-a is Synced, unsynced mcp-b sharing .mcp.json must stay Staged.
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-a",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Synced
+    );
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-b",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Staged
+    );
+
+    // last_multi_report: conflict on mcp-a must NOT mark mcp-b as Conflict.
+    app.projects[0].last_multi_report = Some(pa_core::MultiTargetInjectionReport {
+        dry_run: true,
+        targets: vec![pa_core::TargetSyncResult {
+            target_root: proj_dir.clone(),
+            is_primary: true,
+            effective_scopes: Vec::new(),
+            report: pa_core::InjectionReport {
+                dry_run: true,
+                plan: pa_core::SyncPlan {
+                    changes: vec![
+                        pa_core::PlannedFileChange {
+                            relative_path: String::from(".mcp.json#/mcpServers/mcp-a"),
+                            action: pa_core::SyncActionKind::ConflictLocalModified,
+                            previous_hash: Some(String::from("old")),
+                            desired_hash: Some(String::from("new")),
+                            current_disk_hash: Some(String::from("disk")),
+                        },
+                        pa_core::PlannedFileChange {
+                            relative_path: String::from(".mcp.json#/mcpServers/mcp-b"),
+                            action: pa_core::SyncActionKind::Unchanged,
+                            previous_hash: Some(String::from("b")),
+                            desired_hash: Some(String::from("b")),
+                            current_disk_hash: Some(String::from("b")),
+                        },
+                    ],
+                },
+                written_files: Vec::new(),
+                removed_files: Vec::new(),
+                skipped_conflicts: vec![String::from(".mcp.json#/mcpServers/mcp-a")],
+                excluded_overlay_paths: Vec::new(),
+                updated_lockfile: pa_core::ProjectLockfile::default(),
+            },
+        }],
+    });
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-a",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Conflict
+    );
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-b",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Synced
+    );
+
+    // cached_disk_conflicts: conflict on mcp-a must NOT mark mcp-b (or gateway skill) as Conflict.
+    app.projects[0].last_multi_report = None;
+    app.projects[0]
+        .cached_disk_conflicts
+        .insert(String::from(".mcp.json#/mcpServers/mcp-a"));
+    app.projects[0].cached_disk_conflicts.insert(String::from(
+        ".mcp.json#/mcpServers/my-plugin-agent-gateway-extra",
+    ));
+    app.projects[0].injection_strategy = pa_core::InjectionStrategy::McpGateway;
+    app.projects[0]
+        .selected_ids
+        .insert(String::from("local::gw-skill"));
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-a",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Conflict
+    );
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-b",
+            Some(ComponentKind::McpServer)
+        ),
+        ComponentSyncState::Staged
+    );
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "gw-skill",
+            Some(ComponentKind::Skill)
+        ),
+        ComponentSyncState::Staged
+    );
+}
+
+#[test]
+fn issue_144_member_folder_add_refreshes_disk_sync_and_non_active_caches() {
+    use crate::state::ComponentSyncState;
+
+    let tmp = TempDir::new("144-caches");
+    let src_a = tmp.path().join("src-a");
+    let src_b = tmp.path().join("src-b");
+    let proj_0 = tmp.path().join("proj-0");
+    let proj_1 = tmp.path().join("proj-1");
+    let ext_1 = tmp.path().join("ext-1");
+    let ext_2 = tmp.path().join("ext-2");
+    write_skill(&src_a, "dup", "Dup A");
+    write_skill(&src_b, "dup", "Dup B");
+    fs::create_dir_all(&proj_0).unwrap();
+    fs::create_dir_all(&proj_1).unwrap();
+
+    // Pre-seed drifted managed files inside ext_1 and ext_2.
+    for ext in [&ext_1, &ext_2] {
+        let skill_path = ext.join(".agents/skills/dup/SKILL.md");
+        fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+        fs::write(&skill_path, "locally edited").unwrap();
+        let mut lock = load_lockfile(ext).unwrap();
+        lock.entries.insert(
+            String::from("dup"),
+            pa_core::LockEntry {
+                component_id: String::from("dup"),
+                source_id: String::from("src-a"),
+                source_url: String::new(),
+                commit_sha: None,
+                content_hash: String::from("expected-hash"),
+                risk_tier: pa_core::RiskTier::Tier0Declarative,
+                emitted_files: [(
+                    String::from(".agents/skills/dup/SKILL.md"),
+                    String::from("expected-hash"),
+                )]
+                .into_iter()
+                .collect(),
+                owned_config_keys: Default::default(),
+                origin: None,
+            },
+        );
+        pa_core::save_lockfile(ext, &lock).unwrap();
+    }
+
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![
+        SourceConfig {
+            id: String::from("src-a"),
+            provider: ProviderKind::Local,
+            location: src_a.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+        SourceConfig {
+            id: String::from("src-b"),
+            provider: ProviderKind::Local,
+            location: src_b.to_string_lossy().into_owned(),
+            git_ref: None,
+            enabled: true,
+            pinned_sha: None,
+        },
+    ];
+    app.projects.push(ProjectEntry::new(
+        "Active",
+        proj_0.to_string_lossy().into_owned(),
+        false,
+    ));
+    let mut inactive = ProjectEntry::new("Inactive", proj_1.to_string_lossy().into_owned(), false);
+    inactive
+        .selected_ids
+        .insert(make_selection_key("src-a", "dup"));
+    inactive.sync_state_cache.component_sync_states.insert(
+        make_selection_key("src-a", "dup"),
+        ComponentSyncState::Synced,
+    );
+    app.projects.push(inactive);
+    app.active_project_idx = 0;
+
+    // 1. AddMemberFolder refreshes disk_sync_cache immediately.
+    let _ = app.update(Message::MemberInputChanged(
+        ext_1.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddMemberFolder);
+    assert!(
+        app.projects[0]
+            .sync_state_cache
+            .disk_conflicts
+            .contains(&(ext_1.clone(), String::from(".agents/skills/dup/SKILL.md"))),
+        "AddMemberFolder must refresh disk_sync_cache for the newly added external target"
+    );
+
+    // 2. MemberFolderPicked refreshes disk_sync_cache immediately.
+    let _ = app.update(Message::MemberFolderPicked(Some(
+        ext_2.to_string_lossy().into_owned(),
+    )));
+    assert!(
+        app.projects[0]
+            .sync_state_cache
+            .disk_conflicts
+            .contains(&(ext_2.clone(), String::from(".agents/skills/dup/SKILL.md"))),
+        "MemberFolderPicked must refresh disk_sync_cache for the newly added external target"
+    );
+
+    // 3. Reloading sources refreshes non-active sidebar project's component_sync_states.
+    app.reload_all_sources();
+    assert_eq!(
+        app.cached_component_sync_state(&app.projects[1], "src-a", "dup"),
+        ComponentSyncState::Staged,
+        "reload_all_sources must invalidate stale component_sync_states on non-active projects"
+    );
+
+    // 4. ToggleNamespaceCollidingSlugs updates compute_desired_collision_targets and inventory.
+    app.projects[0]
+        .selected_ids
+        .insert(make_selection_key("src-a", "dup"));
+    app.projects[0]
+        .selected_ids
+        .insert(make_selection_key("src-b", "dup"));
+    let before_targets = app.compute_desired_collision_targets(&app.projects[0]);
+    assert!(
+        before_targets
+            .iter()
+            .any(|(_, id, rel)| id == "dup" && rel.contains("/dup/"))
+    );
+
+    let _ = app.update(Message::ToggleNamespaceCollidingSlugs);
+    assert!(app.namespace_colliding_slugs);
+    let after_targets = app.compute_desired_collision_targets(&app.projects[0]);
+    assert!(
+        after_targets
+            .iter()
+            .any(|(_, id, rel)| id == "src-a--dup" && rel.contains("/src-a--dup/")),
+        "compute_desired_collision_targets must prefix colliding slugs when namespacing is enabled: {after_targets:?}"
+    );
+    assert!(
+        after_targets
+            .iter()
+            .any(|(_, id, rel)| id == "src-b--dup" && rel.contains("/src-b--dup/")),
+        "compute_desired_collision_targets must prefix colliding slugs when namespacing is enabled: {after_targets:?}"
+    );
+}

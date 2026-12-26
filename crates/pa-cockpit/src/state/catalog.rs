@@ -156,11 +156,11 @@ impl Cockpit {
             .collect()
     }
 
-    /// Detects cross-source `(kind, slug)` collisions among the active project's selected components.
-    pub fn active_cross_source_collisions(&self) -> Vec<CrossSourceSlugCollision> {
-        let Some(project) = self.active_project() else {
-            return Vec::new();
-        };
+    /// Detects cross-source `(kind, slug)` collisions among `project`'s selected components.
+    pub fn cross_source_collisions_for(
+        &self,
+        project: &ProjectEntry,
+    ) -> Vec<CrossSourceSlugCollision> {
         let (_, target_keys) = self.resolve_selected_with_deps(project);
         let mut entries = Vec::new();
         for key in &target_keys {
@@ -169,6 +169,14 @@ impl Cockpit {
             }
         }
         detect_cross_source_slug_collisions(&entries)
+    }
+
+    /// Detects cross-source `(kind, slug)` collisions among the active project's selected components.
+    pub fn active_cross_source_collisions(&self) -> Vec<CrossSourceSlugCollision> {
+        let Some(project) = self.active_project() else {
+            return Vec::new();
+        };
+        self.cross_source_collisions_for(project)
     }
 
     /// Builds a dry-run preview before staging all compatible components in a group.

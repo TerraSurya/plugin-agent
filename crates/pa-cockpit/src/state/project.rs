@@ -9,7 +9,8 @@ use pa_core::{
     ComponentKind, ComponentOwnership, FolderRole, InjectionMode, InjectionReport,
     InjectionStrategy, MemberFolderKind, MultiTargetInjectionReport, NativeCollisionWarning,
     NativeComponentEntry, OwnedKeyEntry, PlatformTarget, ProjectInventory, ProjectLockfile,
-    classify_member_folders, decode_overlay_config_key, load_lockfile, sha256_hex,
+    SlugCollisionStrategy, classify_member_folders, decode_overlay_config_key, load_lockfile,
+    resolve_effective_slug, sha256_hex,
 };
 
 use crate::config::{self, PersistedProject};
@@ -386,19 +387,38 @@ impl Cockpit {
             }
         }
 
+        let colliding_pairs: BTreeSet<(ComponentKind, String)> = if self.namespace_colliding_slugs {
+            self.cross_source_collisions_for(project)
+                .into_iter()
+                .map(|c| (c.kind, c.slug))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         let adapter = adapter_for(project.target_platform);
         let (_, target_keys) = self.resolve_selected_with_deps(project);
         let use_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
         let mut desired = Vec::new();
         for key in &target_keys {
-            let Some((_, _, _, comp)) = self.resolve_component(key) else {
+            let Some((src, _, _, comp)) = self.resolve_component(key) else {
                 continue;
             };
             if use_gateway && comp.kind == ComponentKind::Skill {
                 continue;
             }
+            let is_colliding = colliding_pairs.contains(&(comp.kind, comp.id.clone()));
+            let effective_slug = if self.namespace_colliding_slugs {
+                resolve_effective_slug(
+                    &src.id,
+                    &comp.id,
+                    is_colliding,
+                    SlugCollisionStrategy::PrefixWithSourceId,
+                )
+            } else {
+                comp.id.clone()
+            };
             let Some(rel) = adapter
-                .target_path_for(Path::new(""), comp.kind, &comp.id)
+                .target_path_for(Path::new(""), comp.kind, &effective_slug)
                 .or_else(|| {
                     adapter
                         .config_target_for(&primary_path, comp.kind)
@@ -409,7 +429,7 @@ impl Cockpit {
             };
             let rel_posix = rel.to_string_lossy().replace('\\', "/");
             for root in &target_roots {
-                desired.push((root.clone(), comp.id.clone(), rel_posix.clone()));
+                desired.push((root.clone(), effective_slug.clone(), rel_posix.clone()));
             }
         }
         desired

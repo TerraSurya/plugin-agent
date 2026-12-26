@@ -572,6 +572,21 @@ fn collect_hook_patches(
     Ok(out)
 }
 
+/// Computes the canonical config key path for an MCP server component on `target`
+/// without touching the filesystem (e.g. `"/mcpServers/demo"` or `"mcp_servers.demo"`).
+pub fn expected_mcp_config_key_path(
+    target: PlatformTarget,
+    format: ConfigFormat,
+    server_id: &str,
+) -> Option<String> {
+    let slug = sanitize_component_slug(server_id)?;
+    let container_key = platform_spec(target).mcp_json_container_key;
+    Some(match format {
+        ConfigFormat::Json => format!("/{container_key}/{}", escape_json_pointer_segment(&slug)),
+        ConfigFormat::Toml => format!("{container_key}.{}", format_toml_key_segment(&slug)),
+    })
+}
+
 pub(crate) fn escape_json_pointer_segment(seg: &str) -> String {
     seg.replace('~', "~0").replace('/', "~1")
 }

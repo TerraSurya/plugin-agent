@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use pa_core::{
     ReduceOptions, RetrievalRequest, SkillCandidate, parse_skill_markdown, reduce_skill_markdown,
-    retrieve_within_budget,
+    retrieve_within_budget, validate_relative_path, walk_files_no_symlinks,
 };
 use serde_json::{Map, Value, json};
 
@@ -716,87 +716,47 @@ fn tool_read_skill_resource(
 }
 
 fn resolve_safe_resource_path(skill_dir: &Path, rel_raw: &str) -> Result<PathBuf, String> {
-    if rel_raw.contains('\0') {
-        return Err("invalid path: contains NUL byte".into());
-    }
     if rel_raw.starts_with('/') || rel_raw.starts_with('\\') {
         return Err("invalid path: absolute paths are rejected".into());
     }
-
-    let rel = Path::new(rel_raw);
-    let mut current = skill_dir.to_path_buf();
-    let mut saw_normal = false;
-
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(seg) => {
-                saw_normal = true;
-                current.push(seg);
-                let meta = fs::symlink_metadata(&current)
-                    .map_err(|_| format!("resource `{rel_raw}` not found"))?;
-                if meta.file_type().is_symlink() {
-                    return Err(format!(
-                        "invalid path: symlinks are rejected in `{rel_raw}`"
-                    ));
-                }
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                return Err("invalid path: parent traversal `..` is rejected".into());
-            }
-            Component::RootDir | Component::Prefix(_) => {
-                return Err("invalid path: absolute paths are rejected".into());
-            }
-        }
-    }
-
-    if !saw_normal {
-        return Err("invalid path: empty relative path".into());
-    }
-
+    let candidate =
+        validate_relative_path(skill_dir, rel_raw).map_err(|err| format!("invalid path: {err}"))?;
     let canon_target =
-        fs::canonicalize(&current).map_err(|_| format!("resource `{rel_raw}` not found"))?;
+        fs::canonicalize(&candidate).map_err(|_| format!("resource `{rel_raw}` not found"))?;
     if !canon_target.starts_with(skill_dir) {
         return Err("invalid path: resolved path escapes skill directory".into());
     }
-
     Ok(canon_target)
 }
 
 fn list_safe_resources(skill_dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_safe_resources(skill_dir, skill_dir, &mut out);
-    out.sort();
-    out
-}
-
-fn collect_safe_resources(root: &Path, dir: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+    let Ok(paths) = walk_files_no_symlinks(skill_dir) else {
+        return Vec::new();
     };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .collect();
-    paths.sort();
-
+    let mut out = Vec::new();
     for path in paths {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Ok(rel) = path.strip_prefix(skill_dir) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
+        if rel.components().any(|c| {
+            matches!(
+                c,
+                Component::Normal(name)
+                    if matches!(
+                        name.to_str(),
+                        Some(".git" | "__pycache__" | "node_modules")
+                    )
+            )
+        }) {
             continue;
         }
-        if meta.is_dir() {
-            collect_safe_resources(root, &path, out);
-        } else if meta.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if rel_str != "SKILL.md" {
-                out.push(rel_str);
-            }
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str != "SKILL.md" {
+            out.push(rel_str);
         }
     }
+    out.sort();
+    out
 }
 
 #[cfg(test)]
@@ -1238,6 +1198,31 @@ mod tests {
                 .unwrap()
                 .contains("byte limit")
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_safe_resources_filters_noise_dirs_and_rejects_backslash_abs_path() {
+        let root = make_temp_dir("resource-filter");
+        let skill_dir = root.join("skills").join("filter");
+        fs::create_dir_all(skill_dir.join("references")).unwrap();
+        fs::create_dir_all(skill_dir.join(".git")).unwrap();
+        fs::create_dir_all(skill_dir.join("__pycache__")).unwrap();
+        fs::create_dir_all(skill_dir.join("node_modules/pkg")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: filter\ndescription: Filter test.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(skill_dir.join("references/guide.md"), "Guide.\n").unwrap();
+        fs::write(skill_dir.join(".git/config"), "git").unwrap();
+        fs::write(skill_dir.join("__pycache__/mod.pyc"), "pyc").unwrap();
+        fs::write(skill_dir.join("node_modules/pkg/index.js"), "js").unwrap();
+
+        let listed = list_safe_resources(&skill_dir);
+        assert_eq!(listed, vec!["references/guide.md"]);
+        assert!(resolve_safe_resource_path(&skill_dir, r"\etc\passwd").is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

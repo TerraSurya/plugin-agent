@@ -10,6 +10,7 @@ use pa_core::ProviderKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::git::is_commit_sha;
 use crate::inspector::{validate_open_git_url, validate_package_spec};
 use crate::manifest::ParsedPluginMeta;
 use crate::source::{AdapterError, AdapterResult, PluginUpstreamMeta};
@@ -182,7 +183,7 @@ where
                     ),
                     Some(pinned)
                         if u.provider == ProviderKind::Git
-                            && !is_git_hex_sha(pinned)
+                            && !is_commit_sha(pinned)
                             && !refs_match(pinned, &latest) =>
                     {
                         (
@@ -398,10 +399,6 @@ fn find_in_path(binary: &str) -> Option<PathBuf> {
     find_in_path_env(binary, &path_var)
 }
 
-fn is_git_hex_sha(s: &str) -> bool {
-    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn validate_git_ref_arg(s: &str) -> Result<(), String> {
     if s.is_empty()
         || s.starts_with('-')
@@ -419,7 +416,7 @@ pub(crate) fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, St
             validate_open_git_url(&u.url).map_err(|e| e.to_string())?;
             let query_ref = match u.git_ref.as_deref() {
                 None => "HEAD",
-                Some(r) if is_git_hex_sha(r) => "HEAD",
+                Some(r) if is_commit_sha(r) => "HEAD",
                 Some(r) => {
                     validate_git_ref_arg(r)?;
                     r

@@ -602,7 +602,11 @@ impl Cockpit {
             Message::ToggleNamespaceCollidingSlugs => {
                 self.namespace_colliding_slugs = !self.namespace_colliding_slugs;
                 self.invalidate_active_reports();
-                self.refresh_derived_caches();
+                if self.projects.is_empty() {
+                    self.refresh_derived_caches();
+                } else {
+                    self.refresh_active_project_inventory();
+                }
                 self.set_status(
                     if self.namespace_colliding_slugs {
                         "Cross-source slug collisions will be prefixed with <source_id>--"
@@ -663,6 +667,7 @@ impl Cockpit {
                         p.member_folders.push(expanded.clone());
                         p.last_report = None;
                         p.last_multi_report = None;
+                        p.refresh_disk_sync_cache();
                     }
                     self.refresh_active_project_inventory();
                     self.persist();
@@ -682,6 +687,7 @@ impl Cockpit {
                         p.member_folders.push(expanded);
                         p.last_report = None;
                         p.last_multi_report = None;
+                        p.refresh_disk_sync_cache();
                     }
                     self.member_input.clear();
                     self.refresh_active_project_inventory();
