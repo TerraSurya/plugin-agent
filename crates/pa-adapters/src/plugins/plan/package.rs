@@ -126,7 +126,19 @@ fn fingerprint(root: &Path) -> Result<String, String> {
                 .map_err(|_| "unexpected package path")?
                 .to_str()
                 .ok_or("invalid filename")?;
-            hashes.insert(key.to_owned(), sha256_hex(&contents));
+            #[cfg(unix)]
+            let executable = {
+                use std::os::unix::fs::PermissionsExt;
+                item.metadata()
+                    .map_err(|_| "unreadable permissions")?
+                    .permissions()
+                    .mode()
+                    & 0o111
+                    != 0
+            };
+            #[cfg(not(unix))]
+            let executable = false;
+            hashes.insert(key.to_owned(), (sha256_hex(&contents), executable));
         }
     }
     let bytes = serde_json::to_vec(&hashes).map_err(|_| "cannot fingerprint package")?;

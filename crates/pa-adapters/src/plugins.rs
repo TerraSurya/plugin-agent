@@ -1,4 +1,4 @@
-//! Read-only native plugin discovery. Project injection and package catalogs
+//! Native plugin discovery and installation. Project injection and package catalogs
 //! are independent of what a host reports as installed.
 
 pub mod plan;
@@ -63,7 +63,11 @@ pub fn capabilities(target: PlatformTarget) -> Capabilities {
         } else {
             Supported
         },
-        install: native,
+        install: if executable.is_some() {
+            Supported
+        } else {
+            Unsupported
+        },
         enable: toggle,
         disable: toggle,
         update: if target == ClaudeCode {
@@ -102,6 +106,8 @@ pub struct Registration {
     pub project_enabled: Option<bool>,
     pub managed: bool,
     pub duplicate: bool,
+    #[serde(skip)]
+    location: Option<std::path::PathBuf>,
 }
 
 // Only extract display metadata. Hosts may include full MCP environments,
@@ -120,6 +126,8 @@ struct Row {
     project_enabled: Option<bool>,
     installed: Option<bool>,
     install_policy: Option<String>,
+    path: Option<std::path::PathBuf>,
+    read_from_folder: Option<std::path::PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -186,13 +194,25 @@ fn parse(
         if let Some(index) = duplicate {
             installed[index].duplicate = true;
         }
+        if row.scope.as_ref().is_some_and(|scope| !label(scope)) {
+            return Err(INVALID);
+        }
         installed.push(Registration {
             plugin,
-            scope: row.scope.filter(|s| label(s)),
+            scope: row.scope,
             enabled: row.enabled,
             project_enabled: row.project_enabled,
             managed: false,
             duplicate: duplicate.is_some(),
+            location: match host {
+                PlatformTarget::Codex => row
+                    .source
+                    .as_ref()
+                    .and_then(|s| s["path"].as_str())
+                    .map(Into::into),
+                PlatformTarget::ClaudeCode => row.read_from_folder,
+                _ => row.path,
+            },
         });
     }
     let available = if include_available {
@@ -235,7 +255,9 @@ pub fn discover(target: PlatformTarget, available: bool) -> Result<Inventory, St
             format!("{program} plugin list: {error}")
         }
     })?;
-    parse(target, &data, available).map_err(|e| format!("{program}: {e}"))
+    let mut inventory = parse(target, &data, available).map_err(|e| format!("{program}: {e}"))?;
+    plan::mark_managed(target, &mut inventory);
+    Ok(inventory)
 }
 
 fn capture(command: &mut Command, limit: Duration) -> std::io::Result<Vec<u8>> {
@@ -361,7 +383,6 @@ mod tests {
         );
         for row in PlatformTarget::ALL.map(capabilities) {
             for operation in [
-                row.install,
                 row.enable,
                 row.disable,
                 row.update,

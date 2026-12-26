@@ -2282,6 +2282,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "roxmltree 0.21.3",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "tempfile",
@@ -2299,6 +2300,7 @@ dependencies = [
  "pa-core",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

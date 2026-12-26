@@ -13,9 +13,9 @@ pa plugins list --target claude-code --available --json
 
 | Host CLI tested | Inventory | Available offers | Install | Enable / disable | Update | Remove | Rollback |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Codex 0.174.0 (`codex`) | Yes | Yes | Native only | — | — | Native only | — |
-| Antigravity 1.6.4 (`agy`) | Yes | — | Native only | Native only | — | Native only | — |
-| Claude Code 2.1.358 (`claude`) | Yes | Yes | Native only | Native only | Native only | Native only | — |
+| Codex 0.174.0 (`codex`) | Yes | Yes | Yes | — | — | Native only | — |
+| Antigravity 1.6.4 (`agy`) | Yes | — | Yes | Native only | — | Native only | — |
+| Claude Code 2.1.358 (`claude`) | Yes | Yes | Yes | Native only | Native only | Native only | — |
 | OpenCode and Cursor | — | — | — | — | — | — | — |
 
 The target is `codex` for an installed host and `codex-local` when building a package. The ChatGPT web bundle has no local CLI adapter.
@@ -24,7 +24,7 @@ The target is `codex` for an installed host and `codex-local` when building a pa
 
 - `list` runs only the selected host's `plugin list --json` command. Add `--available` to request marketplace offers. The host can consult remote services and maintain its own caches. Use a trusted profile and working directory. The command does not install, enable, adopt or remove plugins. Project injection still uses `pa inject`.
 - `installed` contains registrations, including disabled entries and any built-ins the host reports. `available` contains separate offers, or `null` when omitted. An offer alone does not prove installation. An enabled registration does not prove that a signed-in chat invoked the plugin.
-- `source` identifies the marketplace or native source label. Missing metadata appears as `null` in JSON and `unknown` in text. Codex and Antigravity can omit scope. Do not infer user scope from the current directory. No registration is owned by this discovery feature, so `managed` is false.
+- `source` identifies the marketplace or native source label. Missing metadata appears as `null` in JSON and `unknown` in text. Codex and Antigravity can omit scope. Do not infer user scope from the current directory. A `managed` entry has a verified record in this profile and a matching native registration and cached payload. Disabled plugins can still be managed.
 - Repeated full IDs are flagged as `duplicate` on every matching registration. Check each scope before acting. Claude Code can list another project's registration. Its `project_enabled` flag describes the current project when supplied. No precedence is chosen automatically.
 
 A missing executable, failed command, unsupported query, invalid response, timeout (30 seconds) or oversized response (8 MiB) returns a nonzero exit status. With `--json`, read the error from stderr. Raw host stderr, installation paths, MCP configurations and credentials are excluded from the report.
@@ -33,7 +33,7 @@ A missing executable, failed command, unsupported query, invalid response, timeo
 
 Use the Linux development build. In Cockpit, open **Plugins → Global preview**, choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
 
-The CLI requires `--scope global`, `--dry-run` and exactly one source. For example, replace the marketplace names and paths below with your own.
+Start with `--scope global`, `--dry-run` and exactly one source. For example, replace the marketplace names and paths below with your own.
 
 ```sh
 pa install plugin-agent --target codex --scope global --dry-run --marketplace plugin-agent
@@ -57,6 +57,29 @@ Choose **Local setup** or pass `--package ./dist/plugins/claude-code/plugin-agen
 
 Add `--json` to receive the structured plan. A `preview` is a snapshot. A `marketplace-approval-required` result proposes only marketplace setup. Neither status creates files, registers a marketplace or installs anything. A `blocked` result has no commands and exits with failure. Discovery failures also exit with failure. The native list commands can update host caches.
 
-A matching registration, even a disabled or unmanaged one, stops the preview. Check `pa plugins list`, choose the intended scope, resolve conflicts in the host and preview again. No scope is automatically selected to replace another. Project injection and private overlays stay separate.
+An unmanaged registration, even a disabled one, blocks a new installation. Check `pa plugins list`, choose the intended scope, resolve conflicts in the host and preview again. No scope is automatically selected to replace another. Project injection and private overlays stay separate.
 
-Only locally inspectable marketplace entries with relative package paths are supported. Missing or ambiguous sources, mismatched identities, symlinks and special files block the plan. Inspection is limited to 4,096 entries, 64 MiB of file contents and 1 MiB per manifest. The revision hashes relative filenames and file contents. It is independent of the release tag and does not establish publisher trust. Recheck inventory and package contents before any future installation.
+Only locally inspectable marketplace entries with relative package paths are supported. Missing or ambiguous sources, mismatched identities, symlinks and special files block the plan. Inspection is limited to 4,096 entries, 64 MiB of file contents and 1 MiB per manifest. The revision hashes relative filenames, file contents and executable flags. It is independent of the release tag and does not establish publisher trust.
+
+## Apply a reviewed plan
+
+Use a trusted working directory, profile and host executable on an absolute PATH. Keep the package and marketplace stable while applying. Review the proposed access, source, user profile and action. To approve that single action, repeat the command with `--apply` and the displayed plan ID in place of `--dry-run`. This example assumes that the `plugin-agent` marketplace is already registered.
+
+```sh
+pa install plugin-agent --target codex --scope global --marketplace plugin-agent --dry-run
+# Replace PLAN_ID with the value you reviewed.
+pa install plugin-agent --target codex --scope global --marketplace plugin-agent --apply PLAN_ID
+pa plugins list --target codex
+```
+
+The CLI regenerates the plan under a profile lock. A changed plan requires another review. It passes native arguments directly to the selected host, then checks the registration in another process and compares the installed cache with the reviewed revision. A successful command alone is insufficient. Confirm from another directory with `pa plugins list`. This verifies registration only. Signed-in invocation is a separate check. Cockpit currently previews changes only.
+
+For Claude Code local setup, the first approval copies the package into the user profile and registers `pa-<id>`. Review the installation with `--marketplace pa-<id> --dry-run` and approve its own ID. Both native commands use `--scope user`. For Antigravity, keep the same unpacked package path when applying. None of these operations requires a project or changes `pa inject`.
+
+### Existing installations and recovery
+
+- **Repeat** the preview with the same source. An exact managed match reports `already-managed` with no native change. A changed version or payload needs separate resolution.
+- **Adopt** a single unmanaged user registration by adding `--adopt` to both preview and confirmation. Verify the ID, version, source, installed payload and enabled state. Adoption only records ownership. Resolve duplicates or project registrations in the native host first.
+- **Recover** by inspecting the native list and repeating the original preview after an interruption. If the change landed, confirm the recovery plan to finish recording it without another install. If the host shows no change and the destination is clear, review the retry. For interrupted marketplace setup, repeat the package preview before installing. A conflicting cache, modified copy, missing source or uncertain state blocks the operation. Inspect the host and restore the reviewed source or resolve the conflict before retrying. There is no automatic removal or rollback.
+
+Keep `<profile>/plugin-agent/records/<host>/` private. The CLI writes the intended operation, source path, version, fingerprint and prior enabled state atomically before native changes. A null prior state means no previous registration. Only a verified result establishes ownership. Records omit host output, credentials and settings. Native CLIs manage their own configuration and caches. Use the host's trusted profile and preserve the records for future maintenance.
