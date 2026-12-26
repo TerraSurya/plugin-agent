@@ -35,8 +35,8 @@ Identify the exact mode from the user's request. Never silently cross from a rea
 Never pick an arbitrary `Todo` issue and never assume a Milestone is finished just because `open_issues == 0`. Always route deterministically:
 
 1. **Fetch full state (Mode A):** Read open Milestones, Charter Issues (`[Milestone] v* Charter`), open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), open Discussions, and Project #1 `Status` + `Order`.
-2. **Global Human Verification Banner (mandatory):** Always list all open `needs-verification` Issues across all Milestones under **`Pending Human Verification (N items)`** so deferred manual checks remain visible and never get forgotten.
-3. **Active Milestone gate:** Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by owner-deferred `Needs Verification` items (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
+2. **Global Human Verification Banner (mandatory):** List open Issues with outstanding human checks across all Milestones under **`Pending Human Verification (N items)`**. Compare labels with checklists, flag discrepancies and list **Needs Owner Decision** separately. Count each Issue once per applicable list.
+3. **Active Milestone gate:** Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by explicitly owner-deferred checks or release decisions (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
 4. **Readiness gate:** Keep only non-Charter issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred`, `needs-decision`, or `needs-verification` labels.
 5. **Sequence & tie-breakers:** Sort remaining candidates by:
    1. Project #1 `Order` ascending (nulls last; Charter = `5`, work items in steps of `10`: `10, 20, 30, ...`)
@@ -47,24 +47,35 @@ Never pick an arbitrary `Todo` issue and never assume a Milestone is finished ju
    1. **Scope vs. Charter checklist:** Confirm every agreed deliverable in the Milestone Charter has a merged PR, a resolved Discussion, or an explicit deferral decision.
    2. **Linked Discussions check:** Confirm no open Discussion linked to the Milestone carries unresolved `needs-decision` / `needs-design` blockers.
    3. **Non-issue deliverables check:** Verify docs (`docs/README.md`, user guides, release notes), `Cargo.toml` `[workspace.package] version` sync, and a green `Plugin release` preview run on `main`.
-   4. **Pending Human Verification check:** Verify zero unchecked `[Human Verification]` boxes remain (or confirm explicit owner carry-over/waiver).
+   4. **Pending Human Verification check:** Check evidence against the intended revision and list any outstanding human checks or explicit owner carry-over/waiver. Report missing or failed technical checks as gaps.
    5. **Owner Sign-Off:** Emit a structured **Milestone Audit Report** (`Ready to Release` | `Gaps Found` | `Pending Human Verification`) and stop for explicit owner confirmation.
 
-### Human Verification Gate (Non-Negotiable)
-When the owner chooses to continue to a later Milestone while manual checks remain pending:
-- AI agents may mark code/CI complete, set Project #1 `Status` to **`Needs Verification`** (`b6929afb`), keep the `needs-verification` label, and post a test checklist with evidence.
-- **AI agents must NEVER:** close a `needs-verification` Issue, remove the `needs-verification` label, check off a `[Human Verification]` box in a Charter Issue, or close a Milestone containing unverified items without explicit owner confirmation.
-- If the owner explicitly waives or carries pending items across a release tag, list every pending item explicitly under **Pending Human Verification** in the release notes and keep them tracked in an open `Needs Verification` Issue / Charter.
+### Evidence and sign-off
+
+In Modes D and E, inspect the acceptance criteria and existing evidence before changing GitHub. In Mode A, report only. Split mixed criteria into separate checklist lines. Use the following categories in Issues and Charters with existing labels and Project #1 options.
+
+| Category | What to record | GitHub action |
+| --- | --- | --- |
+| **Agent Verified** | `[x] [Agent Verified]` for each objective check actually passed, with evidence below or linked. | Update the matching technical checklist. Keep incomplete work `Todo` or `In Progress`. |
+| **Needs Human Verification** | `[ ] [Human Verification]` with exact remaining steps, expected result and reason an agent cannot complete them (access, device, judgment or required human attestation). | Keep open with `needs-verification` and `Needs Verification` when blocked on a person. |
+| **Needs Owner Decision** | `[ ] [Owner Decision]` with the specific pending choice or approval. | Keep open with `needs-decision` while awaiting a decision. Use `In Progress` for active work or `Todo` for queued work. |
+
+1. **Exercise the actual behavior.** Use an isolated profile and test files when possible. For a GUI check, open the app, perform the action and inspect the result. A direct MCP call cannot establish automatic chat routing. A screenshot can show a rendered state but cannot prove smooth interaction.
+2. **Record evidence.** Include the commit or build, relevant app versions, inputs and steps, expected and observed results, a sanitized log excerpt, artifact summary or run link, and remaining gaps. Keep private screenshots local. Recheck affected behavior after changes. Failed checks need follow-up work. Untested checks stay unchecked.
+3. **Reconcile legacy checklists.** Move proven technical portions of old manual items to separate `[Agent Verified]` lines. Preserve every unresolved requirement. Never claim human sign-off. Only mark `[Human Verification]` or `[Owner Decision]` complete with explicit owner confirmation. A waiver or carry-over is a decision, never a pass. List carried checks under **Pending Human Verification** in release notes and keep them tracked in an open Issue or Charter.
+4. **Update tracking.** Apply both labels if both blockers exist, with `Needs Verification` taking precedence. Remove a stale blocker label only when no corresponding blocker remains. Future tests on unimplemented features do not block current development. Preserve unrelated metadata and read back the Issue, Charter and board status.
+5. **Complete only eligible Issues.** For a non-Charter Issue, close as completed and set `Done` only when all acceptance criteria have evidence, applicable changes are merged, CI passes and no human or owner gate remains. Use `Closes #<N>` only when merge will satisfy these conditions. Otherwise use `Refs #<N>`, including for Charters and checks that must run after merge. Release approval and Charter closure always require the owner.
 
 ### Mode A — Read-Only Status / Audit / Discussion
 *Zero local edits. Zero GitHub writes. Always surface Milestone Charter progress and a top-level `Pending Human Verification (N items)` banner.*
+Read each open Issue body and any linked evidence needed to classify it. Paginate all lists to include older items.
 
 ```bash
 git status -sb
 gh issue list --repo TerraSurya/plugin-agent --state open
 gh pr list --repo TerraSurya/plugin-agent
 gh api repos/TerraSurya/plugin-agent/milestones?state=all --jq '.[] | {number, title, state, open_issues, closed_issues}'
-gh api graphql -f query='{ repository(owner:"TerraSurya", name:"plugin-agent") { issues(first:50, states:[OPEN]) { nodes { number title milestone { title } labels(first:10) { nodes { name } } blockedBy(first:10) { nodes { number state } } issueFieldValues(first:10) { nodes { ... on IssueFieldSingleSelectValue { field { ... on IssueFieldSingleSelect { name } } name } } } } } discussions(first:20) { nodes { number title closed stateReason category { name } labels(first:10) { nodes { name } } comments { totalCount } } } } }'
+gh api graphql -f query='{ repository(owner:"TerraSurya", name:"plugin-agent") { issues(first:50, states:[OPEN]) { nodes { number title body milestone { title } labels(first:10) { nodes { name } } blockedBy(first:10) { nodes { number state } } issueFieldValues(first:10) { nodes { ... on IssueFieldSingleSelectValue { field { ... on IssueFieldSingleSelect { name } } name } } } } } discussions(first:20) { nodes { number title closed stateReason category { name } labels(first:10) { nodes { name } } comments { totalCount } } } } }'
 gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { items(first:50) { nodes { content { ... on Issue { number title state } } fieldValues(first:15) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { field { ... on ProjectV2SingleSelectField { name } } name } ... on ProjectV2ItemFieldTextValue { field { ... on ProjectV2Field { name } } text } ... on ProjectV2ItemFieldNumberValue { field { ... on ProjectV2Field { name } } number } } } } } } } }'
 ```
 
@@ -94,8 +105,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 
 **Open a new Milestone (always create a Milestone Charter Issue):**
 1. Create the Milestone (`vX.Y.Z - <Short Title>`).
-2. Immediately create one `Task` Charter Issue titled `[Milestone] vX.Y.Z Charter & Release Gate` (using `.github/ISSUE_TEMPLATE/milestone-charter.yml` structure) with all 6 mandatory metadata items (`Order: 5`, `Module: Tooling`, labels `documentation` and `needs-verification`, `Target Release: vX.Y.Z`).
-3. Record all linked Discussions, scoped Issues, non-issue deliverables, version sync steps, and `[Human Verification]` checkboxes inside the Charter.
+2. Immediately create one `Task` Charter Issue titled `[Milestone] vX.Y.Z Charter & Release Gate` (using `.github/ISSUE_TEMPLATE/milestone-charter.yml` structure) with all 6 mandatory metadata items (`Order: 5`, `Module: Tooling`, label `documentation`, `Target Release: vX.Y.Z`).
+3. Record all linked Discussions, scoped Issues, non-issue deliverables, version sync steps, and separate technical, human and owner checks. Apply blocker labels only for current blockers.
 
 **Create a Discussion (RFCs, ideas, Q&A, polls, announcements, showcase):**
 1. Pick the category matching the topic using the Section 3 Discussion Categories table (never default blindly to `Ideas`).
@@ -155,7 +166,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      - `zotero-cite`: `python3 -m unittest discover -s antigravity/zotero-cite/tests -v` and `python3 antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py antigravity/zotero-cite --strict --no-cli`
      - `orchestra-platform`: `uv --directory antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
 4. Commit with conventional prefix (`feat(...)`, `fix(...)`, `chore:`, `docs:`, `refactor:`) and push (`git push -u origin <branch>`).
-5. Open a Pull Request targeting `main` using the PR template and required metadata (no duplicate PR cards in Project #1 when linked via `Closes #<N>`):
+5. Open a Pull Request targeting `main` using the PR template and required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
    ```bash
    gh pr create --repo TerraSurya/plugin-agent --base main \
      --milestone "<open-milestone-title>" \
@@ -176,7 +187,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 *Preserve clean state and transfer context across sessions/agents/devices.*
 
 1. Apply existing triage labels as appropriate (`deferred`, `needs-decision`, or `needs-verification`). Never create new labels unilaterally.
-2. Update Project #1 `Status` only if accurate (`Todo` / `In Progress` / `Done`).
+2. Update Project #1 `Status` only if accurate (`Todo` / `In Progress` / `Needs Verification` / `Done`) under the evidence rules above.
 3. Leave the working tree clean or explicitly record the active branch name, HEAD commit SHA, and uncommitted files.
 4. Post a concise handoff comment on the Issue or Discussion containing: completed items, current branch/SHA, verification status, open decisions/blockers, and exact next command.
 
@@ -200,7 +211,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
   - `Q&A` (`DIC_kwDOWTa3Ms4DOIJ0`) — Technical or usage questions expecting a single accepted answer.
   - `Show and tell` (`DIC_kwDOWTa3Ms4DOIJ2`) — Plugin demos, `pa-cockpit` UI showcases, and experiments.
 - **Discussion Close Reasons (`DiscussionCloseReason`):** `RESOLVED` (locked decisions shipped or fully promoted to Issues), `OUTDATED` (superseded/obsolete), `DUPLICATE` (covered by another Discussion).
-- **Milestones (re-verify via Mode A):** Open: `#3 v0.2.0` (`Pending Human Verification`, Charter `#118`), `#4 v0.3.0` (Charter `#119`), `#7 v0.4.0` (Charter `#120`). Closed: `#1 v0.0.1`, `#2 v0.1.0`, `#5 v0.1.1`, `#6 v0.1.2`.
+- **Milestones:** Read current Milestones, Charters and blockers in Mode A before choosing work.
+
 - **SemVer (`x.y.z`) Policy:** `x` = breaking public contracts or `1.0.0` graduation; `y` = backwards-compatible Feature Milestone; `z` = batched Patch Milestone (never per PR). `Cargo.toml` `[workspace.package] version` is synced once per Milestone release via a Release-Prep PR and checked on tag pushes by `tools/check-release-ref.sh`.
 - **Verified Labels (29 — existing labels only):** `accessibility`, `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `dependencies`, `github_actions`, `javascript`, `architecture`, `agent-ready`, `needs-decision`, `needs-design`, `needs-reproduction`, `needs-verification`, `deferred`, `experimental`, `breaking-change`, `regression`, `technical-debt`, `performance`, `security`, `ui`, `ux`, `rfc`.
 - **Label Policy:** Never run `gh label create` unilaterally. If a label is missing, attach the closest existing label and propose `name`, `description`, `color`, and rationale to the owner first.
@@ -209,5 +221,5 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 
 - **Public repo privacy:** Never commit or post secrets, tokens, personal emails, private desktop screenshots, or machine-local home paths.
 - **Protected `main`:** Never commit/push directly to `main` or force-push any branch.
-- **Explicit owner approval required for:** `gh pr merge --merge`, git tags, GitHub Releases, closing issues as `not_planned`, closing `needs-verification` Issues or removing `needs-verification`, checking `[Human Verification]` Charter boxes, closing Milestones or Discussions (`closeDiscussion`), `gh label create`, and destructive host/repo operations.
-- **PR metadata rule:** Always use `--milestone`, existing `--label`, `--assignee "@me"`, and `PULL_REQUEST_TEMPLATE.md`; link issues via `Closes #<N>` without adding duplicate PR cards to Project #1.
+- **Explicit owner approval required for:** `gh pr merge --merge`, git tags, GitHub Releases, closing issues as `not_planned`, waiving or carrying over human checks, clearing owner gates, closing Charters, Milestones or Discussions (`closeDiscussion`), `gh label create`, and destructive host/repo operations.
+- **PR metadata rule:** Always use `--milestone`, existing `--label`, `--assignee "@me"`, and `PULL_REQUEST_TEMPLATE.md`; follow the `Closes` / `Refs` rules above and avoid duplicate PR cards in Project #1.

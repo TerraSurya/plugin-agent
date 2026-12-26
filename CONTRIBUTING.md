@@ -42,7 +42,7 @@ git checkout -b feat/my-change
      --assignee "@me" \
      --template PULL_REQUEST_TEMPLATE.md
    ```
-   Link related issues via `Closes #<number>` so they appear automatically under `Linked pull requests` in Project #1 without duplicating board cards.
+   Use `Closes #<number>` only when merging completes the Issue. Use `Refs #<number>` for Charters, pending decisions, partial work and post-merge checks.
 6. **Merge** only after review and required checks pass (canonical merge-commit strategy; branch deletion optional):
    ```bash
    gh pr merge --merge
@@ -64,7 +64,7 @@ Run the relevant checks before pushing:
 
 ## 4. Pull Request, Issue & Discussion Standards
 
-- Use `.github/PULL_REQUEST_TEMPLATE.md` for every PR and link related issues (`Closes #<number>`).
+- Use `.github/PULL_REQUEST_TEMPLATE.md` for every PR and link related issues as described above.
 - Use `.github/ISSUE_TEMPLATE/` when reporting bugs, proposing features, planning tasks, or drafting RFCs.
 - Keep PRs focused; avoid mixing unrelated changes or committing temporary artifacts.
 
@@ -88,13 +88,13 @@ Every active Milestone acts as the central organizing hub across Discussions, Is
 - **Commits & PR titles:** Omit version numbers on regular feature/fix commits and PR titles; target versions live in the native GitHub `--milestone` field and Project #1 `Target Release`.
 - **Single sync per release:** Sync `[workspace.package] version` in `Cargo.toml` once per Milestone release via a dedicated `chore/release-vX.Y.Z` PR before pushing the annotated tag `vX.Y.Z` (`tools/check-release-ref.sh` enforces the match on tag pushes). Individual plugins keep independent versions in `plugin-source.json`.
 
-### Human Verification Gate
+### Verification and sign-off
 
-When work is implemented and CI passes but still requires manual testing (Desktop apps, OAuth, live simulators, or hardware):
+- **Agent Verified** — Record each passed check with revision, client version, steps, expected and observed behavior, and sanitized evidence. Keep private screenshots local.
+- **Needs Human Verification** — Keep outstanding access, hardware, judgment or human attestation checks open with `needs-verification` and Project #1 status `Needs Verification`. Only record human sign-off when explicitly confirmed.
+- **Needs Owner Decision** — Use `needs-decision` for pending owner choices. Keep active work `In Progress` unless human checks also block it.
 
-- Keep the Issue **OPEN** with the `needs-verification` label and move its Project #1 `Status` to **`Needs Verification`** (between `In Progress` and `Done`).
-- Owners may explicitly choose to proceed to later Milestones while manual checks remain pending, keeping the older Milestone open (`Code Complete · Pending Human Verification`) or explicitly listing carried-over items under **Pending Human Verification** in release notes.
-- AI agents must **never** close a `needs-verification` Issue, remove that label, check off a `[Human Verification]` box in a Charter Issue, or close a Milestone containing pending manual checks without explicit owner confirmation.
+Split mixed checklists and preserve remaining requirements. The [workflow skill](.agents/skills/plugin-agent-workflow/SKILL.md#evidence-and-sign-off) covers completion and label changes. Only the owner may authorize carry-over, release or Charter closure. List carried checks in release notes and keep them open.
 
 ### Native Issue Types (Required)
 
