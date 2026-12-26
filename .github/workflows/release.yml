@@ -45,32 +45,7 @@ jobs:
 
   assets:
     needs: checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      commit: ${{ steps.package.outputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --locked -p pa-cli
-      - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
-      - run: pa build-all --output-root "$RUNNER_TEMP/plugin-packages"
-      - id: package
-        run: |
-          bash tools/package-release.sh "$RUNNER_TEMP/plugin-packages" "$RUNNER_TEMP/release-assets"
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plugin-release-assets
-          path: ${{ runner.temp }}/release-assets
-          if-no-files-found: error
-          retention-days: 14
+    uses: ./.github/workflows/linux-assets.yml
 
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -90,9 +65,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          RELEASE_COMMIT: ${{ needs.assets.outputs.commit }}
         run: |
-          sha256sum --check SHA256SUMS
-          test "$(cat COMMIT_SHA)" = "$RELEASE_COMMIT"
+          export LC_ALL=C
+          sha256sum --check --strict SHA256SUMS
+          test "$(sha256sum COMMIT_SHA *.tar.gz)" = "$(cat SHA256SUMS)"
+          test -s "pa-$TAG-linux-x86_64.tar.gz"
+          test -s "pa-cockpit-$TAG-linux-x86_64.tar.gz"
+          test "$(cat COMMIT_SHA)" = "$GITHUB_SHA"
           gh release create "$TAG" --verify-tag --draft --generate-notes \
-            --title "Plugin Agent $TAG" COMMIT_SHA SHA256SUMS plugin-agent-*.tar.gz
+            --title "Plugin Agent $TAG" COMMIT_SHA SHA256SUMS *.tar.gz

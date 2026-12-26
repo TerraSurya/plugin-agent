@@ -1,0 +1,58 @@
+name: Linux release assets
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-assets.yml
+      - .github/workflows/release.yml
+      - tools/package-release.sh
+      - tools/verify-linux-release.sh
+      - tools/linux-notices.py
+      - tools/linux-notices/**
+      - tests/test_release.py
+
+permissions:
+  contents: read
+
+jobs:
+  package-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the standalone CLI first
+        run: |
+          rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          cargo build --release --locked -p pa-cli
+          target/release/pa build-all --output-root "$RUNNER_TEMP/plugin-packages"
+      - name: Install Cockpit build and X11 smoke test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-x11-0 libx11-xcb1 libxi6 libxrandr2 fonts-dejavu-core xauth xvfb xdotool
+      - name: Build Cockpit from the same workspace
+        run: cargo build --release --locked -p pa-cockpit
+      - name: Package twice and test the extracted executables
+        run: |
+          assets="$RUNNER_TEMP/release-assets"
+          bash tools/package-release.sh "$RUNNER_TEMP/plugin-packages" "$assets" target/release
+          bash tools/package-release.sh "$RUNNER_TEMP/plugin-packages" "$RUNNER_TEMP/repeat" target/release
+          cmp "$assets/SHA256SUMS" "$RUNNER_TEMP/repeat/SHA256SUMS"
+          xvfb-run -a bash tools/verify-linux-release.sh "$assets" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-release-assets
+          path: ${{ runner.temp }}/release-assets
+          if-no-files-found: error
+          retention-days: 14

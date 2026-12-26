@@ -10,7 +10,42 @@ One canonical source for every plugin. The Rust CLI `pa` generates Antigravity, 
 | [GitHub](plugins/github/) | Remote MCP + `gh` CLI | Remote MCP + `gh` CLI | — | Remote MCP + `gh` CLI | — | — |
 | [ArtCraft](#artcraft-in-antigravity) | WordCraft, DeckCraft, PDFCraft, GridCraft, FigCraft | FigCraft | FigCraft (portable skill) | — | — | — |
 
-From the checkout root, install the CLI with `cargo install --locked --path crates/pa-cli`. Ensure that `pa` is on the host application’s PATH. For development, use the local build in [CONTRIBUTING.md](CONTRIBUTING.md#3-verification-before-opening-a-pr).
+## Linux x86_64 installation
+
+The Linux packaging workflow targets Ubuntu 24.04 x86_64 GNU/Linux with glibc. Use assets from a [verified release](https://github.com/TerraSurya/plugin-agent/releases) when available. For a checkout or an unsupported platform, follow the source instructions below.
+
+Download `SHA256SUMS`, `COMMIT_SHA` and the CLI archive from the same release into an empty folder. Set `tag` to the actual published tag (including `v`) and `expected` to its full commit SHA. Run these commands in Bash.
+
+```bash
+set -euo pipefail
+: "${tag:?Set tag to the release tag}" "${expected:?Set expected to the release commit}"
+install_pa_tool() {
+  local tool="$1" folder="$1-$tag-linux-x86_64"
+  local archive="$folder.tar.gz"
+  local link="$HOME/.local/bin/$tool" root="$HOME/.local/opt/plugin-agent"
+  if [[ -e "$link" || -L "$link" ]]; then
+    [[ -L "$link" && "$(readlink "$link")" == "$root/$tool-v"*"/$tool" ]] ||
+      { echo "Back up or move $link before installing." >&2; return 1; }
+  fi
+  test -f "$archive"
+  awk -v file="$archive" '$2 == file || $2 == "COMMIT_SHA"' SHA256SUMS > "$folder.check"
+  test "$(wc -l < "$folder.check")" -eq 2
+  sha256sum --check --strict "$folder.check"
+  test "$(cat COMMIT_SHA)" = "$expected"
+  mkdir -p "$root" "$HOME/.local/bin"
+  tar -xzf "$archive" -C "$root"
+  test "$("$root/$folder/$tool" --version)" = "$tool ${tag#v}"
+  ln -sfn "$root/$folder/$tool" "$link"
+}
+export PATH="$HOME/.local/bin:$PATH"
+install_pa_tool pa
+```
+
+The installer switches the symlink only after a successful version check and stops if an unmanaged executable occupies the destination. Add the PATH export to your shell profile and restart the host application. The CLI needs no display. To install the optional GUI, download `pa-cockpit-<tag>-linux-x86_64.tar.gz` alongside the CLI archive and run `install_pa_tool pa-cockpit` in the same shell. Launch `pa-cockpit` in a Wayland or X11 session with fonts, libxkbcommon and the corresponding display libraries. Both archives retain the project licenses and third-party notices. To roll back, relink the previous verified directory for each tool using the [release guide](docs/releases.md#rollback).
+
+## Build from source
+
+From the checkout root, install the CLI with `cargo install --locked --path crates/pa-cli`. Build the GUI with `cargo build --release --locked -p pa-cockpit`. Ensure that `pa` is on the host application’s PATH. For development, use the local build in [CONTRIBUTING.md](CONTRIBUTING.md#3-verification-before-opening-a-pr).
 
 ```bash
 pa catalog

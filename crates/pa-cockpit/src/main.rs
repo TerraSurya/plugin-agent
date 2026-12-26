@@ -17,6 +17,13 @@ use iced::{Element, Event, Subscription, Theme, event, keyboard};
 use state::{Cockpit, Message};
 
 pub fn main() -> iced::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("pa-cockpit {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     iced::application(Cockpit::boot, Cockpit::update, view)
         .title(title)
         .theme(app_theme)
