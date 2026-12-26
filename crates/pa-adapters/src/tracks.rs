@@ -206,6 +206,12 @@ pub fn review(root: &Path, name: Option<String>) -> Result<Value> {
     if !matches!(track.stage, Stage::Implementing | Stage::Verified) {
         return Err("start implementation before review".into());
     }
+    // A failed or interrupted recheck invalidates even an unchanged snapshot.
+    if track.stage == Stage::Verified {
+        track.stage = Stage::Implementing;
+        track.reviewed = None;
+        save(&dir, &name, &track)?;
+    }
     let (digest, report) = review::run(root, track.plugin.as_deref())?;
     track.reviewed = Some(digest);
     track.stage = Stage::Verified;

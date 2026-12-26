@@ -91,6 +91,7 @@ pub(crate) fn scaffold(
         match name.as_str() {
             "java" | "sh" => write("protocol.jq", template!("protocol.jq"))?,
             "rust" => write("Cargo.toml", template!("Cargo.toml"))?,
+            "typescript" => write("check.cjs", template!("check.cjs"))?,
             _ => {}
         }
         let note = match name.as_str() {
@@ -155,6 +156,9 @@ pub(crate) fn review(source: &Path, manifest: &Value) -> Result<BTreeSet<String>
         };
         copy(file)?;
         // Never load a project Cargo manifest, build.rs, Go module or compiler plugin.
+        if name == "typescript" {
+            fs::write(scratch.path().join("check.cjs"), template!("check.cjs"))?;
+        }
         if name == "rust" {
             fs::write(scratch.path().join("Cargo.toml"), template!("Cargo.toml"))?;
         }

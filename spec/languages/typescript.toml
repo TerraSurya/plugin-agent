@@ -1,7 +1,7 @@
 entry = "main.mts"
 packaging = "runner"
-build = ["node", "--check", "main.mts"]
-test = ["node", "--check", "main.mts"]
+build = ["node", "--experimental-vm-modules", "check.cjs"]
+test = ["node", "--experimental-vm-modules", "check.cjs"]
 run = ["node", "main.mts"]
 modes = ["cli", "hook", "mcp"]
 

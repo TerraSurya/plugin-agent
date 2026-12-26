@@ -84,6 +84,31 @@ class LanguageTracks(unittest.TestCase):
                 self.assertEqual(responses[2]["result"], {})
                 self.assertEqual(responses[3]["error"]["code"], -32601)
 
+    def test_typescript_review_parses_without_running_source_or_project_checker(self):
+        self.pa("init", "demo", "--target", "cursor", "--license", "MIT", "--cli-lang", "typescript")
+        starter = self.root / "plugins/demo/files/starters/typescript"
+        self.pa("track", "setup")
+        self.pa("track", "new", "syntax")
+        self.pa("track", "approve", "syntax")
+        self.pa("track", "start", "syntax")
+        (starter / "check.cjs").write_text("process.exit(0)")
+        (starter / "main.mts").write_text("const invalid: = ;")
+        self.assertIn("typescript check failed", self.pa("track", "review", fails=True))
+        (starter / "check.cjs").write_text("process.exit(1)")
+        (starter / "main.mts").write_text('throw new Error("should never run")')
+        self.assertEqual(self.pa("track", "review")["stage"], "Verified")
+
+        # Fail a second review without changing any source bytes.
+        command = [shutil.which("pa"), "track", "review", "syntax"]
+        failed = subprocess.run(command, cwd=self.root, env=dict(os.environ, PATH=str(self.root)),
+                                capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("node unavailable", failed.stderr)
+        row = self.pa("track", "status")["active"][0]
+        self.assertFalse(row["build_ready"])
+        self.assertEqual(row["stage"], "Implementing")
+        self.assertEqual(self.pa("track", "review")["stage"], "Verified")
+
     def test_review_guards_and_readiness(self):
         self.pa("init", "demo", "--target", "cursor", "--mcp-lang", "go",
                 "--hook-lang", "sh", "--cli-lang", "python")
