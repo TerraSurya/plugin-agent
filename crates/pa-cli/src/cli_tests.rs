@@ -615,3 +615,236 @@ fn cli_compile_router_refuses_symlinked_references_and_copies_nested_refs() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn cli_inject_preserves_siblings_hash_paths_and_merges_hooks() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("pa-cli-143-{}-{nanos}", std::process::id()));
+    let src = root.join("src");
+    let proj = root.join("proj");
+    fs::create_dir_all(src.join("mcp")).unwrap();
+    fs::create_dir_all(src.join("hooks")).unwrap();
+    fs::create_dir_all(src.join("skills/c#")).unwrap();
+    fs::create_dir_all(proj.join(".git/info")).unwrap();
+
+    fs::write(
+        src.join("plugin-source.json"),
+        r#"{
+  "name": "cli-143",
+  "version": "0.1.0",
+  "description": "Regression fixture",
+  "targets": { "claude-code": {}, "antigravity": {} },
+  "components": [
+    { "id": "mcp-a", "kind": "mcp-server", "path": "mcp/mcp-a.json", "platforms": ["claude-code"] },
+    { "id": "mcp-b", "kind": "mcp-server", "path": "mcp/mcp-b.json", "platforms": ["claude-code"] },
+    { "id": "hook-a", "kind": "hook", "path": "hooks/hook-a.json", "platforms": ["claude-code"] },
+    { "id": "hook-b", "kind": "hook", "path": "hooks/hook-b.json", "platforms": ["claude-code"] }
+  ]
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("mcp/mcp-a.json"),
+        r#"{"mcpServers":{"mcp-a":{"command":"echo","args":["a"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("mcp/mcp-b.json"),
+        r#"{"mcpServers":{"mcp-b":{"command":"echo","args":["b"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("hooks/hook-a.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo a"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("hooks/hook-b.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"echo b"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("skills/c#/SKILL.md"),
+        "---\nname: csharp-guide\ndescription: C# skill\n---\nBody\n",
+    )
+    .unwrap();
+
+    // 1. TeamCommitted: injecting mcp-b without --prune preserves mcp-a on disk and in lock.json.
+    assert_eq!(
+        run(Cli::parse_from([
+            "pa",
+            "inject",
+            "--project",
+            proj.to_str().unwrap(),
+            "--source",
+            src.to_str().unwrap(),
+            "--source-id",
+            "cli-143",
+            "--target",
+            "claude-code",
+            "--skill",
+            "mcp-a",
+        ]))
+        .unwrap(),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        run(Cli::parse_from([
+            "pa",
+            "inject",
+            "--project",
+            proj.to_str().unwrap(),
+            "--source",
+            src.to_str().unwrap(),
+            "--source-id",
+            "cli-143",
+            "--target",
+            "claude-code",
+            "--skill",
+            "mcp-b",
+        ]))
+        .unwrap(),
+        ExitCode::SUCCESS
+    );
+    let team_mcp: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(proj.join(".mcp.json")).unwrap()).unwrap();
+    assert!(team_mcp["mcpServers"].get("mcp-a").is_some());
+    assert!(team_mcp["mcpServers"].get("mcp-b").is_some());
+    let lock = load_lockfile(&proj).unwrap();
+    assert!(lock.entries.contains_key("mcp-a"));
+    assert!(lock.entries.contains_key("mcp-b"));
+
+    // 2. Two Claude hooks on the same event combine cleanly without collision.
+    assert_eq!(
+        run(Cli::parse_from([
+            "pa",
+            "inject",
+            "--project",
+            proj.to_str().unwrap(),
+            "--source",
+            src.to_str().unwrap(),
+            "--source-id",
+            "cli-143",
+            "--target",
+            "claude-code",
+            "--skill",
+            "hook-a",
+            "--skill",
+            "hook-b",
+        ]))
+        .unwrap(),
+        ExitCode::SUCCESS
+    );
+    let settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(proj.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+
+    // 3. LocalOverlay: injecting mcp-b without --prune preserves mcp-a AND `#` skill path overlay.
+    let proj_ov = root.join("proj-overlay");
+    fs::create_dir_all(proj_ov.join(".git/info")).unwrap();
+    // Seed a `#` whole-file overlay entry directly to verify decode_overlay_config_key preserves it.
+    let hash_skill_rel = ".agents/skills/c#/SKILL.md";
+    let hash_skill_full = proj_ov.join(hash_skill_rel);
+    fs::create_dir_all(hash_skill_full.parent().unwrap()).unwrap();
+    let hash_skill_bytes = b"---\nname: csharp\ndescription: C# overlay\n---\nBody\n";
+    fs::write(&hash_skill_full, hash_skill_bytes).unwrap();
+    let ov_state_path = resolve_overlay_state_path(&proj_ov);
+    fs::write(
+        &ov_state_path,
+        serde_json::json!({
+            hash_skill_rel: pa_core::sha256_hex(hash_skill_bytes)
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        run(Cli::parse_from([
+            "pa",
+            "inject",
+            "--project",
+            proj_ov.to_str().unwrap(),
+            "--source",
+            src.to_str().unwrap(),
+            "--source-id",
+            "cli-143",
+            "--target",
+            "claude-code",
+            "--overlay",
+            "--skill",
+            "mcp-a",
+        ]))
+        .unwrap(),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        run(Cli::parse_from([
+            "pa",
+            "inject",
+            "--project",
+            proj_ov.to_str().unwrap(),
+            "--source",
+            src.to_str().unwrap(),
+            "--source-id",
+            "cli-143",
+            "--target",
+            "claude-code",
+            "--overlay",
+            "--skill",
+            "mcp-b",
+        ]))
+        .unwrap(),
+        ExitCode::SUCCESS
+    );
+    let ov_mcp: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(proj_ov.join(".mcp.json")).unwrap()).unwrap();
+    assert!(ov_mcp["mcpServers"].get("mcp-a").is_some());
+    assert!(ov_mcp["mcpServers"].get("mcp-b").is_some());
+    let ov_state: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&ov_state_path).unwrap()).unwrap();
+    let ov_obj = ov_state.as_object().unwrap();
+    assert!(ov_obj.contains_key(hash_skill_rel));
+    assert!(ov_obj.contains_key(".mcp.json\0/mcpServers/mcp-a"));
+    assert!(ov_obj.contains_key(".mcp.json\0/mcpServers/mcp-b"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn skill_loader_resolves_directory_declared_skill_paths() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("pa-cli-143-dir-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(root.join("skills/dir-skill")).unwrap();
+    fs::write(
+        root.join("plugin-source.json"),
+        r#"{
+  "name": "dir-declared",
+  "version": "0.1.0",
+  "description": "Dir skill fixture",
+  "targets": { "antigravity": {} },
+  "components": [
+    { "id": "dir-skill", "kind": "skill", "path": "skills/dir-skill", "platforms": ["antigravity"] }
+  ]
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("skills/dir-skill/SKILL.md"),
+        "---\nname: dir-skill\ndescription: Declared via directory.\n---\nBody.\n",
+    )
+    .unwrap();
+
+    let loaded = crate::skill_loader::load_indexed_skills(&root, "dir-declared", true).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].id, "dir-skill");
+    assert_eq!(loaded[0].rel_path, "skills/dir-skill/SKILL.md");
+
+    let _ = fs::remove_dir_all(&root);
+}

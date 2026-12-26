@@ -185,6 +185,42 @@ pub fn reduce_skill_markdown(raw: &str, opts: &ReduceOptions) -> CoreResult<Redu
     })
 }
 
+fn strip_yaml_inline_comment(val: &str) -> &str {
+    let bytes = val.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    i += 1;
+                } else {
+                    in_single = false;
+                }
+            }
+        } else if b == b'"' {
+            in_double = true;
+        } else if b == b'\'' {
+            in_single = true;
+        } else if b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            return val[..i].trim_end();
+        }
+        i += 1;
+    }
+    val.trim_end()
+}
+
 fn maybe_trim_description_line(line: &str, max_chars: usize) -> Option<(String, bool)> {
     // Only touch top-level `description:` scalar lines.
     if line.starts_with(' ') || line.starts_with('\t') {
@@ -197,7 +233,7 @@ fn maybe_trim_description_line(line: &str, max_chars: usize) -> Option<(String, 
 
     let leading_ws_len = val_raw.len() - val_raw.trim_start().len();
     let leading_ws = &val_raw[..leading_ws_len];
-    let val_trimmed = val_raw[leading_ws_len..].trim_end();
+    let val_trimmed = strip_yaml_inline_comment(&val_raw[leading_ws_len..]);
 
     if val_trimmed.is_empty() || matches!(val_trimmed, "|" | ">" | "|-" | ">-" | "|+" | ">+") {
         return None;
@@ -213,7 +249,17 @@ fn maybe_trim_description_line(line: &str, max_chars: usize) -> Option<(String, 
         _ => (None, val_trimmed),
     };
 
-    let reduced_inner = trim_description_value(inner, max_chars);
+    let mut reduced_inner = trim_description_value(inner, max_chars);
+    if quote == Some('"') {
+        let trailing_backslashes = reduced_inner
+            .bytes()
+            .rev()
+            .take_while(|&b| b == b'\\')
+            .count();
+        if trailing_backslashes % 2 == 1 {
+            reduced_inner.pop();
+        }
+    }
     if reduced_inner.is_empty() || reduced_inner == inner {
         return Some((line.to_string(), false));
     }
@@ -309,6 +355,34 @@ Keep this line.
         assert!(res.description_trimmed);
         assert!(res.content.contains("description: \"First sentence.\""));
         assert!(!res.content.contains("Second sentence"));
+    }
+
+    #[test]
+    fn trims_description_with_inline_comment_and_avoids_dangling_escape() {
+        let md_comment = "---\nname: desc-comment\ndescription: \"First sentence. Second sentence.\" # note\n---\n\nBody.\n";
+        let res_comment =
+            reduce_skill_markdown(md_comment, &ReduceOptions::default()).expect("valid");
+        assert!(res_comment.description_trimmed);
+        assert!(
+            res_comment
+                .content
+                .contains("description: \"First sentence.\"")
+        );
+        assert!(!res_comment.content.contains("# note"));
+
+        let md_hash =
+            "---\nname: desc-hash\ndescription: \"C# guide. More details.\"\n---\n\nBody.\n";
+        let res_hash = reduce_skill_markdown(md_hash, &ReduceOptions::default()).expect("valid");
+        assert!(res_hash.content.contains("description: \"C# guide.\""));
+
+        let md_esc = "---\nname: desc-esc\ndescription: \"abc\\\\defghi\"\n---\n\nBody.\n";
+        let opts = ReduceOptions {
+            description_max_chars: 4,
+            ..ReduceOptions::default()
+        };
+        let res_esc = reduce_skill_markdown(md_esc, &opts).expect("valid");
+        assert!(res_esc.description_trimmed);
+        assert!(res_esc.content.contains("description: \"abc\""));
     }
 
     #[test]

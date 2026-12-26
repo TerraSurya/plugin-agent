@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -243,6 +243,9 @@ pub fn collect_component_config_patch(
 /// Combines multiple hook `DesiredConfigPatch` entries targeting the same config file
 /// and event key (e.g. `.claude/settings.json` `/hooks/PreToolUse`) by concatenating
 /// hook arrays safely without clobbering sibling plugins.
+///
+/// Event keys claimed by only a single hook keep their original `DesiredConfigPatch`
+/// ownership (`component_id`) so per-component lockfile entries remain intact.
 pub fn combine_hook_patches(
     patches: &[DesiredConfigPatch],
 ) -> AdapterResult<Vec<DesiredConfigPatch>> {
@@ -260,9 +263,43 @@ pub fn combine_hook_patches(
             out.push(group[0].clone());
             continue;
         }
-        let mut by_key: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-        for patch in &group {
+        // Count how many distinct patches touch each event key_path.
+        let mut key_claims: BTreeMap<&str, Vec<(usize, &ConfigKeyPatch)>> = BTreeMap::new();
+        for (idx, patch) in group.iter().enumerate() {
             for kp in &patch.patches {
+                key_claims
+                    .entry(kp.key_path.as_str())
+                    .or_default()
+                    .push((idx, kp));
+            }
+        }
+
+        let mut single_owner_keys: BTreeMap<usize, Vec<ConfigKeyPatch>> = BTreeMap::new();
+        // Group overlapping keys by the ordered list of contributing patch indices so
+        // identical colliding hook sets stay together under one combined component_id.
+        let mut shared_groups: BTreeMap<Vec<usize>, BTreeMap<String, Vec<serde_json::Value>>> =
+            BTreeMap::new();
+
+        for (key_path, claimants) in key_claims {
+            let distinct_indices: Vec<usize> = {
+                let mut set = BTreeSet::new();
+                for (idx, _) in &claimants {
+                    set.insert(*idx);
+                }
+                set.into_iter().collect()
+            };
+            if distinct_indices.len() == 1 {
+                let idx = distinct_indices[0];
+                let slot = single_owner_keys.entry(idx).or_default();
+                for (_, kp) in claimants {
+                    slot.push(kp.clone());
+                }
+                continue;
+            }
+            let by_key = shared_groups.entry(distinct_indices).or_default();
+            let items_slot = by_key.entry(key_path.to_string()).or_default();
+            for (idx, kp) in claimants {
+                let patch = group[idx];
                 let val: serde_json::Value =
                     serde_json::from_str(&kp.serialized_value).map_err(|err| {
                         AdapterError::Unavailable {
@@ -270,48 +307,67 @@ pub fn combine_hook_patches(
                             reason: format!("invalid hook JSON patch for `{}`: {err}", kp.key_path),
                         }
                     })?;
-                let slot = by_key.entry(kp.key_path.clone()).or_default();
                 match val {
-                    serde_json::Value::Array(items) => slot.extend(items),
-                    other => slot.push(other),
+                    serde_json::Value::Array(items) => items_slot.extend(items),
+                    other => items_slot.push(other),
                 }
             }
         }
-        let merged_patches: Vec<ConfigKeyPatch> = by_key
-            .into_iter()
-            .map(|(key_path, items)| {
-                let serialized_value = serde_json::to_string(&serde_json::Value::Array(items))
-                    .map_err(|err| AdapterError::Unavailable {
-                        id: target_rel_path.clone(),
-                        reason: format!("failed serializing combined hook array: {err}"),
-                    })?;
-                Ok(ConfigKeyPatch {
-                    key_path,
-                    serialized_value,
-                })
-            })
-            .collect::<AdapterResult<Vec<_>>>()?;
 
-        let first = group[0];
-        out.push(DesiredConfigPatch {
-            component_id: group
+        for (idx, owned_patches) in single_owner_keys {
+            let orig = group[idx];
+            out.push(DesiredConfigPatch {
+                component_id: orig.component_id.clone(),
+                source_id: orig.source_id.clone(),
+                source_url: orig.source_url.clone(),
+                commit_sha: orig.commit_sha.clone(),
+                risk_tier: orig.risk_tier,
+                mode: orig.mode,
+                target_rel_path: target_rel_path.clone(),
+                format,
+                patches: owned_patches,
+            });
+        }
+
+        for (indices, by_key) in shared_groups {
+            let merged_patches: Vec<ConfigKeyPatch> = by_key
+                .into_iter()
+                .map(|(key_path, items)| {
+                    let serialized_value = serde_json::to_string(&serde_json::Value::Array(items))
+                        .map_err(|err| AdapterError::Unavailable {
+                            id: target_rel_path.clone(),
+                            reason: format!("failed serializing combined hook array: {err}"),
+                        })?;
+                    Ok(ConfigKeyPatch {
+                        key_path,
+                        serialized_value,
+                    })
+                })
+                .collect::<AdapterResult<Vec<_>>>()?;
+
+            let first = group[indices[0]];
+            let component_id = indices
                 .iter()
-                .map(|p| p.component_id.as_str())
+                .map(|&i| group[i].component_id.as_str())
                 .collect::<Vec<_>>()
-                .join("+"),
-            source_id: first.source_id.clone(),
-            source_url: first.source_url.clone(),
-            commit_sha: first.commit_sha.clone(),
-            risk_tier: group
+                .join("+");
+            let risk_tier = indices
                 .iter()
-                .map(|p| p.risk_tier)
+                .map(|&i| group[i].risk_tier)
                 .max()
-                .unwrap_or(first.risk_tier),
-            mode: first.mode,
-            target_rel_path,
-            format,
-            patches: merged_patches,
-        });
+                .unwrap_or(first.risk_tier);
+            out.push(DesiredConfigPatch {
+                component_id,
+                source_id: first.source_id.clone(),
+                source_url: first.source_url.clone(),
+                commit_sha: first.commit_sha.clone(),
+                risk_tier,
+                mode: first.mode,
+                target_rel_path: target_rel_path.clone(),
+                format,
+                patches: merged_patches,
+            });
+        }
     }
     Ok(out)
 }

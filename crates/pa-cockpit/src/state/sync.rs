@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use pa_adapters::{
     MCP_GATEWAY_SERVER_ID, adapter_for, build_mcp_gateway_config_patch,
-    collect_component_config_patch, collect_component_emitted_files,
+    collect_component_config_patch, collect_component_emitted_files, combine_hook_patches,
 };
 use pa_core::{
     ComponentKind, ComponentOrigin, ComponentSelection, DesiredInjection, InjectionMode,
@@ -484,6 +484,7 @@ impl Cockpit {
 
         let mut desired = Vec::new();
         let mut desired_patches = Vec::new();
+        let mut desired_hook_patches = Vec::new();
         let mut gateway_roots: BTreeSet<PathBuf> = BTreeSet::new();
         let use_gateway = project.injection_strategy == InjectionStrategy::McpGateway;
         let mut upstreams_map: BTreeMap<String, UpstreamSpec> = BTreeMap::new();
@@ -511,7 +512,16 @@ impl Cockpit {
             effective_comp.id = effective_slug.clone();
             let full_src = src_root.join(&comp.relative_path);
             if use_gateway && comp.kind == ComponentKind::Skill {
-                gateway_roots.insert(src_root.to_path_buf());
+                let abs_root = if src_root.is_absolute() {
+                    src_root.to_path_buf()
+                } else {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(src_root))
+                        .unwrap_or_else(|_| src_root.to_path_buf())
+                };
+                let canon_root = std::fs::canonicalize(&abs_root)
+                    .unwrap_or_else(|_| pa_core::normalize_lexical(&abs_root));
+                gateway_roots.insert(canon_root);
             } else if adapter
                 .config_target_for(&primary_path, comp.kind)
                 .is_some()
@@ -526,7 +536,11 @@ impl Cockpit {
                     Ok(Some(mut patch)) => {
                         patch.source_url = idx.source_url.clone();
                         patch.commit_sha = idx.commit_sha.clone().unwrap_or_default();
-                        desired_patches.push(patch);
+                        if comp.kind == ComponentKind::Hook {
+                            desired_hook_patches.push(patch);
+                        } else {
+                            desired_patches.push(patch);
+                        }
                     }
                     Ok(None) => {}
                     Err(err) => {
@@ -594,6 +608,16 @@ impl Cockpit {
                     commit_sha: idx.commit_sha.clone(),
                 }),
             });
+        }
+
+        if !desired_hook_patches.is_empty() {
+            match combine_hook_patches(&desired_hook_patches) {
+                Ok(combined) => desired_patches.extend(combined),
+                Err(err) => {
+                    self.set_status(format!("Failed combining hook patches: {err}"), true);
+                    return;
+                }
+            }
         }
 
         if use_gateway && !gateway_roots.is_empty() {

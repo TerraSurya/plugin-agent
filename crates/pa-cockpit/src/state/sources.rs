@@ -339,7 +339,16 @@ fn scan_sources_offline(
         }
         match src.provider {
             ProviderKind::Local => {
-                let root = config::expand_tilde(src.location.trim());
+                let raw_root = config::expand_tilde(src.location.trim());
+                let abs_root = if raw_root.is_absolute() {
+                    raw_root
+                } else {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(&raw_root))
+                        .unwrap_or(raw_root)
+                };
+                let root = std::fs::canonicalize(&abs_root)
+                    .unwrap_or_else(|_| pa_core::normalize_lexical(&abs_root));
                 let sha = resolve_head_sha(&root).ok();
                 let git_ref = src.git_ref.as_deref().unwrap_or("main");
                 if let Ok(idx) = index_upstream_tree(&src.id, &src.location, git_ref, sha, &root) {
