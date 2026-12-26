@@ -45,5 +45,5 @@ The capture fails unless it finds exactly one visible Factory I/O window with an
 From the repository root, the Codex adaptation regression checks exercise the inspection gateway and screenshot script against process and window command fixtures:
 
 ~~~sh
-python3 -m unittest discover -s codex/tests -p test_plugin_adaptations.py -k factory
+python3 -m unittest discover -s platforms/codex/tests -p test_plugin_adaptations.py -k factory
 ~~~

@@ -30,12 +30,12 @@ Use `list_platform_builders` to inspect existing templates and native app plugin
 
 | Platform | Builder path |
 | --- | --- |
-| Antigravity | `antigravity/.agents/plugins/agy-builder/` |
-| Codex | `codex/.agents/plugins/codex-plugin-builder/` |
-| OpenCode | `opencode/.opencode/plugins/opencode-plugin-builder/` and `opencode/.opencode/builder/` |
-| Claude Code | `claude-code/.claude/builders/claude-plugin-builder/` |
+| Antigravity | `platforms/antigravity/.agents/plugins/agy-builder/` |
+| Codex | `platforms/codex/.agents/plugins/codex-plugin-builder/` |
+| OpenCode | `platforms/opencode/.opencode/plugins/opencode-plugin-builder/` and `platforms/opencode/.opencode/builder/` |
+| Claude Code | `platforms/claude-code/.claude/builders/claude-plugin-builder/` |
 
-Each native builder scaffolds its own applications into `<platform>/<plugin-name>/`. Keep the platform's manifest, SDK, and hook contract when editing its builder. After changing any platform builder, run `audit_platform_builder` or:
+Each native builder scaffolds its own applications into `platforms/<platform>/<plugin-name>/`. Keep the platform's manifest, SDK, and hook contract when editing its builder. After changing any platform builder, run `audit_platform_builder` or:
 
 ```sh
 pa audit-builders --strict --json

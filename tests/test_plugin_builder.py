@@ -46,7 +46,7 @@ class BuilderTests(unittest.TestCase):
     def test_build_all_skips_native_and_shares_the_codex_marketplace(self):
         for name in ("first", "second"):
             init_plugin(self.root, name, ["codex-local"], name)
-        native = self.root / "antigravity/zotero-cite/plugin.json"
+        native = self.root / "platforms/antigravity/zotero-cite/plugin.json"
         native.parent.mkdir(parents=True)
         native.write_text(json.dumps({"name": "zotero-cite", "version": "1.0.0", "description": "Native"}))
         generated = self.root / "build all"

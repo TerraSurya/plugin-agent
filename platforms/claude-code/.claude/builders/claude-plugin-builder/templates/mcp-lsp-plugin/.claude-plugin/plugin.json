@@ -1,0 +1,20 @@
+{
+  "name": "{{PLUGIN_NAME}}",
+  "displayName": "{{DISPLAY_NAME}}",
+  "version": "0.1.0",
+  "description": "Claude Code plugin bundling an MCP server, LSP config, and userConfig prompts for {{DISPLAY_NAME}}.",
+  "author": {
+    "name": "Plugin Author"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "lspServers": "./.lsp.json",
+  "userConfig": {
+    "API_ENDPOINT": {
+      "type": "string",
+      "title": "API Endpoint",
+      "description": "Optional endpoint URL for {{DISPLAY_NAME}}",
+      "required": false
+    }
+  }
+}

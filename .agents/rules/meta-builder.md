@@ -6,9 +6,9 @@ For new Plugin Agent packages, set the visible title to `PA - App Name - Plugin 
 
 The platform builders live in their native workspaces.
 
-- Antigravity uses `antigravity/.agents/plugins/agy-builder/`.
-- Codex uses `codex/.agents/plugins/codex-plugin-builder/`.
-- OpenCode uses `opencode/.opencode/plugins/opencode-plugin-builder/` and `opencode/.opencode/builder/`.
-- Claude Code uses `claude-code/.claude/builders/claude-plugin-builder/`.
+- Antigravity uses `platforms/antigravity/.agents/plugins/agy-builder/`.
+- Codex uses `platforms/codex/.agents/plugins/codex-plugin-builder/`.
+- OpenCode uses `platforms/opencode/.opencode/plugins/opencode-plugin-builder/` and `platforms/opencode/.opencode/builder/`.
+- Claude Code uses `platforms/claude-code/.claude/builders/claude-plugin-builder/`.
 
-App plugins scaffolded by those builders belong in `<platform>/<plugin-name>/`. After changing a platform builder, run its `audit_platform_builder` MCP tool or run `pa audit-builders --strict` from the checkout root.
+App plugins scaffolded by those builders belong in `platforms/<platform>/<plugin-name>/`. After changing a platform builder, run its `audit_platform_builder` MCP tool or run `pa audit-builders --strict` from the checkout root.

@@ -73,6 +73,6 @@
       "capabilities": ["skills", "mcp-stdio", "sidecar"]
     }
   },
-  "native_workspace": "antigravity",
-  "native_validator": "antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py"
+  "native_workspace": "platforms/antigravity",
+  "native_validator": "platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py"
 }

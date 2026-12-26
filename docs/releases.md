@@ -23,7 +23,9 @@ codex plugin marketplace add ./codex-local
 
 The OpenPLC & Factory I/O package does not bundle third-party MCP server source code. Follow the [Factory I/O guide](../plugins/openplc-factoryio/files/README.md) to clone and build that server locally and configure the simulator.
 
-For Zotero Cite, run `agy plugin install ./antigravity/zotero-cite` from the same commit or tag checkout and follow the [MCP runtime setup](../antigravity/zotero-cite/README.md#install-the-mcp-runtime). For Orchestra, follow the [native installation guide](../antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) from that checkout (see [issue #5](https://github.com/TerraSurya/plugin-agent/issues/5) for relocatable launcher verification).
+Use the CLI and workspace layout from the same revision. The v0.5.0 tag uses top-level native directories. See the [workspace migration guide](../platforms/README.md#migrate-a-checkout-from-v050) when upgrading.
+
+For Zotero Cite on this revision, run `agy plugin install ./platforms/antigravity/zotero-cite` from the same commit or tag checkout and follow the [MCP runtime setup](../platforms/antigravity/zotero-cite/README.md#install-the-mcp-runtime). For Orchestra, follow the [native installation guide](../platforms/antigravity/orchestra-platform/docs/SKILLS_AND_PLUGIN_GUIDE.md) from that checkout (see [issue #5](https://github.com/TerraSurya/plugin-agent/issues/5) for relocatable launcher verification).
 
 ## SemVer Policy & Release Process
 
