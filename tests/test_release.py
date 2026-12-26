@@ -191,3 +191,76 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(archived.read(), member.read_bytes())
         subprocess.run(["sha256sum", "--check", "SHA256SUMS"], cwd=destination,
                        check=True, capture_output=True, timeout=10)
+
+    def linux_fixture(self):
+        # Exercise real offline metadata with a minimal locked workspace.
+        modules = ("pa-cli", "pa-cockpit")
+        (self.root / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["pa-cli", "pa-cockpit"]\nresolver = "2"\n'
+        )
+        for name in modules:
+            module = self.root / name
+            (module / "src").mkdir(parents=True)
+            (module / "src/main.rs").write_text("fn main() {}\n")
+            (module / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "1.2.3"\nedition = "2021"\n'
+            )
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root,
+                       capture_output=True, check=True, timeout=15)
+        (self.root / "tools").mkdir()
+        (self.root / "tools/linux-notices.py").write_bytes((TOOLS / "linux-notices.py").read_bytes())
+        for name in ("LICENSE-MIT", "LICENSE-APACHE"):
+            (self.root / name).write_bytes((TOOLS.parent / name).read_bytes())
+        self.binaries = self.root / "release builds"
+        self.binaries.mkdir()
+        for name in ("pa", "pa-cockpit"):
+            binary = self.binaries / name
+            binary.write_text(f'#!/bin/sh\ntest "$1" = --version && echo "{name} 1.2.3"\n')
+            binary.chmod(0o755)
+        self.plugin = self.root / "plugins/cursor/.cursor/mcp.json"
+        self.plugin.parent.mkdir(parents=True)
+        self.plugin.write_text("{}\n")
+
+    def package_linux(self, destination):
+        return subprocess.run(
+            ["bash", TOOLS / "package-release.sh", "plugins", destination, self.binaries],
+            cwd=self.root, capture_output=True, text=True, timeout=20,
+        )
+
+    def test_linux_tarballs_are_separate_complete_and_repeatable(self):
+        self.linux_fixture()
+        first = self.root / "release assets"
+        repeat = self.root / "repeat"
+        for out in (first, repeat):
+            result = self.package_linux(out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            os.utime(self.plugin, (12345, 12345))
+            subprocess.run(["sha256sum", "--check", "--strict", "SHA256SUMS"], cwd=out,
+                           check=True, capture_output=True, timeout=10)
+        self.assertEqual((first / "SHA256SUMS").read_bytes(), (repeat / "SHA256SUMS").read_bytes())
+        self.assertEqual((first / "COMMIT_SHA").read_text().strip(), self.git("rev-parse", "HEAD"))
+        manifest = {line.split("  ")[1] for line in (first / "SHA256SUMS").read_text().splitlines()}
+        expected = {"COMMIT_SHA", "plugin-agent-cursor.tar.gz"}
+        for name in ("pa", "pa-cockpit"):
+            folder = f"{name}-v1.2.3-linux-x86_64"
+            expected.add(folder + ".tar.gz")
+            with tarfile.open(first / (folder + ".tar.gz")) as archive:
+                files = {m.name for m in archive if m.isfile()}
+                self.assertEqual(files, {f"{folder}/{f}" for f in
+                                         (name, "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY.txt")})
+                self.assertEqual(archive.getmember(f"{folder}/{name}").mode, 0o755)
+                self.assertEqual(archive.extractfile(f"{folder}/{name}").read(),
+                                 (self.binaries / name).read_bytes())
+        self.assertEqual(manifest, expected)
+        self.assertNotEqual(self.package_linux(first).returncode, 0)
+
+    def test_linux_release_rejects_missing_nonexecutable_or_wrong_version(self):
+        self.linux_fixture()
+        binary = self.binaries / "pa-cockpit"
+        binary.chmod(0o644)
+        self.assertNotEqual(self.package_linux("nonexecutable").returncode, 0)
+        binary.write_text('#!/bin/sh\necho "pa-cockpit 0.0.1"\n')
+        binary.chmod(0o755)
+        self.assertNotEqual(self.package_linux("wrong-version").returncode, 0)
+        binary.unlink()
+        self.assertNotEqual(self.package_linux("missing").returncode, 0)

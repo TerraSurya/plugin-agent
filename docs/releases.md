@@ -4,7 +4,7 @@
 
 Submit all source changes through a Pull Request targeting `main` (public repository with the active `Protect main` ruleset). The **Plugin checks** workflow runs four jobs: `builders`, `zotero-cite`, `orchestra`, and `rust`. Ensure all four checks pass on the latest PR revision, review the diff, and merge using merge commits (`gh pr merge --merge`; branch deletion is optional).
 
-PR runs archive built packages as `plugin-packages-preview`. Merging a same-repository `chore/release-vX.Y.Z` PR into `main` automatically requests one `Plugin release` preview. The dispatch job never checks out PR code. It checks the merge SHA before dispatch and the preview rejects a different SHA. Other dispatches and retries require explicit owner approval. A preview produces `plugin-release-assets` and skips the draft job.
+PR runs archive built packages as `plugin-packages-preview`. PRs touching release packaging also build `plugin-release-assets` through [Linux release assets](../.github/workflows/linux-assets.yml). Test those files against the PR merge revision. The final pre-tag check still uses the preview on `main`. Merging a same-repository `chore/release-vX.Y.Z` PR into `main` automatically requests one `Plugin release` preview. The dispatch job never checks out PR code. It checks the merge SHA before dispatch and the preview rejects a different SHA. Other dispatches and retries require explicit owner approval. A preview produces `plugin-release-assets` and skips the draft job.
 
 Pin external Actions to verified 40-character commit SHAs with upstream version comments. Run `python3 -m unittest discover -s tests -p test_release.py -v` offline to check pins, workspace crate coverage, dispatch behavior and archive integrity.
 
@@ -76,8 +76,49 @@ git push origin "refs/tags/$tag"
 
 The first release is planned as a cumulative `v0.5.0` covering `v0.2.0` through `v0.4.1` plus the unified engine and DevKit. Document each milestone without retroactive tags. Confirm artifact scope again for every subsequent release.
 
-Current previews contain `plugin-agent-<target>.tar.gz`, `COMMIT_SHA` and `SHA256SUMS`. Build the native tools from source with `cargo build --release --workspace --locked`. [Issue #141](https://github.com/TerraSurya/plugin-agent/issues/141) tracks separate Linux x86_64 GNU archives for `pa` first and `pa-cockpit` next. Announce downloads only after testing the actual preview binaries. Other operating systems and architectures follow separately.
+The release workflow builds `pa` first and uses it to generate all six plugin archives. It then builds `pa-cockpit` from the same locked workspace. The draft and preview contain `COMMIT_SHA`, `SHA256SUMS`, `plugin-agent-<target>.tar.gz` and two independent archives. The version comes from the workspace, so previews before version sync can still carry an earlier version.
+
+| Archive | Contents and requirements |
+| --- | --- |
+| `pa-vX.Y.Z-linux-x86_64.tar.gz` | `pa` for headless use, including the authoring and gateway MCP servers |
+| `pa-cockpit-vX.Y.Z-linux-x86_64.tar.gz` | `pa-cockpit` for Wayland or X11. Install `pa` on PATH for operations that invoke the CLI. |
+
+Each archive expands to its own versioned directory with the executable, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY.txt`. The latter lists Cargo dependencies (including build dependencies) and available top-level license and notice files. Review upstream terms and missing notices before publication. The project is licensed under MIT or Apache-2.0. Third-party licenses apply separately.
+
+### Runtime and installation
+
+The build baseline is the GitHub-hosted `ubuntu-24.04` x86_64 image, stable Rust and `x86_64-unknown-linux-gnu`. These are dynamically linked GNU/Linux binaries. Use a compatible glibc and libgcc runtime. Check `ldd` on the trusted extracted files and verify `--version` on each. Other architectures, musl and older distributions are unverified.
+
+Cockpit uses Iced with software rendering. Provide fonts, libxkbcommon and a working display. For Wayland provide the client and cursor libraries. For X11 or XWayland provide Xlib, XCB, XKB and their input and display extensions. CI checks X11 startup under Xvfb. Record actual Wayland rendering and interaction separately. Follow the [per-user instructions](../README.md#linux-x86_64-installation) to link each verified binary under `~/.local/bin` and put that directory on PATH.
+
+### Repeat the build
+
+Run from a clean checkout on the target architecture. Use the build libraries and X11 test tools listed in the Linux workflow. The packaging helpers also use Python 3, GNU tar, gzip, coreutils and binutils.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+cargo fetch --locked --target x86_64-unknown-linux-gnu
+cargo build --release --locked -p pa-cli
+target/release/pa build-all --output-root "$out/plugins"
+cargo build --release --locked -p pa-cockpit
+bash tools/package-release.sh "$out/plugins" "$out/assets" target/release
+bash tools/package-release.sh "$out/plugins" "$out/repeat" target/release
+cmp "$out/assets/SHA256SUMS" "$out/repeat/SHA256SUMS"
+xvfb-run -a bash tools/verify-linux-release.sh "$out/assets" "$(git rev-parse HEAD)"
+```
+
+The verifier checks all digests, the commit and architecture, both versions, standalone CLI creation, validation and build, then waits for a visible Cockpit window. Run it only on trusted assets. The package script normalizes file ordering, modes, ownership, gzip headers and timestamps using the commit time. Identical inputs should yield identical archives on the same tooling. Independent builds can still differ with the compiler, system libraries, paths or runner image. Record the tested revision and runtime environment. A checksum confirms integrity relative to the supplied manifest. Verify its origin separately.
 
 ## Rollback
 
-Reinstall packages from the latest verified release after checking `SHA256SUMS`. For native plugins, check out the previous tag. Revert regressing changes via a normal PR against `main`, then ship a new Patch Milestone tag once CI passes.
+Keep the previous verified directories until the upgrade is tested. Set `previous` to the earlier tag, close Cockpit and stop dependent hosts. For each installed tool, switch the link and confirm the version.
+
+```bash
+tool=pa  # Repeat with pa-cockpit if installed.
+binary="$HOME/.local/opt/plugin-agent/$tool-$previous-linux-x86_64/$tool"
+test -x "$binary" && ln -sfn "$binary" "$HOME/.local/bin/$tool"
+"$HOME/.local/bin/$tool" --version
+```
+
+Reinstall matching plugin archives from that release. Restart the hosts and verify MCP connectivity. Revert regressions through a normal PR and ship corrections under a new approved patch tag.
