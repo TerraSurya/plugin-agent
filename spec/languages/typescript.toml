@@ -1,0 +1,11 @@
+entry = "main.mts"
+packaging = "runner"
+build = ["node", "--experimental-vm-modules", "check.cjs"]
+test = ["node", "--experimental-vm-modules", "check.cjs"]
+run = ["node", "main.mts"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

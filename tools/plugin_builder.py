@@ -24,6 +24,9 @@ from urllib.parse import unquote, urlsplit
 AGY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 UPSTREAM_PROVIDERS = {"git", "local", "npm", "pypi", "cargo", "homebrew", "release-asset", "remote-http"}
 UPSTREAM_RUNNERS = {"npx", "uvx", "brew", "cargo", "pipx"}
+# Accept Rust-authored sources without extending the legacy inspector.
+SOURCE_PROVIDERS = UPSTREAM_PROVIDERS | {"go", "java"}
+SOURCE_RUNNERS = UPSTREAM_RUNNERS | {"go", "java"}
 UPSTREAM_MODES = {"vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package"}
 COMPONENT_KINDS = {"skill", "rule", "agent", "command", "hook", "cli", "mcp-server"}
 RISK_TIER_STRINGS = {
@@ -141,9 +144,9 @@ def _validate_upstream_obj(upstream: object, label: str, *, require_id: bool = F
     if require_id or ("id" in upstream and upstream["id"] is not None):
         out["id"] = identifier(upstream.get("id"))
     provider = upstream.get("provider")
-    if not isinstance(provider, str) or provider not in UPSTREAM_PROVIDERS:
+    if not isinstance(provider, str) or provider not in SOURCE_PROVIDERS:
         raise ValueError(
-            f"Invalid {label}.provider: expected one of {', '.join(sorted(UPSTREAM_PROVIDERS))}"
+            f"Invalid {label}.provider: expected one of {', '.join(sorted(SOURCE_PROVIDERS))}"
         )
     url = upstream.get("url")
     if not isinstance(url, str) or not url.strip():
@@ -157,9 +160,9 @@ def _validate_upstream_obj(upstream: object, label: str, *, require_id: bool = F
             f"Invalid {label}.mode: expected one of {', '.join(sorted(UPSTREAM_MODES))}"
         )
     runner = upstream.get("runner")
-    if runner is not None and (not isinstance(runner, str) or runner not in UPSTREAM_RUNNERS):
+    if runner is not None and (not isinstance(runner, str) or runner not in SOURCE_RUNNERS):
         raise ValueError(
-            f"Invalid {label}.runner: expected one of {', '.join(sorted(UPSTREAM_RUNNERS))}"
+            f"Invalid {label}.runner: expected one of {', '.join(sorted(SOURCE_RUNNERS))}"
         )
     risk_tier = validate_risk_tier(upstream.get("riskTier"), f"{label}.riskTier")
     out["provider"] = provider

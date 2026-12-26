@@ -108,6 +108,8 @@ pub enum ProviderKind {
     Npm,
     Pypi,
     Cargo,
+    Go,
+    Java,
     Homebrew,
     ReleaseAsset,
     RemoteHttp,
@@ -134,7 +136,7 @@ pub struct UpstreamSpec {
     pub url: String,
     /// Branch, tag, or commit ref desired in manifest (exact SHA is pinned in `lock.json`).
     pub git_ref: Option<String>,
-    /// Optional invocation runner for package-backed sources (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+    /// Optional invocation runner for package-backed sources (`npx`, `uvx`, `brew`, `cargo`, `go`, `java`, `pipx`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
     pub risk_tier: RiskTier,

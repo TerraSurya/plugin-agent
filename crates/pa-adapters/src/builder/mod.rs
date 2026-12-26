@@ -52,7 +52,7 @@ fn text(v: &Value) -> Result<&str> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "expected nonempty string".into())
 }
-fn slug(s: &str) -> Result<&str> {
+pub(crate) fn slug(s: &str) -> Result<&str> {
     if s.len() > 64
         || s.split('-').any(|part| {
             part.is_empty()
@@ -103,9 +103,9 @@ fn safe(path: &Path) -> Result<PathBuf> {
     }
     Ok(path)
 }
-struct Lock(PathBuf);
+pub(crate) struct Lock(PathBuf);
 impl Lock {
-    fn acquire(dir: &Path) -> Result<Self> {
+    pub(crate) fn acquire(dir: &Path) -> Result<Self> {
         let lock = dir.join(".plugin-build.lock");
         fs::create_dir(&lock).map_err(|e| format!("cannot acquire {}: {e}", lock.display()))?;
         Ok(Self(lock))

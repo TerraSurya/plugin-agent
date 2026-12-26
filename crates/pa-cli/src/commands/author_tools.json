@@ -103,6 +103,8 @@
             "npm",
             "pypi",
             "cargo",
+            "go",
+            "java",
             "homebrew",
             "release-asset",
             "remote-http"
@@ -132,6 +134,8 @@
             "uvx",
             "brew",
             "cargo",
+            "go",
+            "java",
             "pipx"
           ]
         },
@@ -144,6 +148,39 @@
           ]
         },
         "lang": {
+          "type": "string",
+          "enum": [
+            "sh",
+            "python",
+            "typescript",
+            "rust",
+            "go",
+            "java"
+          ]
+        },
+        "cli_lang": {
+          "type": "string",
+          "enum": [
+            "sh",
+            "python",
+            "typescript",
+            "rust",
+            "go",
+            "java"
+          ]
+        },
+        "hook_lang": {
+          "type": "string",
+          "enum": [
+            "sh",
+            "python",
+            "typescript",
+            "rust",
+            "go",
+            "java"
+          ]
+        },
+        "mcp_lang": {
           "type": "string",
           "enum": [
             "sh",
@@ -252,7 +289,7 @@
   },
   {
     "name": "inspect_upstream",
-    "description": "Read-only metadata inspector for open Git catalogs and standard package registries (npm, pypi/uv, homebrew, cargo, remote-http).",
+    "description": "Read-only metadata inspector for open Git catalogs and standard package registries (npm, pypi/uv, homebrew, cargo, Go, Java, remote-http).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -264,6 +301,8 @@
             "npm",
             "pypi",
             "cargo",
+            "go",
+            "java",
             "homebrew",
             "release-asset",
             "remote-http"
@@ -280,6 +319,8 @@
             "uvx",
             "brew",
             "cargo",
+            "go",
+            "java",
             "pipx"
           ]
         }

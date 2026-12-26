@@ -1,0 +1,11 @@
+entry = "main.py"
+packaging = "runner"
+build = ["python3", "-I", "-m", "py_compile", "main.py"]
+test = ["python3", "-I", "-m", "py_compile", "main.py"]
+run = ["python3", "-I", "main.py"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

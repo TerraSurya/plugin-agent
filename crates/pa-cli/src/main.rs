@@ -29,6 +29,11 @@ struct Cli {
 enum Commands {
     #[command(flatten)]
     Author(commands::author::AuthorCommand),
+    /// Manage opt-in authoring tracks in the current project.
+    Track {
+        #[command(subcommand)]
+        action: commands::track::Track,
+    },
     /// Print supported platform targets and their default project skill directories.
     Platforms,
     /// Scan a local directory (e.g. `plugins/`) for `SKILL.md` components.
@@ -126,12 +131,12 @@ enum Commands {
     },
     /// Read-only upstream metadata inspector for open Git catalogs and package registries.
     Inspect {
-        /// Provider (`git`, `local`, `npm`, `pypi`, `homebrew`, `cargo`, `release-asset`, `remote-http`).
+        /// Provider (`git`, `local`, `npm`, `pypi`, `homebrew`, `cargo`, `go`, `java`, `release-asset`, `remote-http`).
         #[arg(long)]
         provider: String,
         /// Repository URL, local directory path, or package identifier.
         target: String,
-        /// Optional package runner override (`npx`, `uvx`, `brew`, `cargo`, `pipx`).
+        /// Optional package runner override (`npx`, `uvx`, `brew`, `cargo`, `go`, `java`, `pipx`).
         #[arg(long)]
         runner: Option<String>,
     },
@@ -223,6 +228,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     let json = cli.json;
     match cli.command {
+        Commands::Track { action } => commands::track::run(action).map_err(|e| e.to_string()),
         Commands::Author(command) => {
             commands::author::run(command, json).map_err(|err| err.to_string())
         }

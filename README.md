@@ -61,7 +61,7 @@ pa check ./standalone/example --target cursor
 pa build ./standalone/example --target cursor
 ```
 
-Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. The `--lang` option records a language preference. Language-specific templates are tracked in #153.
+Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. Use `--lang` to generate CLI, JSON hook and MCP starters, or select each independently with `--cli-lang`, `--hook-lang` and `--mcp-lang`. See [Language profiles and opt-in tracks](spec/languages/README.md) for toolchains, Go and Maven inspection, and the `pa track` review workflow.
 
 The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The workspace audit helper remains under `.agents/`. Python command wrappers are deprecated for one transition milestone. The legacy renderer remains available as a parity reference for tests.
 

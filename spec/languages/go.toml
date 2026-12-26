@@ -1,0 +1,11 @@
+entry = "main.go"
+packaging = "release-asset"
+build = ["go", "build", "-o", "starter", "main.go"]
+test = ["go", "build", "-o", "starter", "main.go"]
+run = ["./starter"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

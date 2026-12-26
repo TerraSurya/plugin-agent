@@ -2281,6 +2281,7 @@ dependencies = [
  "pa-core",
  "percent-encoding",
  "regex",
+ "roxmltree 0.21.3",
  "serde",
  "serde_json",
  "tempfile",
