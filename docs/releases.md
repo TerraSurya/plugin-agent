@@ -83,7 +83,7 @@ The release workflow builds `pa` first and uses it to generate all six plugin ar
 | `pa-vX.Y.Z-linux-x86_64.tar.gz` | `pa` for headless use, including the authoring and gateway MCP servers |
 | `pa-cockpit-vX.Y.Z-linux-x86_64.tar.gz` | `pa-cockpit` for Wayland or X11. Install `pa` on PATH for operations that invoke the CLI. |
 
-Each archive expands to its own versioned directory with the executable, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY.txt`. The latter lists Cargo dependencies (including build dependencies) and available top-level license and notice files. Review upstream terms and missing notices before publication. The project is licensed under MIT or Apache-2.0. Third-party licenses apply separately.
+Each archive expands to its own versioned directory with the executable, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY.txt`. The inventory includes Cargo build dependencies, nested notices and [supplemental upstream licenses](../tools/linux-notices/) for crates missing their repository license. Packaging stops on unrecognized missing license files. Review the inventory and upstream terms after dependency updates and before publication. The project is licensed under MIT or Apache-2.0. Third-party licenses apply separately.
 
 ### Runtime and installation
 

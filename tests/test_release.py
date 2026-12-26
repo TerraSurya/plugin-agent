@@ -1,7 +1,9 @@
+import io
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tarfile
 import tempfile
@@ -191,6 +193,21 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(archived.read(), member.read_bytes())
         subprocess.run(["sha256sum", "--check", "SHA256SUMS"], cwd=destination,
                        check=True, capture_output=True, timeout=10)
+
+    def test_linux_notices_cover_nested_and_missing_license_files(self):
+        write = runpy.run_path(str(TOOLS / "linux-notices.py"))["write_notices"]
+        package = {"manifest_path": str(self.root / "Cargo.toml"), "license": "MIT"}
+        nested = self.root / "src/layout/DRUID_LICENSE"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("Nested attribution")
+        with self.assertRaisesRegex(SystemExit, "missing license text"):
+            write(io.StringIO(), package, "unknown 1.0.0", False)
+        output = io.StringIO()
+        write(output, package, "vsimd 0.8.0", False)
+        self.assertIn("Nested attribution", output.getvalue())
+        self.assertIn("Copyright (c) 2021 Nugine", output.getvalue())
+        with self.assertRaisesRegex(SystemExit, "missing license text"):
+            write(io.StringIO(), package, "vsimd 0.9.0", False)
 
     def linux_fixture(self):
         # Exercise real offline metadata with a minimal locked workspace.

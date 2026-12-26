@@ -10,6 +10,7 @@ on:
       - tools/package-release.sh
       - tools/verify-linux-release.sh
       - tools/linux-notices.py
+      - tools/linux-notices/**
       - tests/test_release.py
 
 permissions:
