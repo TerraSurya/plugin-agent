@@ -10,6 +10,7 @@ Use the active guides for current workflows. The historical notes at the end of 
 | [Plugin placement](plugin-placement.md) | Choose the owning repository for new, imported and private plugins. |
 | [Application catalog](application-catalog.md) | Build applications separately, register both sources and roll back a migration. |
 | [Native plugin inventory](plugin-inventory.md) | Inspect registrations, apply reviewed plans and recover interrupted changes in the Linux CLI and Cockpit. |
+| [Global plugin verification](global-plugin-verification.md) | Test two projects and a clean profile, distinguish registration from invocation and check the OpenCode package format. |
 | [Plugin DevKit](plugin-devkit.md) | Follow a standalone walkthrough, run examples, validate plugins in strict mode and sync with Cockpit. |
 | [Platform registry](../spec/platforms/README.md) | Inspect embedded profiles, manifest versions and validation rules. |
 | [Language profiles and tracks](../spec/languages/README.md) | Choose a starter mode, query the registry, review changes and preview rollbacks. |
