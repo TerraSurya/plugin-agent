@@ -10,9 +10,13 @@ Use this skill **before** writing plugin manifests, skills, scripts, or MCP wrap
   - Never commit secrets, tokens, personal emails, or machine-local home paths.
   - Keep `plugin-source.json` valid via `validate-contract` and honor non-destructive conflict guards.
 - **Flexible (adapt to the task):**
-  - Author in either the `plugin-agent` monorepo (`plugins/<id>/`) or any standalone user repository (`--output-dir`).
+  - Place reusable wrappers in the application catalog. Keep private integrations local and projects with their own runtime or release cycle in a dedicated repository.
   - Mix local components with one or multiple external upstreams (`upstreams[]` and per-component `components[].upstream`).
   - Skip long interviews when the user already supplies a concrete URL or package name (`npm`, `pypi`/`uv`, `homebrew`, `cargo`, `remote-http`) — jump straight to the Augment & Wrap Fast-Track below.
+
+## Choose a destination for both paths
+
+Check for an existing ID, MCP namespace or upstream before scaffolding. Extend that source when appropriate. Keep install-only requests local. Record ownership, destination, visibility, redistribution rights and acceptance checks. Confirm unresolved publication decisions before creating a remote repository. Plugin Agent core owns shared tooling and the authoring plugin. See [placement examples](https://github.com/TerraSurya/plugin-agent/blob/main/docs/plugin-placement.md).
 
 ## Augment & Wrap Fast-Track
 
@@ -35,7 +39,7 @@ Plugins are **not MCP-only**. Enumerate every component type the workflow actual
 - **CLIs** — local command-line tools invoked from skills or hooks
 - **MCP Servers** — stdio or streamable-HTTP tool servers (Tier 2 runtime)
 
-Record the lowercase kebab-case plugin ID, display title (`PA - App Name - Plugin Name`), and whether it belongs in the `plugin-agent` monorepo (`plugins/<id>/`) or a standalone user repository.
+Record the lowercase kebab-case plugin ID, display title (`PA - App Name - Plugin Name`), MCP keys and the chosen destination.
 
 ## Stage 2 — Research & Freshness Check
 

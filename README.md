@@ -108,7 +108,7 @@ The [platform registry](spec/platforms/README.md) defines package and project la
 pa scaffold-native example-sidecar --app-name "Example App" --display-name "Panel" --target antigravity --template ui-sidecar-plugin
 ```
 
-Zotero Cite and Orchestra are registered with native Antigravity profiles under [platforms/antigravity/zotero-cite/](platforms/antigravity/zotero-cite/) and [platforms/antigravity/orchestra-platform/](platforms/antigravity/orchestra-platform/).
+Choose [where to create or import a plugin](docs/plugin-placement.md) before scaffolding. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) own their Antigravity runtimes. See the [catalog index](https://github.com/TerraSurya/plugin-agent-catalog#native-projects) for tested revisions and optional discovery.
 
 ```bash
 pa audit-builders --list --json

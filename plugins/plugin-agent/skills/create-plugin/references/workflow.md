@@ -1,12 +1,12 @@
 # Create a Plugin
 
-Run `plan-plugin` first to confirm scope, component mix, upstream strategy, and target platforms. This skill creates either a monorepo plugin (`plugins/<id>/`) or a **standalone plugin repository** that `pa-cockpit` can import directly.
+Run `plan-plugin` first to confirm scope, component mix, upstream strategy, and target platforms. Check the destination and ID before writing files. Use the application catalog for shared wrappers, a dedicated repository for independent runtimes and a local directory for private work. Preserve existing IDs and MCP keys.
 
 ## 1. Scaffold the Source
 
 Use the `init` MCP tool or CLI:
 
-**Inside the `plugin-agent` monorepo:**
+**From the selected application catalog root**
 ```sh
 pa init <plugin-id> \
   --app-name "<App Name>" \
@@ -15,7 +15,7 @@ pa init <plugin-id> \
   --license "MIT OR Apache-2.0"
 ```
 
-**Inside a standalone repository:**
+**For a standalone repository**
 ```sh
 pa init <plugin-id> \
   --output-dir /absolute/path/to/your-repo \

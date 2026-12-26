@@ -12,6 +12,8 @@ Use `pa sniff <folder>` to identify a checkout or marketplace. Inspect package m
 
 Unpinned Go and Java coordinates reach public registries. Avoid sending private names. Keep credentials in runtime configuration. When redistribution is uncertain, document installation and keep the dependency external.
 
+Use one source per ID. Extend an existing wrapper or place a new lightweight adapter in the application catalog. If maintaining an independent runtime, use a dedicated project and register its tested revision. Keep private integrations local. Copy third-party code only with approval and confirmed redistribution rights.
+
 For multiple dependencies, repeat `--upstream` with a JSON object per dependency and set each component's `upstream` to its corresponding ID. Example declaration for an external runtime:
 
 ```json

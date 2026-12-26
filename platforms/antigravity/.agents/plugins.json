@@ -2,12 +2,6 @@
   "entries": [
     {
       "path": ".agents/plugins"
-    },
-    {
-      "path": "orchestra-platform/plugin"
-    },
-    {
-      "path": "zotero-cite"
     }
   ]
 }

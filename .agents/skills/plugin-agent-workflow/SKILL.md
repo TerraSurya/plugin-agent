@@ -21,9 +21,10 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 - **Local boundaries:**
   - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
   - `plugins/` → `dist/plugins/` — Core authoring package built with `pa build`. Keep application changes in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog) and use `tests/fixtures/catalog/` for self-contained core tests. See [catalog migration](../../../docs/application-catalog.md).
-  - `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/` — Native platform builders and app plugins (`zotero-cite`, `orchestra-platform`).
+  - `platforms/` — Native builders and workspace configuration. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) own their application sources.
   - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.
+- **Before creating or importing plugins:** Apply the [placement guide](../../../docs/plugin-placement.md) even on the fast path. Record the owner, stable ID and MCP keys, source repository, upstream pin and rights, target hosts and an acceptance test in the issue or local plan. Check for an existing source first. Keep private work local. For a split, verify the owning project first, then pin its revision in the catalog and compare discovery before retiring old paths. Keep linked PRs on one tracking issue.
 - **Root rule symlinks:** Root `AGENTS.md` is canonical; `GEMINI.md` and `CLAUDE.md` symlink to `AGENTS.md`. Do not break them.
 - **Language policy:** Write all commits, Issues, PRs, Discussions, docs, and handoff notes in clear, concise English. For interactive chat discussions with the human, reply in the language the human uses (e.g., Indonesian, Japanese, English).
 
@@ -179,8 +180,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
    - **Native plugins when touched:**
-     - `zotero-cite`: `python3 -m unittest discover -s platforms/antigravity/zotero-cite/tests -v` and `python3 platforms/antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py platforms/antigravity/zotero-cite --strict --no-cli`
-     - `orchestra-platform`: `uv --directory platforms/antigravity/orchestra-platform run --locked ruff check .` and `uv --directory platforms/antigravity/orchestra-platform run --locked python -m pytest -vv -m 'not live_cli' --durations=15`
+     - [Zotero Cite](https://github.com/TerraSurya/zotero-cite#check-and-install) — In its checkout, run `python3 -m unittest discover -s tests -v` and strictly validate the exported plugin.
+     - [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform#quick-start) — In its checkout, run `uv run --locked ruff check .` and `uv run --locked python -m pytest -q -m 'not live_cli'`. Render before validating. Use isolated data for both projects.
 4. Commit with conventional prefix (`feat(...)`, `fix(...)`, `chore:`, `docs:`, `refactor:`) and push (`git push -u origin <branch>`).
 5. Open a Pull Request targeting `main` using the PR template and required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
    ```bash

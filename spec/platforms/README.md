@@ -27,7 +27,7 @@ independent of the portable schema version.
 
 `target.id` identifies a sync target in user projects. `native_workspace` locates the builder workspace relative to the trusted checkout. `native_validator` is the full checkout-relative path to its script. Update both paths together when relocating a builder. Existing profiles without a workspace use their local target ID for builder audits.
 
-A profile can register native applications in `native_plugins`, keyed by their manifest names. Each entry supplies a workspace-relative package `path` and its `capabilities`. The CLI reserves these names for in-repository creation, lists applications whose manifests exist and excludes native sources from `build-all`. Native applications stay in the source checkout when [verifying with external builders](../../docs/plugin-devkit.md#verify-a-separate-catalog). Remove a registration when the application leaves this repository. Rebuild `pa` after changing profiles.
+A profile can register native applications in `native_plugins`, keyed by their manifest names. Each entry supplies a workspace-relative package `path` and its `capabilities`. The CLI reserves these names for in-repository creation, lists applications whose manifests exist and excludes native sources from `build-all`. Native applications stay in the source checkout when [verifying with external builders](../../docs/plugin-devkit.md#verify-a-separate-catalog). Keep the path and ID reserved while an external catalog supports that native layout. An absent manifest is skipped. The [catalog](https://github.com/TerraSurya/plugin-agent-catalog#native-projects) owns checkout pins and the application repositories own the sources. Rebuild `pa` after changing profiles.
 
 ## Add a standard Markdown and MCP host
 
