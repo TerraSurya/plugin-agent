@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -112,51 +111,6 @@ class AntigravityBuilderTests(unittest.TestCase):
         self.assertFalse(responses[2]["result"]["isError"])
         self.assertTrue(any(r["uri"].endswith("plugin-spec") for r in responses[3]["result"]["resources"]))
         self.assertIn("plugin.json", responses[4]["result"]["contents"][0]["text"])
-
-    def test_openplc_factoryio_plugin_strict(self) -> None:
-        root = PLATFORM_DIR.parents[1]
-        result = subprocess.run(
-            [sys.executable, "-B", str(root / "tools/plugin_builder.py"), "check",
-             "openplc-factoryio", "--target", "antigravity"],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_openplc_factoryio_native_mcp_roundtrip(self) -> None:
-        canonical = PLATFORM_DIR.parents[1] / "plugins/openplc-factoryio"
-        source = Path(os.environ.get("OPENPLC_FACTORYIO_SOURCE", str(canonical)))
-        packaged = source / "mcp-server/dist/index.js"
-        from_source = source / "files/mcp-server/dist/index.js"
-        if not packaged.is_file() and not from_source.is_file():
-            self.skipTest("Build the canonical Factory I/O server with npm run build")
-        launcher = canonical / "files/scripts/run-mcp.sh"
-
-        requests = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-            {"jsonrpc": "2.0", "id": 3, "method": "resources/list"},
-        ]
-        stdin_payload = "\n".join(json.dumps(r) for r in requests) + "\n"
-        proc = subprocess.run(
-            ["/bin/sh", str(launcher)],
-            env=os.environ | {"OPENPLC_FACTORYIO_SOURCE": str(source)},
-            input=stdin_payload,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        responses = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-        self.assertEqual([r["id"] for r in responses], [1, 2, 3])
-        tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
-        self.assertEqual(len(tool_names), 11)
-        self.assertIn("openplc_ladder", tool_names)
-        self.assertIn("factoryio_scene", tool_names)
-        resource_uris = {r["uri"] for r in responses[2]["result"]["resources"]}
-        self.assertEqual(
-            resource_uris,
-            {"openplc://exit-codes", "openplc://addressing-rules", "factoryio://prefab-summary"},
-        )
 
     def test_mcp_resource_traversal_jsonrpc_validation_and_cli_timeout(self) -> None:
         from unittest.mock import patch

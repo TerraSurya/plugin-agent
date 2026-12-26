@@ -28,6 +28,6 @@ python3 "$builder/validate_plugin.py" ./my-codex-plugin --strict --surface all -
 
 ## Adapt a native workflow
 
-Use [shared sources](../../README.md#one-source-per-target-overlays) for Colab and OpenPLC. For Colab, preserve job creation, result retrieval and runtime cleanup. A local CLI can use local authentication. ChatGPT Web uses the remote Colab MCP with OAuth and separate session management. See the [compatibility matrix](.agents/plugins/codex-plugin-builder/references/compatibility-matrix.md) and [API Docs Helper example](.agents/plugins/codex-plugin-builder/examples/example-api-docs-plugin).
+Use the [application catalog](../../docs/application-catalog.md) for Colab and OpenPLC. For Colab, preserve job creation, result retrieval and runtime cleanup. A local CLI can use local authentication. ChatGPT Web uses the remote Colab MCP with OAuth and separate session management. See the [compatibility matrix](.agents/plugins/codex-plugin-builder/references/compatibility-matrix.md) and [API Docs Helper example](.agents/plugins/codex-plugin-builder/examples/example-api-docs-plugin).
 
 From the repository root, run `pa audit-builders --platform codex --strict`. Verify loading, authentication and workflow behavior separately in the target client.

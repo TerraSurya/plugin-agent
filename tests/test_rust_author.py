@@ -107,6 +107,29 @@ class RustAuthor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reference.native_plugins({"antigravity": profile})
 
+    def test_external_fixture_builds_all_targets_without_bundling_examples(self):
+        source = REPO / "tests/fixtures/catalog"
+        self.assertTrue(self.pa("validate-contract", "--all", cwd=source)["ok"])
+        report = self.pa("catalog", "--verify", "--builders-root", REPO, cwd=source)
+        self.assertTrue(report["ok"])
+        self.assertEqual([p["name"] for p in report["plugins"]], ["field-notes"])
+        expected = {"antigravity", "chatgpt-web", "claude-code", "codex-local", "cursor", "opencode"}
+        self.assertEqual(set(report["plugins"][0]["targets"]), expected)
+        output = self.root / "fixture output"
+        packages = self.pa("build-all", "--output-root", output, cwd=source)["packages"]
+        self.assertCountEqual([p["target"] for p in packages], expected)
+        for package in packages:
+            target = package["target"]
+            with self.subTest(target=target):
+                self.assertTrue(self.pa("check", "field-notes", "--target", target,
+                                        "--strict", cwd=source)["ok"])
+                skill, = Path(package["path"]).rglob("SKILL.md")
+                self.assertEqual("directly in the chat" in skill.read_text(), target == "chatgpt-web")
+        self.pa("build", "plugin-agent", "--target", "codex-local", "--output-root", output, cwd=REPO)
+        market = reference.read_json(output / "codex-local/.agents/plugins/marketplace.json")
+        self.assertCountEqual([p["name"] for p in market["plugins"]], ["plugin-agent", "field-notes"])
+        self.assertFalse((REPO / "plugins/field-notes").exists())
+
     def test_all_generated_packages_match_transition_builder(self):
         rust = self.root / "rust"
         python = self.root / "reference"

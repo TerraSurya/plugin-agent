@@ -80,6 +80,8 @@ Run the following recipes in a disposable copy of `files/starters/<language>/`. 
 
 ## Verify a separate catalog
 
+See [application catalog migration](application-catalog.md) for the eight application sources. Use `tests/fixtures/catalog` as the example catalog for an offline check.
+
 Keep the source catalog and the trusted Plugin Agent checkout in separate directories. Build `pa` from the same revision as the validators and put it on PATH. Run the following from the trusted checkout, replacing the example catalog path.
 
 ```sh

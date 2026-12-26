@@ -1,6 +1,6 @@
 # OpenCode v2 workspace
 
-Plugin Agent, Colab and OpenPLC use [shared sources](../../plugins/). From the repository root, run the following.
+The [authoring source](../../plugins/plugin-agent/) lives here. Build Colab, GitHub and OpenPLC from the [application catalog](../../docs/application-catalog.md). From the repository root, run the following.
 
 ```sh
 pa build plugin-agent --target opencode

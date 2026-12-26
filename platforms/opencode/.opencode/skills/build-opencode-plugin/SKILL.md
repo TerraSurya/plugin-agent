@@ -19,7 +19,7 @@ Read local docs under `.opencode/builder/knowledge/` before searching externally
 ## Workflow
 
 1. Choose the delivery path.
-   - For Plugin Agent, Colab, and OpenPLC & Factory I/O, edit `plugins/<id>/` from the repository root and keep OpenCode-specific changes in `variants/opencode/`. Run `pa build <id> --target opencode`.
+   - Edit `plugins/<id>/` in the owning repository (`plugin-agent` for the authoring plugin, `plugin-agent-catalog` for applications) and keep OpenCode-specific changes in `variants/opencode/`. Run `pa build <id> --target opencode`.
    - For a standalone project bundle, use the `local-opencode-bundle` template. Put project skills under `.opencode/skills/` and configure MCP through `mcp.servers` as needed.
    - For custom SDK behavior, choose `server-plugin-ts` or `fullstack-tui-rpc-plugin` based on the surfaces the user needs. Use `Plugin.define` for server features and export only implemented package entrypoints. Use the config's `plugins` list to register native packages when needed.
 2. For standalone scaffolding, use `opencode_builder_scaffold` or run `python3 .opencode/builder/scripts/scaffold_plugin.py --template <tpl> --name <name>` from `platforms/opencode/`. The default destination is `platforms/opencode/<name>/` in the current checkout.

@@ -20,7 +20,7 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
 - **Auth check before any GitHub write:** Verify `gh auth status` shows active account **`TerraSurya`** (the keyring holds other inactive accounts).
 - **Local boundaries:**
   - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
-  - `plugins/` → `dist/plugins/` — Canonical multi-target sources built with `pa build`.
+  - `plugins/` → `dist/plugins/` — Core authoring package built with `pa build`. Keep application changes in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog) and use `tests/fixtures/catalog/` for self-contained core tests. See [catalog migration](../../../docs/application-catalog.md).
   - `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/` — Native platform builders and app plugins (`zotero-cite`, `orchestra-platform`).
   - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.

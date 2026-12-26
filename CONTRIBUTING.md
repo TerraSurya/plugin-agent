@@ -2,6 +2,8 @@
 
 Thank you for contributing! To keep `main` clean, traceable, and always deployable, all changes must go through a branch and Pull Request.
 
+Open application changes in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog). Changes to the CLI, GUI, native builders and authoring plugin belong here. Use [the independent fixture](tests/fixtures/catalog/) for core tests. See [catalog migration](docs/application-catalog.md) for both checkouts.
+
 ## 1. Branching Rules
 
 - **Never commit or push directly to `main`.**

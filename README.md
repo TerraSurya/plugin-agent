@@ -1,14 +1,8 @@
 # Plugin Agent
 
-One canonical source for every plugin. The Rust CLI `pa` generates Antigravity, Codex local, ChatGPT web, OpenCode, Claude Code, and Cursor packages from sources under [plugins/](plugins/).
+The Rust CLI `pa` and Cockpit manage plugins across Antigravity, Codex local, ChatGPT web, OpenCode, Claude Code and Cursor. This checkout contains the [authoring plugin](plugins/plugin-agent/) and [native workspaces](platforms/). The [application catalog](https://github.com/TerraSurya/plugin-agent-catalog) contains five ArtCraft plugins, Colab, GitHub and OpenPLC & Factory I/O.
 
-| Plugin | Antigravity | Codex local | ChatGPT web | OpenCode | Claude Code | Cursor |
-| --- | --- | --- | --- | --- | --- | --- |
-| [Plugin Agent Authoring](plugins/plugin-agent/) | Authoring + MCP | Authoring + MCP | — | Authoring + MCP | Authoring + MCP | Authoring + MCP |
-| [Colab](plugins/colab/) | CLI | CLI | Google MCP + OAuth | CLI | CLI | — |
-| [OpenPLC & Factory I/O](plugins/openplc-factoryio/) | Native integration | Simulator inspection | — | Simulator inspection | Simulator inspection | — |
-| [GitHub](plugins/github/) | Remote MCP + `gh` CLI | Remote MCP + `gh` CLI | — | Remote MCP + `gh` CLI | — | — |
-| [ArtCraft](#artcraft-in-antigravity) | WordCraft, DeckCraft, PDFCraft, GridCraft, FigCraft | FigCraft | FigCraft (portable skill) | — | — | — |
+See [migrating application plugins](docs/application-catalog.md) to register both sources, build the combined Codex marketplace or roll back an upgrade.
 
 ## Linux x86_64 installation
 
@@ -55,7 +49,7 @@ pa validate-contract --all
 pa check example-plugin --target antigravity
 pa build plugin-agent --target codex-local
 pa build-all --output-root dist/preview --replace
-pa check colab --target chatgpt-web
+pa check plugin-agent --target codex-local --strict
 pa catalog --verify
 ```
 
@@ -65,26 +59,26 @@ When creating a new plugin, set its display title to `PA - App Name - Plugin Nam
 
 ## One Source, Per-Target Overlays
 
-Each directory under `plugins/` stores metadata and target profiles in `plugin-source.json`. Put shared skills in `skills/<id>/SKILL.md` (along with shared `references/` or scripts) and shared bundle files in `files/`.
+In either repository, each source under `plugins/` stores metadata and target profiles in `plugin-source.json`. Put shared skills in `skills/<id>/SKILL.md` (along with shared `references/` or scripts) and shared bundle files in `files/`.
 
 Builds compose the shared layer, an optional group variant, and the target variant under `variants/<name>/`. Inside a variant's `skills/<id>/`, `append.md` appends steps, `frontmatter.json` overrides metadata, and `SKILL.md` replaces the body when the workflow differs. Skill IDs remain stable across targets. Platform-specific files (rules, agents, launchers) go in `variants/<name>/files/`.
 
-Colab shares a single CLI variant across local clients and a separate web variant. Factory I/O follows a *local-fetch-only* model without vendoring third-party MCP server source code (see the [Factory I/O guide](plugins/openplc-factoryio/files/README.md)).
+For a small, independent example, see the [Field Notes fixture](tests/fixtures/catalog/plugins/field-notes/). Its web variant extends one skill. Core packages exclude test fixtures.
 
 For external skills, MCP servers, CLIs, or assets, follow the [upstream maintenance guide](docs/upstream-maintenance.md). For CI artifacts, GitHub Releases, SemVer policy, and rollbacks, follow the [release guide](docs/releases.md).
 
 ## Install Built Packages
 
-Generated packages are written to `dist/plugins/<target>/<plugin>/` (gitignored). Pass `--replace` to overwrite an existing generated package. Keep user data and credentials outside package directories so updates remain safe.
+Build applications from the catalog root and the authoring plugin from the core root. Generated packages are written to `dist/plugins/<target>/<plugin>/` (gitignored). Pass `--replace` to overwrite an existing generated package. Keep user data and credentials outside package directories so updates remain safe.
 
-- **Antigravity** — run `python3 tools/install_antigravity.py colab` to build, validate, and install the generated package (add `--dry-run` to preview). Built directories can also be installed with `agy plugin install ./dist/plugins/antigravity/<plugin>`.
+- **Antigravity** — run `python3 tools/install_antigravity.py colab --catalog ../plugin-agent-catalog` from the core root to build, validate, and install the generated package (add `--dry-run` to preview). Built directories can also be installed with `agy plugin install ./dist/plugins/antigravity/<plugin>`.
 - **Codex local** — after building, run `codex plugin marketplace add ./dist/plugins/codex-local` and `codex plugin add <plugin>@plugin-agent`, then start a new session.
 - **ChatGPT web** — for Colab, follow the README inside `dist/plugins/chatgpt-web/colab` to register the official MCP server and test `list_runtimes` with OAuth.
 - **OpenCode** — open the generated directory as an OpenCode workspace bundle (skills live in `.opencode/skills/`, config and MCP servers in `opencode.json`).
 - **Claude Code** — run `claude --plugin-dir ./dist/plugins/claude-code/<plugin>`.
 - **Cursor** — install the generated directory as a Cursor plugin or copy `.cursor/` rules, skills, and `mcp.json`.
 
-For Antigravity profiles using a `pg-` ID prefix, pass `--plugin-id pg-colab` to `tools/install_antigravity.py`. Use `--action list` to inspect IDs and display names, `--action update` to refresh from the checkout, and `--action uninstall` to remove the selected ID.
+Keep `--catalog ../plugin-agent-catalog` for application installs and updates. For Antigravity profiles using a `pg-` ID prefix, pass `--plugin-id pg-colab` to `tools/install_antigravity.py`. Use `--action list` to inspect IDs and display names, `--action update` to refresh from the checkout, and `--action uninstall` to remove the selected ID.
 
 The authoring package launches `pa mcp-author` directly. Its 16 native skills cover authoring, tracks, platforms and runtime management alongside 13 MCP tools. The optional gateway skips core skills. Follow the [Plugin DevKit](docs/plugin-devkit.md) for a standalone walkthrough. Standalone authoring requires no checkout, Python runtime or `PLUGIN_AGENT_WORKSPACE` setting. The server runs in the host working directory by default. Set `--workspace <directory>` to choose another root. Use absolute source paths when the host starts in the package directory.
 
@@ -99,29 +93,6 @@ pa build ./standalone/example --target cursor
 Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. Use `--lang` to generate CLI, JSON hook and MCP starters, or select each independently with `--cli-lang`, `--hook-lang` and `--mcp-lang`. See [Language profiles and opt-in tracks](spec/languages/README.md) for toolchains, Go and Maven inspection, and the `pa track` review workflow.
 
 The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The workspace audit helper remains under `.agents/`. Python command wrappers are deprecated for one transition milestone. The legacy renderer remains available as a parity reference for tests.
-
-## ArtCraft in Antigravity
-
-Pick the standalone package matching the document type you are editing. All packages run against locally installed CLIs.
-
-| Package | Antigravity Display Name | Skills | Use Case |
-| --- | --- | --- | --- |
-| `artcraft-wordcraft` | PA - ArtCraft - WordCraft | `artcraft-wordcraft`, `wordcraft-document-craft`, `wordcraft-review-and-redline` | DOCX, styles, tables, redline/mail-merge, page rendering |
-| `artcraft-deckcraft` | PA - ArtCraft - DeckCraft | `artcraft-deckcraft`, `deckcraft-slide-design` | PPTX, decks, masters/themes, animations/transitions, slide rendering |
-| `artcraft-pdfcraft` | PA - ArtCraft - PDFCraft | `artcraft-pdfcraft`, `pdfcraft-redaction-and-compliance`, `pdfcraft-forms-ocr-and-batch` | PDF, verified redaction, PDF/A & PDF/UA, forms, OCR, batch ops |
-| `artcraft-gridcraft` | PA - ArtCraft - GridCraft | `artcraft-gridcraft`, `gridcraft-modeling-and-formulas`, `gridcraft-analysis-and-charts` | XLSX, CSV, dynamic formulas, tables, pivots/charts, print layout |
-| `artcraft-figcraft` | PA - ArtCraft - FigCraft | `artcraft-figcraft` | FIG, FigCraft, design systems, auto layout, prototypes, code handoff |
-
-Example Antigravity installation from the repo root:
-
-```bash
-pa build artcraft-wordcraft --target antigravity
-agy plugin install ./dist/plugins/antigravity/artcraft-wordcraft
-```
-
-Enable each installed package under **Customizations → Installed** and configure **Read folder** and **Write folder** as absolute paths to existing directories. When migrating from `artcraft-suite`, copy folder settings into the standalone packages and disable the old suite to prevent duplicate MCP registrations.
-
-Tested CLI versions: WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, GridCraft 0.20.0, and FigCraft 0.21.0. FigCraft runs `figcraft-cli mcp --when-closed headless` so calls attach to a running FigCraft Desktop window when *Preferences › AI agents* is enabled and otherwise fall back to headless mode. `artcraft-figcraft` also supports `codex-local` and `chatgpt-web`. GridCraft requires Linux and Bubblewrap (`/input` maps the read root, `/output` maps the write root). [Antigravity plugin docs](https://antigravity.google/docs/build-plugins/#mcp-servers) · [GridCraft CLI docs](https://github.com/storytold/gridcraft/blob/main/docs/cli.md)
 
 ## Compatibility & Platform Builders
 

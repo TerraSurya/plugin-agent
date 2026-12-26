@@ -8,7 +8,7 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 
 ## Local Directory Map
 - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
-- `plugins/` & `dist/plugins/` — Canonical plugin sources built via `pa build`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
+- `plugins/` & `dist/plugins/` — Core authoring source and generated packages. Application sources live in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog). Keep core checks independent with `tests/fixtures/catalog/`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
 - `platforms/antigravity/`, `platforms/claude-code/`, `platforms/codex/`, `platforms/opencode/` — Native platform builders and platform-scoped app plugins (`zotero-cite`, `orchestra-platform`).
 - `docs/` — Active docs indexed in [docs/README.md](./docs/README.md) (including `docs/design/plugin-agent.figcraft`), releases, and upstream maintenance guides.
 - `tests/` & `tools/` — Python builder tests and `plugin_builder.py`.
