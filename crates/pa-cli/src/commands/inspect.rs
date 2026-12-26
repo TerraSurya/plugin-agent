@@ -197,6 +197,9 @@ pub fn inspect(
             inspection.runner.as_deref().unwrap_or("-"),
             inspection.risk_tier
         );
+        if let Some(version) = &inspection.version {
+            println!("version={version}");
+        }
         if let Some(inv) = &inspection.recommended_invocation {
             println!("invoke: {inv}");
         }
@@ -249,6 +252,8 @@ pub(crate) fn parse_provider_kind(raw: &str) -> Result<ProviderKind, String> {
         "npm" => Ok(ProviderKind::Npm),
         "pypi" => Ok(ProviderKind::Pypi),
         "cargo" => Ok(ProviderKind::Cargo),
+        "go" => Ok(ProviderKind::Go),
+        "java" => Ok(ProviderKind::Java),
         "homebrew" | "brew" => Ok(ProviderKind::Homebrew),
         "release-asset" => Ok(ProviderKind::ReleaseAsset),
         "remote-http" => Ok(ProviderKind::RemoteHttp),

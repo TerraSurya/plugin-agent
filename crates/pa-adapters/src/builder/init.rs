@@ -12,6 +12,7 @@ pub struct Init {
     pub upstreams: Vec<Value>,
     pub risk: Option<u8>,
     pub lang: Option<String>,
+    pub component_languages: [Option<String>; 3],
 }
 pub fn title(name: &str, app: Option<&str>, display: Option<&str>) -> Result<String> {
     slug(name)?;
@@ -73,15 +74,6 @@ pub fn init(root: &Path, args: Init) -> Result<Value> {
     if let Some(risk) = args.risk {
         m["components"][0]["riskTier"] = json!(risk);
     }
-    if let Some(lang) = args.lang {
-        if !matches!(
-            lang.as_str(),
-            "sh" | "python" | "typescript" | "rust" | "go" | "java"
-        ) {
-            return Err("unsupported language".into());
-        }
-        m["lang"] = json!(lang);
-    }
     fs::create_dir_all(&parent)?;
     let _lock = Lock::acquire(&parent)?;
     if fs::symlink_metadata(&dest).is_ok() {
@@ -92,6 +84,7 @@ pub fn init(root: &Path, args: Init) -> Result<Value> {
         "---\nname: {id}\ndescription: {description}\n---\n\n# {title}\n\nDescribe when to use this skill, its steps, and how to verify the result.\n"
     );
     atomic_write_bytes(&temp.path().join(skill), content.as_bytes())?;
+    crate::languages::scaffold(temp.path(), &mut m, args.lang, args.component_languages)?;
     contract::validate(temp.path(), &m)?;
     write(&temp.path().join("plugin-source.json"), &m)?;
     fs::rename(temp.path(), &dest)?;

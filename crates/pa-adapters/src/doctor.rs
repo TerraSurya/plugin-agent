@@ -15,7 +15,9 @@ use crate::inspector::{validate_open_git_url, validate_package_spec};
 use crate::manifest::ParsedPluginMeta;
 use crate::source::{AdapterError, AdapterResult, PluginUpstreamMeta};
 
-const KNOWN_LAUNCHERS: &[&str] = &["npx", "uvx", "brew", "cargo", "pipx", "python3", "node"];
+const KNOWN_LAUNCHERS: &[&str] = &[
+    "npx", "uvx", "brew", "cargo", "go", "java", "pipx", "python3", "node",
+];
 const IGNORED_TEMPLATE_VARS: &[&str] = &["PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"];
 
 /// Availability result for a local CLI runner on `PATH`.
@@ -271,6 +273,8 @@ fn default_runner_for(u: &PluginUpstreamMeta) -> Option<String> {
         ProviderKind::Pypi => Some("uvx".into()),
         ProviderKind::Homebrew => Some("brew".into()),
         ProviderKind::Cargo => Some("cargo".into()),
+        ProviderKind::Go => Some("go".into()),
+        ProviderKind::Java => Some("java".into()),
         ProviderKind::Local | ProviderKind::ReleaseAsset | ProviderKind::RemoteHttp => None,
     }
 }

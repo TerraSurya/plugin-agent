@@ -1,7 +1,7 @@
 //! Read-only upstream inspector (Issue #102).
 //!
 //! Covers open Git catalogs and standard package registries (`git`, `local`, `npm`,
-//! `pypi`, `homebrew`, `cargo`, `release-asset`, `remote-http`). Never stores or emits
+//! `pypi`, `homebrew`, `cargo`, `go`, `java`, `release-asset`, `remote-http`). Never stores or emits
 //! environment variable values, and never mutates local plugin or project files.
 
 use std::fs;
@@ -20,7 +20,7 @@ pub use crate::doctor::{
     run_plugin_doctor_with,
 };
 
-pub(crate) const ALLOWED_RUNNERS: &[&str] = &["npx", "uvx", "brew", "cargo", "pipx"];
+pub(crate) const ALLOWED_RUNNERS: &[&str] = &["npx", "uvx", "brew", "cargo", "go", "java", "pipx"];
 
 /// Normalized read-only metadata returned by [`inspect_upstream_spec`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +274,9 @@ pub fn inspect_upstream_spec(
                 catalog_plugins: Vec::new(),
                 warnings,
             })
+        }
+        ProviderKind::Go | ProviderKind::Java => {
+            registry::inspect(provider, trimmed, override_runner, registry::fetch)
         }
         ProviderKind::Cargo => {
             validate_package_spec(trimmed)?;
@@ -646,3 +649,4 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+mod registry;

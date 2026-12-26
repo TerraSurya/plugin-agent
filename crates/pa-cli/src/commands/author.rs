@@ -119,8 +119,15 @@ pub struct Create {
     display_name: Option<String>,
     #[arg(long)]
     license: Option<String>,
+    /// Default starter language for CLI, hook and MCP (sh, python, typescript, rust, go, java).
     #[arg(long)]
     lang: Option<String>,
+    #[arg(long)]
+    cli_lang: Option<String>,
+    #[arg(long)]
+    hook_lang: Option<String>,
+    #[arg(long)]
+    mcp_lang: Option<String>,
     #[arg(long)]
     risk_tier: Option<u8>,
     #[arg(long)]
@@ -161,7 +168,12 @@ impl Create {
             if upstream.get("provider").is_none() || upstream.get("url").is_none() {
                 return Err("provide both --upstream-provider and --upstream-url".into());
             }
-            upstream["riskTier"] = json!(self.risk_tier.unwrap_or(0));
+            let default = if matches!(upstream["provider"].as_str(), Some("go" | "java")) {
+                2
+            } else {
+                0
+            };
+            upstream["riskTier"] = json!(self.risk_tier.unwrap_or(default));
             Some(upstream)
         };
         let risk = if upstream.is_none() {
@@ -179,6 +191,7 @@ impl Create {
                 output: self.output_dir,
                 license: self.license,
                 lang: self.lang,
+                component_languages: [self.cli_lang, self.hook_lang, self.mcp_lang],
                 risk,
                 upstream,
                 upstreams: self.upstreams,

@@ -1,0 +1,11 @@
+entry = "main.rs"
+packaging = "release-asset"
+build = ["cargo", "build", "--release"]
+test = ["cargo", "check", "--offline"]
+run = ["./target/release/starter"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

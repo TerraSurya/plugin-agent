@@ -1,0 +1,11 @@
+entry = "main.sh"
+packaging = "runner"
+build = ["sh", "-n", "main.sh"]
+test = ["sh", "-n", "main.sh"]
+run = ["sh", "main.sh"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

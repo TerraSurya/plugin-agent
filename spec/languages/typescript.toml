@@ -1,0 +1,11 @@
+entry = "main.ts"
+packaging = "runner"
+build = ["node", "--experimental-strip-types", "--check", "main.ts"]
+test = ["node", "--experimental-strip-types", "--check", "main.ts"]
+run = ["node", "--experimental-strip-types", "main.ts"]
+modes = ["cli", "hook", "mcp"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

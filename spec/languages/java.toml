@@ -1,0 +1,11 @@
+entry = "Starter.java"
+packaging = "runner"
+build = ["javac", "-proc:none", "Starter.java"]
+test = ["javac", "-proc:none", "Starter.java"]
+run = ["java", "Starter"]
+modes = ["cli", "hook", "mcp", "http"]
+
+[riskTier]
+cli = 1
+hook = 1
+mcp-server = 2

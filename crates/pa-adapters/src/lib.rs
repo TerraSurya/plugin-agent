@@ -7,12 +7,14 @@ pub mod ecc;
 pub mod git;
 pub mod indexer;
 pub mod inspector;
+mod languages;
 pub mod local;
 pub mod manifest;
 pub mod platform;
 pub mod scanner;
 pub mod sniffer;
 pub mod source;
+pub mod tracks;
 
 pub use ecc::{DEFAULT_ECC_REPO_URL, EccUpstreamSource};
 pub use git::{

@@ -12,6 +12,7 @@ tempfile = "3"
 percent-encoding = "2"
 fluent-uri = "0.3"
 regex = "1"
+roxmltree = "0.21"
 jsonschema = { version = "0.33", default-features = false }
 pa-core.workspace = true
 serde.workspace = true
