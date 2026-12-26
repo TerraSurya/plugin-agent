@@ -1,59 +1,67 @@
-# Panduan pemeliharaan upstream Plugin Agent
+# Maintaining upstream components in Plugin Agent
 
-*Upstream* adalah sumber yang menerbitkan komponen asli, misalnya pengelola layanan MCP, penerbit paket, atau pemilik repositori skill. Pakai distribusi upstream selama cocok dengan target plugin. Simpan konfigurasi, wrapper, dan penyesuaian per platform di Plugin Agent. Untuk update rutin, buka PR perubahan versi dan jalankan CI yang sudah ada. Gunakan issue jika masih ada pekerjaan atau keputusan yang perlu dilacak.
+An *upstream* is the original source of a component, such as an MCP service provider, a package publisher or the owner of a skill repository. Use the upstream distribution when it works for the plugin target. Keep configuration, wrappers and platform-specific changes in Plugin Agent.
 
-## Pilih cara integrasi
+For routine updates, open a pull request (PR) that changes the pinned version and run the existing CI checks. Open an issue when you need to track remaining work or a decision.
 
-| Yang disediakan upstream | Cara pakai | Cara update |
+## Choose an integration method
+
+| Upstream component | How to integrate it | How to update it |
 | --- | --- | --- |
-| MCP remote yang dikelola penyedia | Simpan endpoint, transport, dan konfigurasi autentikasi sesuai target. | Penyedia mengubah server. Pantau changelog atau pengumuman deprecation dan uji kontrak yang dipakai plugin, seperti nama tool, skema input, dan autentikasi. Pin versi API bila penyedia mendukungnya. |
-| MCP lokal atau CLI yang terbit sebagai paket | Gunakan paket dari penerbit upstream. Pin versi di manifest atau launcher dan commit lockfile jika tersedia. Untuk CLI yang dikelola pengguna di `PATH`, dokumentasikan versi yang diuji dan cara memeriksanya. | Dependabot atau Renovate dapat membuka PR untuk dependensi yang terbaca di manifest. Versi yang hanya ada di launcher perlu konfigurasi tambahan atau PR manual. |
-| Skill, template, aset, atau MCP yang tersedia sebagai source | Gunakan artefak rilis yang berizin atau salin bagian yang diperlukan dari commit tertentu (*vendoring*). Catat commit SHA lengkap dan simpan lisensi serta atribusi yang diwajibkan. | Bandingkan snapshot lama dan baru, impor dari commit yang direview, lalu terapkan ulang penyesuaian lokal. Mulai dengan PR manual. |
-| Komponen yang membutuhkan perubahan lokal berulang | Pertahankan wrapper atau patch kecil selama cukup. Ajukan perbaikan umum ke upstream. | Pertimbangkan fork jika komponen penting, perubahan perlu dipelihara dalam jangka panjang, lisensi mengizinkan, dan ada maintainer yang bersedia memantau rilis serta memperbaiki masalah keamanan. |
+| Provider-hosted remote MCP server | Configure the endpoint, transport and authentication for each target. Pin the API version if the provider supports it. | The provider updates the server. Monitor the changelog and deprecation notices. Test the tool names, input schemas and authentication that the plugin relies on. |
+| Local MCP server or CLI distributed as a package | Use the upstream publisher's package. Pin the version in the manifest or launcher and commit the lockfile when available. For a user-managed CLI on `PATH`, document the tested version and how to check it. | Dependabot or Renovate can propose updates for dependencies they detect in manifests. Pins that appear only in launchers need extra configuration or a manual PR. |
+| Skill, template, asset or MCP server distributed as source | Use a release artifact you have permission to distribute, or copy the required files from a specific commit (vendoring). Record the full commit SHA and retain required licenses and attribution. | Start with a manual PR. Compare the old and new snapshots, import the reviewed commit and reapply local changes. |
+| Component that repeatedly needs local changes | Keep a small wrapper or patch if it meets your needs. Submit generally useful fixes upstream. | Consider a fork only if the component is essential, the changes need long-term maintenance, the license permits it and a maintainer can track releases and address security issues. |
 
-Jika upstream sulit di-update, tahan sementara pada versi yang sudah ditinjau dan masih layak digunakan. Buat issue dengan alasan, pemilik, dan tanggal evaluasi ulang. Bila komponen opsional dan ada pengganti yang layak, ganti atau nonaktifkan integrasinya. Repositori publik saja belum memberi hak untuk menyertakan ulang kodenya. Jika lisensi tidak jelas, minta izin tertulis atau pilih alternatif sebelum mendistribusikan salinan. [Choose a License](https://choosealicense.com/no-permission/)
+If an update is difficult, temporarily keep a reviewed version that remains suitable. Open an issue with the reason, an owner and a date to reassess. If the component is optional and a suitable alternative exists, replace or disable the integration.
 
-## Catat sumber dan versi
+Public access to a repository alone does not grant permission to redistribute its code. If the license is unclear, obtain written permission or choose an alternative before distributing a copy. See [Choose a License](https://choosealicense.com/no-permission/).
 
-Gunakan bagian **Upstream** di README komponen. Untuk sumber bersama tanpa README, README di folder plugin cukup. Letakkan pin yang dipakai saat runtime di manifest, lockfile, atau launcher terkait, lalu tautkan file tersebut dari catatan.
+## Record the source and version
 
-- Nama komponen, URL upstream, registry atau kanal rilis, dan nama paket yang tepat.
-- Mode integrasi dan target yang terdampak, misalnya MCP remote, paket di `PATH`, paket terkelola, atau snapshot source.
-- Versi atau SHA yang diuji. Untuk artefak unduhan, catat juga checksum dari sumber tepercaya bila tersedia. Untuk layanan remote tanpa versi, catat kontrak yang diuji dan tanggal verifikasi.
-- Untuk salinan source, catat asal subdirektori, lokasi salinan, lisensi atau izin, serta patch lokal. Versi plugin dan versi komponen eksternal bisa berbeda.
-- Siapa yang meninjau, langkah uji, dan cara kembali ke versi yang terakhir lulus.
+Add an **Upstream** section to the component README. For shared sources without a README, use the plugin README. Keep runtime pins in the relevant manifest, lockfile or launcher and link to that file from the section.
 
-## Alur PR update
+Record the following details.
 
-1. Baca changelog dan advisory. Pastikan rilis berasal dari proyek dan penerbit yang benar, lalu tinjau perubahan tool, izin, kredensial, atau akses filesystem. Untuk skill, periksa `SKILL.md`, referensi, dan skrip yang ikut dibawa.
-2. Ubah sumber plugin di `plugins/<id>/` atau direktori native untuk plugin lama. Pakai `variants/` untuk penyesuaian per target. Untuk source yang disalin, pisahkan perubahan impor dan patch lokal agar diff bisa ditelusuri. Build ulang paket dari sumber setelah perubahan.
-3. Jalankan perintah berikut dari root repo. Jalankan juga suite khusus yang tercantum di workflow untuk komponen terkait. Untuk MCP, uji startup dan `tools/list` dengan data uji tanpa kredensial produksi. Untuk CLI, uji perintah yang dipakai skill. Lakukan smoke test pada target dan lingkungan yang terpengaruh, termasuk login atau simulator bila diperlukan.
+- Component name, upstream URL, registry or release channel and exact package name.
+- Integration method and affected targets. Examples include a remote MCP server, a CLI on `PATH`, a managed package and a source snapshot.
+- Tested version or commit SHA. For downloads, include a checksum from a trusted source when available. For unversioned remote services, record the contract you tested and the verification date.
+- For vendored code, the original subdirectory, local destination, license or permission and local patches. The plugin and its upstream component may have different versions.
+- Reviewer, test steps and instructions for restoring the last version that passed.
+
+## Prepare an update PR
+
+1. Read the changelog and advisories. Confirm the project and publisher, then review changes to tools, permissions, credentials and filesystem access. For skills, inspect `SKILL.md`, its references and any bundled scripts.
+2. Update the plugin source in `plugins/<id>/` or the native directory for a legacy plugin. Keep target-specific changes in `variants/`. Separate source imports from local patches so reviewers can trace each change. Rebuild the packages from source.
+3. Run the commands below from the repository root and any component-specific suites listed in the workflow. For MCP servers, test startup and `tools/list` with test data and no production credentials. For CLIs, test the commands the skill uses. Run smoke tests on affected targets and environments, including login or simulator checks when needed.
 
    ```bash
    python3 tools/plugin_builder.py catalog --verify
    python3 -m unittest discover -s tests -v
    ```
 
-4. Isi PR dengan pin lama dan baru, tautan rilis atau diff upstream, dampak per target, hasil uji, dan cara rollback. Setelah review dan CI lulus, merge lalu bangun ulang dan pasang paket sesuai petunjuk target. Jika ada regresi, pulihkan pin atau snapshot beserta lockfile dan bangun kembali paket. Untuk perubahan layanan remote, pulihkan konfigurasi yang masih didukung penyedia atau nonaktifkan integrasi sementara.
+4. Include the old and new pins, a link to the upstream release or diff, the impact on each target, test results and rollback instructions. After review and CI pass, merge the PR, rebuild the packages and follow each target's installation instructions.
 
-## Kapan pakai issue, bot, atau CI
+If a regression occurs, restore the previous pin or snapshot and its lockfile, then rebuild the packages. For a remote service, restore a configuration the provider still supports or temporarily disable the integration.
 
-| Situasi | Penanganan |
+## Decide when to use issues, bots and CI
+
+| Situation | Recommended action |
 | --- | --- |
-| Versi baru dan diff bisa langsung diuji | Satu PR manual atau dari bot sudah cukup. |
-| Update tertahan karena breaking change, lisensi, patch, migrasi, atau uji yang belum tersedia | Buat satu issue di Plugin Agent dengan pin saat ini, target update, kendala, pemilik, dan syarat selesai. Tautkan PR update jika sudah siap. |
-| Perbaikan dibutuhkan di proyek asal | Gunakan issue atau PR upstream jika belum ada. Untuk masalah keamanan, ikuti kanal pelaporan privat yang disediakan upstream. |
-| File dependensi didukung bot | Mulai dari Dependabot mingguan untuk GitHub Actions di `/`. Bot mengusulkan PR dan [workflow yang ada](../.github/workflows/ci.yml) memvalidasi perubahan. Pertahankan review sebelum merge. [Dokumentasi Dependabot](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file) |
-| Pin hanya muncul di wrapper atau metadata, atau skill disalin dari GitHub | Renovate bisa membaca pin dengan custom manager dan memantau GitHub Releases. Untuk snapshot, mulai dengan impor manual. Jika frekuensi update membenarkan otomatisasi, buat pemeriksaan terjadwal yang membaca metadata rilis dan membuka atau memperbarui satu PR per komponen. Langkah impor dan pengujian tetap perlu didefinisikan. [Renovate custom manager](https://docs.renovatebot.com/modules/manager/regex/), [GitHub Releases datasource](https://docs.renovatebot.com/modules/datasource/github-releases/) |
+| You can test the new version and diff immediately | Open a single PR, manually or through a bot. |
+| A breaking change, license, patch, migration or unavailable test blocks the update | Open one Plugin Agent issue with the current pin, intended version, blocker, owner and completion criteria. Link the update PR when ready. |
+| The fix belongs upstream | Open an upstream issue or PR if none exists. Report security problems through the upstream project's private reporting channel. |
+| A bot supports the dependency file | Start with weekly Dependabot checks for GitHub Actions in `/`. Dependabot proposes PRs and the [existing workflow](../.github/workflows/ci.yml) validates them. Keep review before merge. See the [Dependabot documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file). |
+| A pin appears only in a wrapper or metadata, or a skill is copied from GitHub | A [Renovate custom manager](https://docs.renovatebot.com/modules/manager/regex/) can read pins and monitor the [GitHub Releases datasource](https://docs.renovatebot.com/modules/datasource/github-releases/). Start with manual snapshot imports. If updates become frequent, schedule a check that reads release metadata and opens or updates one PR per component. Define the import and test steps separately. |
 
-CI di repo ini sudah berjalan pada PR dan push ke `main`. Pakai CI itu sebagai gerbang untuk PR update. Mulai tanpa auto-merge atau auto-publish, terutama untuk perubahan MCP, skill, launcher, dan snapshot. Jalankan pengujian perubahan eksternal dengan token berizin minimum dan tanpa secret produksi. [Panduan keamanan GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use)
+CI runs on PRs and pushes to `main`. Require these checks for update PRs. Leave automatic merging and publishing off initially, especially for changes to MCP servers, skills, launchers and snapshots. Test external changes with least-privilege tokens and no production secrets. See [Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use).
 
-## Prioritas untuk plugin yang sekarang
+## Priorities for current plugins
 
-1. **Zotero Cite** — Kedua launcher Antigravity memakai satu [pin runtime](../antigravity/zotero-cite/requirements-runtime.txt) di environment khusus plugin. Jalankan [setup runtime](../antigravity/zotero-cite/README.md#install-the-mcp-runtime) setelah perubahan pin. Versi PyPI `0.18.1` tercatat disusupi. Bila versi tersebut pernah dijalankan, ikuti penanganan insiden dari advisori dan maintainer. [Issue #8](https://github.com/TerraSurya/plugin-agent/issues/8), [GitHub advisory](https://github.com/advisories/GHSA-997x-r2vh-w8r5), [laporan upstream](https://github.com/54yyyu/zotero-mcp/issues/955)
-2. **OpenPLC & Factory I/O** — Salinan source MCP pihak ketiga telah dihapus agar repositori tetap bersih dan dapat dipublikasikan. Pengguna meng-clone dan membangun server MCP secara lokal lalu mengarahkan `OPENPLC_FACTORYIO_SOURCE` sesuai [panduan Factory I/O](../plugins/openplc-factoryio/files/README.md). Uji jalur native Antigravity dan gateway baca-saja target lokal yang lain. [Issue #9](https://github.com/TerraSurya/plugin-agent/issues/9)
-3. **Colab** — [manifest](../plugins/colab/plugin-source.json) menghubungkan ChatGPT web ke MCP remote dan memakai CLI dari `PATH` pada empat target lokal. Untuk web, uji OAuth dan `list_runtimes` sesuai [panduan setup](../plugins/colab/variants/chatgpt-web/files/README.md) saat integrasi atau layanan berubah. Untuk target lokal, catat versi CLI yang diuji dan perbarui petunjuk instalasi jika perintah berubah.
+1. **Zotero Cite** — Both Antigravity launchers share a [runtime pin](../antigravity/zotero-cite/requirements-runtime.txt) in a dedicated plugin environment. Repeat the [runtime setup](../antigravity/zotero-cite/README.md#install-the-mcp-runtime) after changing the pin. PyPI version `0.18.1` was reported as compromised. If you ran that version, follow the incident response guidance from the advisory and maintainers. See [issue #8](https://github.com/TerraSurya/plugin-agent/issues/8), the [GitHub advisory](https://github.com/advisories/GHSA-997x-r2vh-w8r5) and the [upstream report](https://github.com/54yyyu/zotero-mcp/issues/955).
+2. **OpenPLC & Factory I/O** — The repository no longer includes the third-party MCP source. Users clone and build the MCP server locally, then set `OPENPLC_FACTORYIO_SOURCE` as described in the [Factory I/O guide](../plugins/openplc-factoryio/files/README.md). Test the native Antigravity integration and the read-only gateway on the other local targets. See [issue #9](https://github.com/TerraSurya/plugin-agent/issues/9).
+3. **Colab** — The [manifest](../plugins/colab/plugin-source.json) connects ChatGPT web to a remote MCP server and uses a CLI on `PATH` for four local targets. When the integration or service changes, follow the [web setup guide](../plugins/colab/variants/chatgpt-web/files/README.md) to test OAuth and `list_runtimes`. For local targets, record the tested CLI version and update the installation instructions if commands change.
 
-Pemeriksaan 15 Desember 2026 mendapati metadata GitHub OpenPLC MCP masih tanpa lisensi dan cabang default belum memuat file lisensi di root. Oleh karena itu snapshot source pihak ketiga tidak lagi didistribusikan di repo ini. [Repositori upstream](https://github.com/setyanoegraha/openplc-factoryio-mcp)
+On December 15, 2026, a review of the [OpenPLC MCP repository](https://github.com/setyanoegraha/openplc-factoryio-mcp) found no license in its GitHub metadata or at the root of its default branch. Plugin Agent therefore stopped distributing the third-party source snapshot.
 
-Dependabot memantau GitHub Actions setiap minggu. Tambahkan otomatisasi untuk pin custom jika frekuensi pembaruan membenarkannya.
+Dependabot checks GitHub Actions weekly. Automate custom pins when the frequency of updates justifies it.
