@@ -1,5 +1,7 @@
-//! A snapshot for review, never an executable authorization. Re-query the host
-//! and verify the source again before any future write.
+//! Rebuild plans from native inventory and local packages before committing.
+mod install;
+pub(super) use install::mark_managed;
+pub use install::{Action, apply};
 mod package;
 #[cfg(test)]
 mod tests;
@@ -41,9 +43,11 @@ pub struct Plan {
     pub revision: Option<String>,
     pub permissions: Vec<String>,
     pub conflicts: Vec<String>,
-    /// Native argv for display only. Never concatenate into a shell command.
+    /// Native argv for review. Only a fresh internal plan may drive a process.
     pub commands: Vec<Vec<String>>,
     pub status: Status,
+    pub action: Action,
+    pub previous_enabled: Option<bool>,
 }
 
 fn profile(host: PlatformTarget) -> Result<PathBuf, String> {
@@ -95,6 +99,10 @@ fn markets(host: PlatformTarget, program: &str) -> Result<Vec<Value>, String> {
 /// The host, plugin and source must be selected explicitly. This path has
 /// no project root, no install subprocess and no configuration writer.
 pub fn global(host: PlatformTarget, id: &str, source: Source) -> Result<Plan, String> {
+    review(host, id, source, false)
+}
+
+pub fn review(host: PlatformTarget, id: &str, source: Source, adopt: bool) -> Result<Plan, String> {
     let program = capabilities(host)
         .executable
         .ok_or("global install preview unsupported for this target or OS")?;
@@ -118,16 +126,16 @@ pub fn global(host: PlatformTarget, id: &str, source: Source) -> Result<Plan, St
     } else {
         markets(host, program)?
     };
-    Ok(resolve(
-        host,
-        id,
-        source,
-        profile,
-        inventory,
-        &registrations,
-    ))
+    let mut plan = Plan::new(host, id, &source, profile);
+    if let Err(reason) = plan.reconcile(host, source, inventory, &registrations, adopt) {
+        plan.status = Status::Blocked;
+        plan.commands.clear();
+        plan.conflicts.push(reason);
+    }
+    Ok(plan)
 }
 
+#[cfg(test)]
 fn resolve(
     host: PlatformTarget,
     id: &str,
@@ -136,25 +144,33 @@ fn resolve(
     inventory: Inventory,
     markets: &[Value],
 ) -> Plan {
-    let mut plan = Plan {
-        target: host.as_str(),
-        scope: "global",
-        profile,
-        id: id.to_owned(),
-        source: match &source {
-            Source::Marketplace(name) => name.clone(),
-            Source::Package(_) => "local package".into(),
-        },
-        package: None,
-        version: None,
-        revision: None,
-        permissions: vec![],
-        commands: vec![],
-        conflicts: vec![],
-        status: Status::Blocked,
-    };
+    let mut plan = Plan::new(host, id, &source, profile);
     plan.resolve(host, source, inventory, markets);
     plan
+}
+
+impl Plan {
+    fn new(host: PlatformTarget, id: &str, source: &Source, profile: PathBuf) -> Self {
+        Self {
+            target: host.as_str(),
+            scope: "global",
+            profile,
+            id: id.to_owned(),
+            source: match source {
+                Source::Marketplace(name) => name.clone(),
+                Source::Package(_) => "local package".into(),
+            },
+            package: None,
+            version: None,
+            revision: None,
+            permissions: vec![],
+            commands: vec![],
+            conflicts: vec![],
+            status: Status::Blocked,
+            action: Action::Install,
+            previous_enabled: None,
+        }
+    }
 }
 
 fn same_plugin(selector: &str, id: &str) -> bool {
@@ -220,6 +236,23 @@ impl Plan {
         }
     }
 
+    fn inspect(
+        &mut self,
+        host: PlatformTarget,
+        path: PathBuf,
+        version: Option<String>,
+    ) -> Result<(), String> {
+        let info = package::inspect(host, &path, &self.id)?;
+        if version.is_some_and(|v| v != info.version) {
+            return Err("offer and package versions differ".into());
+        }
+        self.package = Some(path);
+        self.version = Some(info.version);
+        self.revision = Some(info.revision);
+        self.permissions = info.permissions;
+        Ok(())
+    }
+
     fn preview(
         &mut self,
         host: PlatformTarget,
@@ -253,14 +286,7 @@ impl Plan {
                 (checked(&dir)?, None)
             }
         };
-        let info = package::inspect(host, &path, &self.id)?;
-        if version.is_some_and(|v| v != info.version) {
-            return Err("offer and package versions differ".into());
-        }
-        self.package = Some(path.clone());
-        self.version = Some(info.version);
-        self.revision = Some(info.revision);
-        self.permissions = info.permissions;
+        self.inspect(host, path.clone(), version)?;
         let selector = format!("{}@{}", self.id, self.source);
         let args = match host {
             Codex => vec!["codex", "plugin", "add", &selector],
@@ -282,21 +308,10 @@ impl Plan {
                     );
                 }
                 self.source = name;
-                self.permissions.insert(0,format!(
-                    "Approval required to stage a copy in {} and register the marketplace. Preview installation separately.",
-                    root.display()
-                ));
+                self.action = Action::RegisterMarketplace;
                 return Ok((
                     Status::MarketplaceApprovalRequired,
-                    vec![
-                        "claude".into(),
-                        "plugin".into(),
-                        "marketplace".into(),
-                        "add".into(),
-                        "--scope".into(),
-                        "user".into(),
-                        root.display().to_string(),
-                    ],
+                    self.setup_command(&root),
                 ));
             }
             ClaudeCode => vec!["claude", "plugin", "install", "--scope", "user", &selector],

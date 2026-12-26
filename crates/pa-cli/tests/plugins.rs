@@ -18,7 +18,7 @@ fn capabilities_need_no_host_cli() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
     let codex = rows.iter().find(|r| r["target"] == "codex").unwrap();
     assert_eq!(codex["inventory"], "supported");
-    assert_eq!(codex["install"], "native-only");
+    assert_eq!(codex["install"], "supported");
     assert_eq!(codex["rollback"], "unsupported");
 }
 
@@ -33,7 +33,7 @@ fn missing_cli_fails_instead_of_reporting_an_empty_profile() {
 }
 
 #[test]
-fn install_requires_explicit_global_dry_run_and_one_source() {
+fn install_requires_explicit_global_mode_and_one_source() {
     for args in [
         vec!["--scope", "global", "--marketplace", "demo"],
         vec!["--dry-run", "--marketplace", "demo"],

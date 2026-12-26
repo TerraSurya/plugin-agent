@@ -106,12 +106,18 @@ pub struct Install {
     plugin: String,
     #[arg(long)]
     target: PlatformTarget,
-    /// Only explicit global previews are supported. Project sync uses pa inject.
+    /// Only explicit global installs are supported. Project sync uses pa inject.
     #[arg(long,value_parser=["global"])]
     scope: String,
-    /// Required. No installation or registration will be executed.
-    #[arg(long, required = true)]
+    /// Preview the operation and its confirmation ID.
+    #[arg(long, required_unless_present = "apply", conflicts_with = "apply")]
     dry_run: bool,
+    /// Apply the exact operation reviewed with --dry-run.
+    #[arg(long, value_name = "PLAN_ID")]
+    apply: Option<String>,
+    /// Record ownership of one matching user registration without enabling it.
+    #[arg(long)]
+    adopt: bool,
     /// Explicit registered marketplace name for Codex or Claude Code.
     #[arg(long, conflicts_with = "package", required_unless_present = "package")]
     marketplace: Option<String>,
@@ -127,9 +133,34 @@ pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
         (None, Some(path)) => Source::Package(path),
         _ => return Err("select one source".into()),
     };
-    let plan = plan::global(args.target, &args.plugin, source)?;
+    if let Some(approval) = args.apply {
+        let plan = plan::apply(args.target, &args.plugin, source, args.adopt, &approval)?;
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({"target":plan.target,"id":plan.id,"scope":plan.scope,"action":plan.action,"source":plan.source,"status":"verified","revision":plan.revision})
+            );
+        } else if plan.action == plan::Action::RegisterMarketplace {
+            println!(
+                "Verified marketplace {}. Preview installation separately with --marketplace {}.",
+                plan.source, plan.source
+            );
+        } else {
+            println!(
+                "Verified {} in the {} user profile ({:?}).",
+                plan.id, plan.target, plan.action
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let plan = plan::review(args.target, &args.plugin, source, args.adopt)?;
+    let approval = (plan.status != Status::Blocked)
+        .then(|| plan.plan_id())
+        .transpose()?;
     if json {
-        println!("{}", serde_json::json!(plan));
+        let mut value = serde_json::json!(plan);
+        value["plan_id"] = approval.into();
+        println!("{value}");
     } else {
         println!("Global Platform • {} • {} • dry run", plan.target, plan.id);
         println!(
@@ -154,6 +185,9 @@ pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
         }
         for line in plan.command_lines() {
             println!("Proposed command: {line}");
+        }
+        if let Some(approval) = approval {
+            println!("To confirm, replace --dry-run with --apply {approval}");
         }
         println!("No changes applied.");
     }

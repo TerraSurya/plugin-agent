@@ -34,7 +34,7 @@ enum Commands {
         #[command(subcommand)]
         action: commands::track::Track,
     },
-    /// Preview a global plugin installation without changing registrations.
+    /// Preview or apply a reviewed installation in a native user profile.
     Install(commands::plugins::Install),
     /// Inspect native host plugin registrations without installing anything.
     Plugins {
