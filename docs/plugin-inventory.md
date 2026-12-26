@@ -20,6 +20,23 @@ pa plugins list --target claude-code --available --json
 
 The target is `codex` for an installed host and `codex-local` when building a package. The ChatGPT web bundle has no local CLI adapter.
 
+For OpenCode, use the [workspace bundle or a separate SDK package](global-plugin-verification.md#opencode-workspace-or-sdk-package). For the three supported Linux hosts, follow the [two-project check](global-plugin-verification.md#verify-a-global-installation) before relying on a registration across projects.
+
+## Choose a scope or migrate an existing setup
+
+| Goal | Destination in [Cockpit](cockpit-guide.md#choose-a-plugin-scope) | Where changes go |
+| --- | --- | --- |
+| Use the plugin across projects in one host profile | Global Platform | The selected user's native registration and Plugin Agent records |
+| Share staged components through version control | Project | Project files reviewed in Sync & Diff |
+| Keep staged components local to one checkout | Local Overlay | Project files with local Git exclusions |
+
+Global Platform applies to one host profile. Start the CLI, Cockpit and the host with the same profile settings. Check the profile path in the preview, especially if you launch Cockpit from a desktop menu. A different OS user or a second configuration directory has independent registrations and ownership records.
+
+1. Inspect the native inventory from each affected project. Check the ID, source, scope and enabled state. For a single existing user install, [adopt it](#existing-installations-and-recovery) from the matching source if you want Plugin Agent to manage it. Leave unrelated plugins and shared marketplaces in place.
+2. If the host reports conflicting registrations, choose the scope to keep. Resolve the other registration in the host, then refresh inventory. A project registration cannot be adopted as a user install.
+3. Review staged components separately. Global installation leaves injected files and project locks in place. Before retiring an overlapping project component, check for team dependencies, back up local edits and verify the global plugin from a second project. Unstage only the intended component and inspect Sync & Diff before applying. If a source is missing, restore it or review a replacement first.
+4. If you need to revert, review [rollback](#rollback-and-interruptions) for the last managed change. Restore project selections through project sync. A global rollback cannot restore project files or undo a manual host change.
+
 ## Read the results
 
 - `list` runs only the selected host's `plugin list --json` command. Add `--available` to request marketplace offers. The host can consult remote services and maintain its own caches. Use a trusted profile and working directory. The command does not install, enable, adopt or remove plugins. Project injection still uses `pa inject`.
