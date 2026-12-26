@@ -84,7 +84,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
 
     let in_plugins = matches!(
         app.view,
-        MainView::PluginsCatalog | MainView::PluginsInstalled
+        MainView::PluginsCatalog | MainView::PluginsInstalled | MainView::InstallPreview
     );
     let in_diff = app.view == MainView::DiffAndSync;
 

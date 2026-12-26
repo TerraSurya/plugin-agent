@@ -55,7 +55,7 @@ pa catalog --verify
 
 The JSON catalog reports capabilities, prerequisites, and installation steps for every source. `--verify` appends validator results. Live installation and authentication checks are performed in the target client.
 
-On Linux, the development build also supports `pa plugins list --target codex`. See [native plugin inventory](docs/plugin-inventory.md) for Antigravity, Claude Code and scope checks.
+On Linux, the development build also supports `pa plugins list --target codex`. See [native plugin inventory](docs/plugin-inventory.md) for Antigravity, Claude Code and scope checks. Review [global installation previews](docs/plugin-inventory.md#preview-a-global-installation) in the CLI or Cockpit without changing registrations.
 
 When creating a new plugin, set its display title to `PA - App Name - Plugin Name`. Pass `--app-name` for the app or product family and `--display-name` for the plugin label (for example, `PA - Example App - Example Plugin`). If omitted, the builder defaults to `Plugin Agent` and a title derived from the slug ID. Existing package IDs and MCP namespaces stay tied to `name`.
 

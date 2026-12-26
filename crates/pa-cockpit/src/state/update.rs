@@ -27,6 +27,8 @@ impl Cockpit {
             Message::DismissStatus => self.status_dismissed = true,
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
+            Message::OpenInstallPreview => self.navigate_to(MainView::InstallPreview),
+            Message::Install(action) => return self.install.update(action),
             Message::OpenDiffView => {
                 if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
                     self.overlay = OverlayModal::None;

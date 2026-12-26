@@ -111,7 +111,7 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
     }
 
     let mut content = column![
-        plugins_header(false),
+        plugins_header(app.view),
         target_project_bar(app),
         catalog_search_block(
             app,

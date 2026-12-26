@@ -130,20 +130,25 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
         .into()
 }
 
-pub(super) fn plugins_header<'a>(catalog_active: bool) -> Element<'a, Message> {
+pub(super) fn plugins_header<'a>(active: MainView) -> Element<'a, Message> {
     row![
         text("Plugins").size(22).color(theme::FG),
         Space::new().width(Length::Fill),
         segmented_switcher(vec![
             (
                 "Catalog".into(),
-                catalog_active,
+                active == MainView::PluginsCatalog,
                 Message::OpenPluginsCatalog
             ),
             (
                 "Installed".into(),
-                !catalog_active,
+                active == MainView::PluginsInstalled,
                 Message::OpenPluginsInstalled,
+            ),
+            (
+                "Global preview".into(),
+                active == MainView::InstallPreview,
+                Message::OpenInstallPreview
             ),
         ]),
     ]
@@ -329,7 +334,7 @@ pub(super) fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
     }
 
     let mut content = column![
-        plugins_header(true),
+        plugins_header(app.view),
         target_project_bar(app),
         catalog_search_block(
             app,

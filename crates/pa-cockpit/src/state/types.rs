@@ -21,6 +21,7 @@ pub enum MainView {
     #[default]
     PluginsCatalog,
     PluginsInstalled,
+    InstallPreview,
     ProjectOverview,
     ProjectInjected,
     DiffAndSync,
@@ -238,6 +239,8 @@ pub enum Message {
     DismissStatus,
     OpenPluginsCatalog,
     OpenPluginsInstalled,
+    OpenInstallPreview,
+    Install(super::install::Action),
     OpenDiffView,
     NavigateBack,
     NavigateForward,

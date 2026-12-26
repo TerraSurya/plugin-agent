@@ -34,6 +34,8 @@ enum Commands {
         #[command(subcommand)]
         action: commands::track::Track,
     },
+    /// Preview a global plugin installation without changing registrations.
+    Install(commands::plugins::Install),
     /// Inspect native host plugin registrations without installing anything.
     Plugins {
         #[command(subcommand)]
@@ -237,6 +239,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Commands::Author(command) => {
             commands::author::run(command, json).map_err(|err| err.to_string())
         }
+        Commands::Install(args) => commands::plugins::install(args, json),
         Commands::Plugins { action } => commands::plugins::run(action, json),
         Commands::Platforms => commands::inspect::platforms(json),
         Commands::Scan { root } => commands::inspect::scan(json, root),

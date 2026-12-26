@@ -1,6 +1,8 @@
 //! Read-only native plugin discovery. Project injection and package catalogs
 //! are independent of what a host reports as installed.
 
+pub mod plan;
+
 use std::io::{Read, Seek};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -84,6 +86,8 @@ pub struct Inventory {
 
 #[derive(Debug, Serialize)]
 pub struct Offer {
+    #[serde(skip)]
+    pub(super) installable: bool,
     pub id: String,
     pub source: Option<String>,
     pub version: Option<String>,
@@ -115,6 +119,7 @@ struct Row {
     enabled: Option<bool>,
     project_enabled: Option<bool>,
     installed: Option<bool>,
+    install_policy: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +154,7 @@ impl Row {
                 .or_else(|| id.rsplit_once('@').map(|(_, m)| m))
         };
         Ok(Offer {
+            installable: matches!(self.install_policy.as_deref(), None | Some("AVAILABLE")),
             id: id.to_owned(),
             source: source.filter(|s| label(s)).map(str::to_owned),
             version: self.version.clone().filter(|s| label(s)),
