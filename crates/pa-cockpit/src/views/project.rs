@@ -105,7 +105,11 @@ pub(super) fn project_header<'a>(
         button(text("Apply Sync").size(12))
             .padding([7, 14])
             .style(theme::primary_button)
-            .on_press(Message::ApplySync),
+            .on_press_maybe(
+                app.missing_selection(project)
+                    .is_none()
+                    .then_some(Message::ApplySync)
+            ),
     ]
     .spacing(10)
     .align_y(Alignment::Center)

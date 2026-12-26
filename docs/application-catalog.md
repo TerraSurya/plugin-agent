@@ -49,8 +49,41 @@ python3 tools/install_antigravity.py colab --catalog ../plugin-agent-catalog --p
 
 For a new installation omit `--action update`. Use the ID already registered in the host. Review the preview before omitting `--dry-run`. For other clients, use the generated package from the owning checkout and retain the existing server settings.
 
+## Migrate staged skills
+
+In Cockpit, open **Sync & Diff** after refreshing both sources. A missing selection such as `core::colab` pauses preview and apply. If a source is temporarily unavailable, restore it in Settings. If the skill moved, use **Open Plugins**, confirm the new owner and revision, and stage `catalog::colab`. Return to **Sync & Diff** and choose **Unstage missing selection** for the old key. Repeat for each moved skill. Unstaging alone can remove the managed files on the next sync.
+
+Choose **Preview Dry-Run**. Check for unexpected removals or conflicts before **Apply Atomic Sync**. Preview again and expect zero changes. Check `.plugin-agent/lock.json` for the intended source IDs and commits. Older builds can propose removals without warning.
+
+For the CLI, preview one source at a time. The example assumes an existing project at `$project`, Antigravity managed copies and local source IDs `core` and `catalog`. Substitute your own IDs and selections. Omit `--dry-run` only after reviewing the plan. Avoid `--prune` on these separate calls because it can remove entries from the other source.
+
+```sh
+pa inject --project "$project" --target antigravity --source plugins \
+  --source-id core --skill plan-plugin --dry-run
+pa inject --project "$project" --target antigravity --source ../plugin-agent-catalog/plugins \
+  --source-id catalog --skill colab --dry-run
+```
+
+## Rehearse the upgrade offline
+
+Use a clean v0.5.0 checkout, its checksum-verified CLI and the current debug CLI built above. Run from the current core root with trusted local sources. The check uses temporary projects and leaves your Cockpit profile untouched.
+
+```sh
+python3 tools/verify-catalog-migration.py \
+  --previous-root ../plugin-agent-v0.5.0 --previous-pa ../v0.5.0/bin/pa \
+  --catalog ../plugin-agent-catalog
+```
+
+The check compares the 43 original component IDs and kinds, exercises both sources, checks that previews leave files unchanged and compares clean, upgraded, repeated and restored file contents. [Migration evidence](https://github.com/TerraSurya/plugin-agent/issues/178) covers Cockpit separately. Check authenticated host behavior in the target installation before retiring backups.
+
 ## Rollback
 
 Restore the previous CLI, checkout and generated output together. For the original combined layout, use the saved pre-split checkout or [3f490e1](https://github.com/TerraSurya/plugin-agent/tree/3f490e129fa2815e779c33e47e53b7466f3faeb6). Disable the extra catalog registration, restore the previous source paths and selections, then review a Cockpit dry run before syncing. Check MCP keys and marketplace entries for duplicates. Keep external runtime data and local edits until the restored installation passes verification.
 
-The [v0.5.0 release](https://github.com/TerraSurya/plugin-agent/releases/tag/v0.5.0) also predates the [platform workspace move](../platforms/README.md#migrate-a-checkout-from-v050). Use its matching binaries and original paths when rolling back to that tag.
+The [v0.5.0 release](https://github.com/TerraSurya/plugin-agent/releases/tag/v0.5.0) also predates the [platform workspace move](../platforms/README.md#migrate-a-checkout-from-v050). Use its matching binaries and original paths when rolling back to that tag. For the CLI example, preview both skills in one call using the original checkout, then review and repeat without `--dry-run`. Compare the managed files and lock with your backup.
+
+```sh
+../v0.5.0/bin/pa inject --project "$project" --target antigravity \
+  --source ../plugin-agent-v0.5.0/plugins --source-id core \
+  --skill plan-plugin --skill colab --dry-run
+```

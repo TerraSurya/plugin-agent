@@ -107,6 +107,14 @@ impl Cockpit {
         None
     }
 
+    pub fn missing_selection<'a>(&self, project: &'a ProjectEntry) -> Option<&'a str> {
+        project
+            .selected_ids
+            .iter()
+            .find(|key| self.resolve_component(key).is_none())
+            .map(String::as_str)
+    }
+
     pub fn filtered_components(&self) -> Vec<&DiscoveredComponent> {
         let q = self.search_query.trim().to_ascii_lowercase();
         self.source_indices
@@ -439,7 +447,9 @@ impl Cockpit {
         {
             self.pending_dep_recommendations = None;
         }
-        if !self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
+        if self.resolve_component(key).is_some()
+            && !self.inspected_file.as_ref().is_some_and(|f| f.dirty)
+        {
             self.open_inspected_target(InspectedTarget::Catalog(key.to_string()));
         }
         self.refresh_active_project_inventory();

@@ -1677,3 +1677,83 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
         "missing hook-b: {settings_raw}"
     );
 }
+
+#[test]
+fn moved_selection_blocks_preview_and_apply_until_explicitly_replaced() {
+    let cfg = TempConfigGuard::new("moved-source");
+    let root = cfg.path.parent().unwrap();
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    for id in ["keep", "moved"] {
+        write_test_file(
+            &root.join(format!("core/skills/{id}/SKILL.md")),
+            &format!("---\nname: {id}\ndescription: Test skill\n---\n# {id}\n"),
+        );
+    }
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let source = |id: &str| SourceConfig {
+        id: id.to_owned(),
+        provider: ProviderKind::Local,
+        location: root.join(id).to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    };
+    app.sources = vec![source("core")];
+    app.reload_all_sources();
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        project.to_string_lossy().into_owned(),
+    ));
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    let _ = app.update(Message::ConfirmCreateProject);
+    let toggle = |key: &str| Message::RequestToggleComponent(key.to_owned());
+    let _ = app.update(toggle("core::keep"));
+    let _ = app.update(toggle("core::moved"));
+    let _ = app.update(Message::ApplySync);
+    let snapshot = || {
+        [
+            ".plugin-agent/manifest.toml",
+            ".plugin-agent/lock.json",
+            ".agents/skills/keep/SKILL.md",
+            ".agents/skills/moved/SKILL.md",
+        ]
+        .map(|file| fs::read(project.join(file)).unwrap())
+    };
+    let original = snapshot();
+
+    fs::create_dir_all(root.join("catalog/skills")).unwrap();
+    fs::rename(
+        root.join("core/skills/moved"),
+        root.join("catalog/skills/moved"),
+    )
+    .unwrap();
+    app.sources.push(source("catalog"));
+    app.reload_all_sources();
+    for message in [Message::ComputeDryRun, Message::ApplySync] {
+        let _ = app.update(message);
+        assert!(app.status_message.contains("core::moved"));
+        assert_eq!(app.view, MainView::DiffAndSync);
+        let active = app.active_project().unwrap();
+        assert!(active.last_report.is_none() && active.last_multi_report.is_none());
+        assert_eq!(snapshot(), original);
+    }
+
+    let _ = app.update(toggle("catalog::moved"));
+    let _ = app.update(Message::ApplySync);
+    assert_eq!(snapshot(), original);
+    let _ = app.update(toggle("core::moved"));
+    let _ = app.update(Message::ComputeDryRun);
+    assert_eq!(snapshot(), original);
+    let _ = app.update(Message::ApplySync);
+    let lock = load_lockfile(&project).unwrap();
+    assert_eq!(lock.entries["moved"].source_id, "catalog");
+    assert_eq!(lock.entries["keep"].source_id, "core");
+    let migrated = snapshot();
+    let _ = app.update(Message::ApplySync);
+    assert_eq!(snapshot(), migrated);
+    let _ = app.update(toggle("catalog::moved"));
+    let _ = app.update(Message::ApplySync);
+    assert!(!project.join(".agents/skills/moved/SKILL.md").exists());
+    assert!(project.join(".agents/skills/keep/SKILL.md").exists());
+}

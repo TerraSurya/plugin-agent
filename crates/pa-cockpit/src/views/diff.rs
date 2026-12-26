@@ -27,6 +27,33 @@ pub(super) fn diff_sync_view<'a>(
             .into();
     };
 
+    if let Some(key) = app.missing_selection(project) {
+        let actions = row![
+            button("Open Plugins")
+                .style(theme::primary_button)
+                .on_press(Message::OpenPluginsCatalog),
+            button("Unstage missing selection")
+                .style(theme::secondary_button)
+                .on_press(Message::RequestToggleComponent(key.to_owned())),
+        ]
+        .spacing(10);
+        let warning = column![
+            text("Sync paused").size(22).color(theme::FG),
+            text(format!("Missing selection · {key}")).size(15).color(theme::FG),
+            text("Refresh the original source in Settings. If the component moved, stage its replacement in Plugins, then unstage the missing selection here.").size(14),
+            text("Unstaging without a replacement can remove managed files on the next sync. Preview changes before applying.")
+                .size(13)
+                .color(theme::FG_MUTED),
+            actions,
+        ]
+        .spacing(14);
+        return container(warning)
+            .padding(20)
+            .width(Length::Fill)
+            .style(theme::grouped_card_style)
+            .into();
+    }
+
     let mut target_cards = column![].spacing(12);
     let mut excluded_paths = BTreeSet::new();
 
