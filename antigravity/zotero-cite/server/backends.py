@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,27 @@ def _http_json(url: str, headers: dict[str, str] | None = None, timeout: float =
     req = urllib.request.Request(url, headers=headers or {"User-Agent": "Antigravity-ZoteroCite/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _desktop_item_data(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Desktop may encode one item's CSL export as a JSON array inside a string."""
+    csl = entry.get("csljson")
+    if isinstance(csl, str):
+        try:
+            csl = json.loads(csl)
+        except json.JSONDecodeError:
+            csl = None
+    if isinstance(csl, list):
+        # A multi-item export cannot safely be attributed to one Zotero key.
+        csl = csl[0] if len(csl) == 1 else None
+    if isinstance(csl, dict) and csl:
+        return csl
+    data = entry.get("data")
+    if isinstance(data, dict) and data:
+        return data
+    if "csljson" not in entry and "data" not in entry and entry:
+        return entry
+    return None
 
 
 class HybridZoteroBackend:
@@ -358,15 +380,23 @@ class HybridZoteroBackend:
                     f"http://localhost:23119/api/users/0/items/top?format=json&include=data,csljson&limit={min(limit, 50)}",
                     timeout=1.5,
                 )
-                if isinstance(local_raw, list):
-                    for idx, entry in enumerate(local_raw, 1):
-                        csl_part = entry.get("csljson") or entry.get("data") or entry
+            except (OSError, HTTPException, ValueError):
+                local_raw = []
+            if isinstance(local_raw, list):
+                for idx, entry in enumerate(local_raw, 1):
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        csl_part = _desktop_item_data(entry)
+                        if csl_part is None:
+                            continue
                         norm = normalize_to_csl_item(csl_part, idx)
                         norm["id"] = entry.get("key") or norm["id"]
                         norm["citekey"] = make_citekey(norm, idx)
-                        items.append(norm)
-            except Exception:
-                pass
+                    except (TypeError, ValueError, AttributeError):
+                        # A malformed item must not discard the rest of the page.
+                        continue
+                    items.append(norm)
 
         q = query.lower().strip()
         col = collection.lower().strip()

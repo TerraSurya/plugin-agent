@@ -55,6 +55,36 @@ def _build_minimal_docx(path: Path) -> None:
 
 
 class ZoteroCiteSuiteTests(unittest.TestCase):
+    def test_desktop_reads_serialized_csl_and_preserves_zotero_key(self) -> None:
+        book = {"id": "export-id", "type": "book", "title": "Synthetic Desktop Verification",
+                "author": [{"family": "Example"}], "issued": {"date-parts": [[2020]]}}
+        with tempfile.TemporaryDirectory() as directory:
+            backend = HybridZoteroBackend(directory)
+            for payload in (json.dumps([book]), json.dumps(book), [book], book):
+                row = {"key": "DEMO1234", "csljson": payload, "data": {"title": "Fallback"}}
+                with self.subTest(payload=payload), patch("backends._http_json", return_value=[row]):
+                    results = backend.list_items(query="example")
+                    self.assertEqual(len(results), 1)
+                    self.assertEqual(results[0]["id"], "DEMO1234")
+                    self.assertEqual(results[0]["title"], book["title"])
+                    self.assertEqual(results[0]["issued"], book["issued"])
+                    self.assertTrue(results[0]["citekey"])
+            self.assertFalse(backend.vault_path.exists())
+
+    def test_desktop_bad_items_do_not_hide_valid_neighbors(self) -> None:
+        records = [
+            None, {"key": "EMPTY", "csljson": "[]"},
+            {"key": "FALLBACK", "csljson": "{", "data": {"title": "Fallback book"}},
+            {"key": "AMBIGUOUS", "csljson": '[{"title":"First"},{"title":"Second"}]'},
+            {"key": "VALID", "csljson": {"title": "Next book"}},
+            {"key": "RAW", "title": "Direct record"},
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch("backends._http_json", return_value=records):
+            items = HybridZoteroBackend(directory).list_items()
+            self.assertEqual([(item["id"], item["title"]) for item in items], [
+                ("FALLBACK", "Fallback book"), ("VALID", "Next book"), ("RAW", "Direct record")
+            ])
+
     def test_injection_rejects_source_aliases(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             src = Path(directory) / "source.docx"
