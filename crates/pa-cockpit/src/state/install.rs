@@ -1,28 +1,89 @@
-//! In-memory form. No project selection, persistent settings or apply path.
+//! Global operations only use the native adapters. Project scopes hand off to
+//! the existing Sync & Diff workflow after an explicit choice.
 use super::{Message, os::spawn_blocking_task};
 use iced::Task;
-use pa_adapters::plugins::plan::{self, Plan, Source};
-use pa_core::PlatformTarget::{self, Antigravity, ClaudeCode, Codex};
+use pa_adapters::plugins::{
+    self, Inventory,
+    plan::{
+        self, Plan, Source, Status,
+        lifecycle::{self, Operation},
+    },
+};
+use pa_core::{
+    InjectionMode,
+    PlatformTarget::{self, Antigravity, ClaudeCode, Codex},
+};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Install,
+    Adopt,
+    Manage(Operation),
+}
+
+impl Intent {
+    pub fn label(self) -> &'static str {
+        use Operation::*;
+        match self {
+            Self::Install => "Install",
+            Self::Adopt => "Adopt",
+            Self::Manage(Enable) => "Enable",
+            Self::Manage(Disable) => "Disable",
+            Self::Manage(Update) => "Update",
+            Self::Manage(Remove) => "Remove",
+            Self::Manage(Rollback) => "Rollback",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Review {
+    Installation(Plan),
+    Change(lifecycle::Preview),
+}
+
+impl Review {
+    pub fn approval(&self) -> Option<String> {
+        match self {
+            Self::Installation(p)
+                if p.status == Status::Blocked || p.action == plan::Action::AlreadyManaged =>
+            {
+                None
+            }
+            Self::Installation(p) => p.plan_id().ok(),
+            Self::Change(p) => p.plan_id().ok(),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Form {
     pub target: PlatformTarget,
+    pub mode: Option<InjectionMode>,
+    pub intent: Intent,
     pub plugin: String,
     pub source: String,
     pub package: bool,
     pub busy: bool,
-    pub result: Option<Result<Plan, String>>,
+    pub inventory: Option<Arc<Inventory>>,
+    pub result: Option<Result<Arc<Review>, String>>,
+    pub verified: bool,
 }
 
 impl Default for Form {
     fn default() -> Self {
         Self {
             target: Codex,
+            mode: None,
+            intent: Intent::Install,
             plugin: String::new(),
             source: String::new(),
             package: false,
             busy: false,
+            inventory: None,
             result: None,
+            verified: false,
         }
     }
 }
@@ -30,31 +91,127 @@ impl Default for Form {
 #[derive(Debug, Clone)]
 pub enum Action {
     Host(PlatformTarget),
+    Scope(Option<InjectionMode>),
+    Intent(Intent),
     Plugin(String),
     Package(bool),
     Source(String),
+    Refresh,
+    UseMarketplace,
+    Select(usize),
     Preview,
-    Finished(Box<Result<Plan, String>>),
+    Apply(String),
+    Finished(Result<Arc<Review>, String>, bool),
+    Listed(Result<Arc<Inventory>, String>),
 }
 
 impl Form {
     pub fn ready(&self) -> bool {
-        !self.busy && !self.plugin.trim().is_empty() && !self.source.trim().is_empty()
+        self.mode.is_none()
+            && !self.busy
+            && !self.plugin.trim().is_empty()
+            && (matches!(self.intent, Intent::Manage(_)) || !self.source.trim().is_empty())
     }
+
+    pub fn approval(&self) -> Option<String> {
+        if self.verified || !self.ready() {
+            return None;
+        }
+        self.result.as_ref()?.as_ref().ok()?.approval()
+    }
+
+    fn review(&mut self, approval: Option<String>) -> Task<Message> {
+        self.busy = true;
+        self.inventory = None;
+        let host = self.target;
+        let id = self.plugin.clone();
+        let intent = self.intent;
+        let apply = approval.is_some();
+        let source = if self.package {
+            Source::Package(self.source.clone().into())
+        } else {
+            Source::Marketplace(self.source.clone())
+        };
+        spawn_blocking_task(
+            move || match intent {
+                Intent::Manage(op) => match approval {
+                    Some(token) => lifecycle::apply(host, &id, op, &token),
+                    None => lifecycle::preview(host, &id, op),
+                }
+                .map(Review::Change),
+                Intent::Install | Intent::Adopt => match approval {
+                    Some(token) => plan::apply(host, &id, source, intent == Intent::Adopt, &token),
+                    None => plan::review(host, &id, source, intent == Intent::Adopt),
+                }
+                .map(Review::Installation),
+            },
+            move |result| {
+                Message::Install(Action::Finished(
+                    result
+                        .unwrap_or_else(|| {
+                            Err("Operation interrupted. Preview again to check the host.".into())
+                        })
+                        .map(Arc::new),
+                    apply,
+                ))
+            },
+        )
+    }
+
+    fn change_host(&mut self, target: PlatformTarget) {
+        self.target = target;
+        self.package = target == Antigravity;
+        self.source.clear();
+        self.inventory = None;
+        self.intent = Intent::Install;
+    }
+
     pub(super) fn update(&mut self, action: Action) -> Task<Message> {
         if self.busy {
-            if let Action::Finished(result) = action {
-                self.result = Some(*result);
-                self.busy = false;
+            match action {
+                Action::Finished(result, apply) => {
+                    self.verified = apply && result.is_ok();
+                    self.result = Some(result);
+                }
+                Action::Listed(result) => match result {
+                    Ok(entries) => self.inventory = Some(entries),
+                    Err(reason) => self.result = Some(Err(reason)),
+                },
+                _ => return Task::none(),
             }
+            self.busy = false;
             return Task::none();
         }
+        if let Action::Apply(token) = &action
+            && self.approval().as_ref() != Some(token)
+        {
+            return Task::none();
+        }
+        if let Action::UseMarketplace = action
+            && self.verified
+            && let Some(Ok(r)) = &self.result
+            && let Review::Installation(p) = r.as_ref()
+            && p.action == plan::Action::RegisterMarketplace
+        {
+            self.package = false;
+            self.source = p.source.clone();
+        }
         self.result = None;
+        self.verified = false;
         match action {
-            Action::Host(host) => {
-                self.target = host;
-                self.package = host == Antigravity;
-                self.source.clear();
+            Action::Host(host) => self.change_host(host),
+            Action::Scope(mode) => {
+                self.mode = mode;
+                if mode.is_none() && plugins::capabilities(self.target).executable.is_none() {
+                    self.change_host(Codex)
+                }
+            }
+            Action::Intent(intent) => {
+                if self.target == ClaudeCode && self.package && intent == Intent::Adopt {
+                    self.package = false;
+                    self.source.clear();
+                }
+                self.intent = intent;
             }
             Action::Package(value) if self.target == ClaudeCode => {
                 self.package = value;
@@ -62,30 +219,48 @@ impl Form {
             }
             Action::Plugin(value) => self.plugin = value,
             Action::Source(value) => self.source = value,
-            Action::Preview if self.ready() => {
+            Action::Select(idx) => {
+                if let Some(entry) = self
+                    .inventory
+                    .as_ref()
+                    .and_then(|list| list.installed.get(idx))
+                {
+                    self.plugin = entry
+                        .plugin
+                        .id
+                        .split('@')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    self.package = self.target == Antigravity;
+                    self.source = if self.package {
+                        String::new()
+                    } else {
+                        entry.plugin.source.clone().unwrap_or_default()
+                    };
+                }
+            }
+            Action::Refresh if self.mode.is_none() => {
+                self.inventory = None;
                 self.busy = true;
                 let host = self.target;
-                let plugin = self.plugin.clone();
-                let source = if self.package {
-                    Source::Package(self.source.clone().into())
-                } else {
-                    Source::Marketplace(self.source.clone())
-                };
                 return spawn_blocking_task(
-                    move || plan::global(host, &plugin, source),
-                    |result| {
-                        Message::Install(Action::Finished(Box::new(
-                            result.unwrap_or_else(|| Err("Preview worker stopped".into())),
-                        )))
+                    move || plugins::discover(host, false),
+                    |r| {
+                        Message::Install(Action::Listed(
+                            r.unwrap_or_else(|| Err("Inventory interrupted".into()))
+                                .map(Arc::new),
+                        ))
                     },
                 );
             }
+            Action::Preview if self.ready() => return self.review(None),
+            Action::Apply(token) => return self.review(Some(token)),
             _ => {}
         }
         Task::none()
     }
 }
-
 #[test]
 fn changing_source_clears_the_previous_preview() {
     let mut form = Form::default();
@@ -100,4 +275,86 @@ fn changing_source_clears_the_previous_preview() {
     assert!(form.package && form.source.is_empty());
     let _ = form.update(Action::Host(Antigravity));
     assert!(form.package && form.plugin == "sample");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preview(action: plan::Action, status: Status) -> Form {
+        let plan = Plan {
+            target: "claude-code",
+            scope: "global",
+            profile: "profile".into(),
+            id: "sample".into(),
+            source: "pa-sample".into(),
+            package: Some("package".into()),
+            version: Some("1".into()),
+            revision: Some("revision".into()),
+            permissions: vec![],
+            conflicts: vec![],
+            commands: vec![],
+            status,
+            action,
+            previous_enabled: None,
+        };
+        Form {
+            target: ClaudeCode,
+            plugin: "sample".into(),
+            source: "package".into(),
+            package: true,
+            result: Some(Ok(Arc::new(Review::Installation(plan)))),
+            ..Form::default()
+        }
+    }
+
+    #[test]
+    fn only_the_current_review_can_be_confirmed() {
+        let mut form = preview(plan::Action::Install, Status::Preview);
+        let token = form.approval().unwrap();
+        let _ = form.update(Action::Apply("stale".into()));
+        assert!(!form.busy);
+        let _ = form.update(Action::Plugin("another".into()));
+        let _ = form.update(Action::Apply(token));
+        assert!(!form.busy && form.result.is_none());
+        assert!(
+            preview(plan::Action::AlreadyManaged, Status::Preview)
+                .approval()
+                .is_none()
+        );
+        assert!(
+            preview(plan::Action::Install, Status::Blocked)
+                .approval()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn marketplace_registration_needs_a_new_install_preview() {
+        let mut form = preview(
+            plan::Action::RegisterMarketplace,
+            Status::MarketplaceApprovalRequired,
+        );
+        form.verified = true;
+        assert!(form.approval().is_none());
+        let _ = form.update(Action::UseMarketplace);
+        assert_eq!(form.source, "pa-sample");
+        assert!(form.ready() && !form.package && form.approval().is_none());
+    }
+
+    #[test]
+    fn operation_changes_invalidate_reviews_and_pending_jobs_cannot_be_retargeted() {
+        let mut form = preview(plan::Action::Install, Status::Preview);
+        let _ = form.update(Action::Intent(Intent::Manage(Operation::Rollback)));
+        assert!(form.result.is_none());
+        let _ = form.update(Action::Source(String::new()));
+        assert!(form.ready());
+        form.busy = true;
+        let _ = form.update(Action::Scope(Some(InjectionMode::LocalOverlay)));
+        let _ = form.update(Action::Host(Codex));
+        assert_eq!(form.target, ClaudeCode);
+        assert!(form.mode.is_none() && !form.ready());
+        let _ = form.update(Action::Finished(Err("denied".into()), true));
+        assert!(!form.busy && !form.verified && form.approval().is_none());
+    }
 }

@@ -31,7 +31,7 @@ A missing executable, failed command, unsupported query, invalid response, timeo
 
 ## Preview a global installation
 
-Use the Linux development build. In Cockpit, open **Plugins → Global preview**, choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
+Use the Linux development build. In Cockpit, open **Plugins → Manage → Global Platform**, choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
 
 Start with `--scope global`, `--dry-run` and exactly one source. For example, replace the marketplace names and paths below with your own.
 
@@ -72,7 +72,7 @@ pa install plugin-agent --target codex --scope global --marketplace plugin-agent
 pa plugins list --target codex
 ```
 
-The CLI regenerates the plan under a profile lock. A changed plan requires another review. It passes native arguments directly to the selected host, then checks the registration in another process and compares the installed cache with the reviewed revision. A successful command alone is insufficient. Confirm from another directory with `pa plugins list`. This verifies registration only. Signed-in invocation is a separate check. Cockpit currently previews changes only.
+Both clients regenerate the plan under a profile lock. A changed plan requires another review. It passes native arguments directly to the selected host, then checks the registration in another process and compares the installed cache with the reviewed revision. A successful command alone is insufficient. Confirm from another directory with `pa plugins list`. This verifies registration only. Signed-in invocation is a separate check. In [Cockpit](cockpit-guide.md#choose-a-plugin-scope), review the same plan and use the confirmation button beneath it.
 
 For Claude Code local setup, the first approval copies the package into the user profile and registers `pa-<id>`. Review the installation with `--marketplace pa-<id> --dry-run` and approve its own ID. Both native commands use `--scope user`. For Antigravity, keep the same unpacked package path when applying. None of these operations requires a project or changes `pa inject`.
 
