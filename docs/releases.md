@@ -74,7 +74,7 @@ git push origin "refs/tags/$tag"
 
 ## Release Scope & Rust Binaries
 
-The first release is planned as a cumulative `v0.5.0` covering `v0.2.0` through `v0.4.1` plus the unified engine and DevKit. Document each milestone without retroactive tags. Confirm artifact scope again for every subsequent release.
+The [v0.5.0 release notes](releases/v0.5.0.md) cover all five milestones from `v0.2.0` through `v0.5.0` without retroactive tags. Include the cumulative notes when reviewing the generated GitHub draft. Confirm artifact scope again for every subsequent release.
 
 The release workflow builds `pa` first and uses it to generate all six plugin archives. It then builds `pa-cockpit` from the same locked workspace. The draft and preview contain `COMMIT_SHA`, `SHA256SUMS`, `plugin-agent-<target>.tar.gz` and two independent archives. The version comes from the workspace, so previews before version sync can still carry an earlier version.
 
