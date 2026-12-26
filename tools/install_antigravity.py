@@ -14,9 +14,15 @@ from plugin_builder import build_plugin, identifier, read_json, write_json
 
 def _strip_jsonc(raw: str) -> str:
     """Strips // line comments, /* */ block comments, and trailing commas outside strings."""
-    pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/')
-    stripped = pattern.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw)
-    return re.sub(r",(\s*[}\]])", r"\1", stripped)
+    comment_pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/')
+    without_comments = comment_pattern.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", raw
+    )
+    comma_pattern = re.compile(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])')
+    return comma_pattern.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else m.group(1),
+        without_comments,
+    )
 
 
 def installed_plugins() -> dict:

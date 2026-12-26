@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from urllib.parse import unquote, urlsplit
 
 AGENT_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/"
@@ -583,6 +584,30 @@ def validate_skill_fields(fields: dict, target: str, skill_id: str, *, shared: b
         raise ValueError(f"Unsupported fields in {skill_id} for {target}: {', '.join(sorted(unsupported))}")
 
 
+def _strip_fenced_code_blocks(text: str) -> str:
+    """Strips CommonMark fenced code blocks (LF/CRLF, 0-3 leading spaces, >= opening length)."""
+    out: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines(keepends=True):
+        stripped_eol = line.rstrip("\r\n")
+        if not fence_char:
+            match = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", stripped_eol)
+            if match:
+                marker = match.group(1)
+                if marker[0] == "~" or "`" not in stripped_eol[match.end():]:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    continue
+            out.append(line)
+        else:
+            close = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$", stripped_eol)
+            if close and close.group(1)[0] == fence_char and len(close.group(1)) >= fence_len:
+                fence_char = ""
+                fence_len = 0
+    return "".join(out)
+
+
 def render_skills(layers: list[Path], package: Path, target: str, options: dict) -> None:
     directories = [layer / "skills" for layer in layers]
     if any(directory.is_symlink() for directory in directories):
@@ -634,7 +659,7 @@ def render_skills(layers: list[Path], package: Path, target: str, options: dict)
     for path in paths:
         raw_skill = path.read_text(encoding="utf-8")
         # Strip fenced code blocks before checking relative markdown links.
-        unscoped = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", raw_skill)
+        unscoped = _strip_fenced_code_blocks(raw_skill)
         for link in re.findall(r"\]\(([^\s()]+)\)", unscoped):
             parts = urlsplit(link)
             if parts.scheme or parts.netloc or not parts.path:
@@ -1006,12 +1031,51 @@ def _extract_catalog_plugins(data: dict | None) -> list[str]:
     return out
 
 
+def _json_value_non_empty_mcp(val: object) -> bool:
+    return isinstance(val, (dict, list)) and len(val) > 0
+
+
+def _file_has_non_empty_mcp_json(path: Path | None) -> bool:
+    obj = _read_json_obj_safe(path)
+    if obj is None:
+        return False
+    if any(_json_value_non_empty_mcp(obj.get(k)) for k in ("mcpServers", "mcp", "mcp_servers")):
+        return True
+    return "command" in obj or "url" in obj
+
+
+def _json_value_non_empty_hooks(val: object) -> bool:
+    if isinstance(val, list):
+        return len(val) > 0
+    if isinstance(val, dict):
+        return any((len(v) > 0 if isinstance(v, (dict, list)) else v is not None) for v in val.values())
+    return False
+
+
+def _file_has_non_empty_hooks_json(path: Path | None) -> bool:
+    obj = _read_json_obj_safe(path)
+    if obj is None:
+        return False
+    return _json_value_non_empty_hooks(obj.get("hooks"))
+
+
+def _codex_toml_has_mcp(path: Path | None) -> bool:
+    if path is None or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    servers = data.get("mcp_servers")
+    return isinstance(servers, dict) and len(servers) > 0
+
+
 def _has_non_empty_json_key(path: Path | None, key: str) -> bool:
     obj = _read_json_obj_safe(path)
     if obj is None:
         return False
     val = obj.get(key)
-    return (isinstance(val, (dict, list)) and len(val) > 0)
+    return isinstance(val, (dict, list)) and len(val) > 0
 
 
 def sniff_plugin(target_path: Path) -> dict:
@@ -1034,27 +1098,14 @@ def sniff_plugin(target_path: Path) -> dict:
     cursor_mcp = _safe_child_path(target_path, canon_root, ".cursor/mcp.json")
 
     codex_toml = _safe_child_path(target_path, canon_root, ".codex/config.toml")
-    codex_has_mcp = False
-    if codex_toml and codex_toml.is_file():
-        try:
-            text = codex_toml.read_text(encoding="utf-8")
-            codex_has_mcp = any(
-                line.strip() and not line.strip().startswith("#")
-                and (line.strip().startswith("[mcp_servers") or line.strip().startswith("mcp_servers."))
-                for line in text.splitlines()
-            )
-        except OSError:
-            pass
-
-    def _is_safe_file(path: Path | None) -> bool:
-        return path is not None and not path.is_symlink() and path.is_file()
+    codex_has_mcp = _codex_toml_has_mcp(codex_toml)
 
     has_mcp = (
-        _is_safe_file(_safe_child_path(target_path, canon_root, "mcp_config.json"))
-        or _is_safe_file(_safe_child_path(target_path, canon_root, ".mcp.json"))
-        or _is_safe_file(_safe_child_path(target_path, canon_root, ".claude/.mcp.json"))
-        or _is_safe_file(_safe_child_path(target_path, canon_root, ".agents/mcp_config.json"))
-        or _is_safe_file(cursor_mcp)
+        _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, "mcp_config.json"))
+        or _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, ".mcp.json"))
+        or _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, ".claude/.mcp.json"))
+        or _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, ".agents/mcp_config.json"))
+        or _file_has_non_empty_mcp_json(cursor_mcp)
         or _has_non_empty_json_key(oc_root, "mcp")
         or _has_non_empty_json_key(oc_nested, "mcp")
         or codex_has_mcp
@@ -1069,8 +1120,8 @@ def sniff_plugin(target_path: Path) -> dict:
         _dir_non_empty(_safe_child_path(target_path, canon_root, "hooks"))
         or _dir_non_empty(_safe_child_path(target_path, canon_root, ".claude/hooks"))
         or _dir_non_empty(oc_plugins)
-        or _has_non_empty_json_key(_safe_child_path(target_path, canon_root, ".claude/settings.json"), "hooks")
-        or _has_non_empty_json_key(_safe_child_path(target_path, canon_root, ".claude/settings.local.json"), "hooks")
+        or _file_has_non_empty_hooks_json(_safe_child_path(target_path, canon_root, ".claude/settings.json"))
+        or _file_has_non_empty_hooks_json(_safe_child_path(target_path, canon_root, ".claude/settings.local.json"))
     )
 
     catalog_plugins: list[str] = []
@@ -1089,9 +1140,9 @@ def sniff_plugin(target_path: Path) -> dict:
         fmt = "claude-plugin"
         obj = _read_json_obj_safe(claude_json) or {}
         name = obj.get("name").strip() if isinstance(obj.get("name"), str) and obj["name"].strip() else None
-        if isinstance(obj.get("mcpServers"), dict):
+        if _json_value_non_empty_mcp(obj.get("mcpServers")):
             has_mcp = True
-        if obj.get("hooks") is not None:
+        if _json_value_non_empty_hooks(obj.get("hooks")):
             has_hooks = True
         catalog_plugins = _extract_catalog_plugins(_read_json_obj_safe(claude_mp))
     elif claude_mp and claude_mp.is_file():
@@ -1377,16 +1428,17 @@ def run_doctor(root: Path, target: str, *, check_updates: bool = False) -> dict:
     runners_needed: set[str] = set()
     env_needed: set[str] = set()
     upstreams: list[dict] = []
-    seen_up: set[tuple[str, str, str]] = set()
+    seen_up: set[tuple[str, str, str, str]] = set()
 
     def _add_up(entry: dict) -> None:
         prov = str(entry.get("provider", ""))
         url = str(entry.get("url", ""))
         uid = str(entry.get("id", ""))
+        ref = str(entry.get("ref") or "")
         r = entry.get("runner") or default_runners.get(prov)
         if isinstance(r, str) and r:
             runners_needed.add(r)
-        key = (uid, prov, url)
+        key = (uid, prov, url, ref)
         if key not in seen_up:
             seen_up.add(key)
             upstreams.append(entry)

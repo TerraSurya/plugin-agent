@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $# -ne 1 || -z "$1" ]]; then
+  echo "Usage: $0 <git-ref>" >&2
+  exit 1
+fi
 ref=$1
 if [[ "$ref" == refs/heads/main ]]; then
   exit 0

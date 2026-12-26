@@ -48,7 +48,9 @@ def tool_call_allowed(request: dict) -> bool:
     arguments = params.get("arguments")
     if not isinstance(name, str) or name not in TOOLS or not isinstance(arguments, dict):
         return False
-    return arguments.get("action") in TOOLS[name][0]
+    actions, fields, _ = TOOLS[name]
+    allowed_keys = {*fields, "action"}
+    return arguments.get("action") in actions and arguments.keys() <= allowed_keys
 
 
 def main() -> int:
@@ -63,15 +65,24 @@ def main() -> int:
                 except json.JSONDecodeError:
                     send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON."}})
                     continue
+                valid_id = (
+                    request["id"]
+                    if isinstance(request, dict) and "id" in request and type(request["id"]) in (str, int)
+                    else None
+                )
                 if (
                     not isinstance(request, dict)
                     or not request.keys() <= {"jsonrpc", "id", "method", "params"}
                     or request.get("jsonrpc") != "2.0"
                     or not isinstance(request.get("method"), str)
                     or ("id" in request and type(request["id"]) not in (str, int))
-                    or ("params" in request and not isinstance(request["params"], dict))
                 ):
-                    send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request."}})
+                    send({"jsonrpc": "2.0", "id": valid_id, "error": {"code": -32600, "message": "Invalid request."}})
+                    continue
+                if "params" in request and not isinstance(request["params"], dict):
+                    send({"jsonrpc": "2.0", "id": valid_id, "error": {
+                        "code": -32602, "message": "Request params must be an object.",
+                    }})
                     continue
                 params = request.get("params", {})
                 if "_meta" in params and not isinstance(params["_meta"], dict):
@@ -112,10 +123,23 @@ def main() -> int:
                 if "id" not in request:
                     continue
                 for raw in server.stdout:
-                    response = json.loads(raw)
-                    if response.get("id") == request["id"]:
-                        if method == "tools/list" and "result" in response:
-                            restrict_tools(response["result"])
+                    try:
+                        response = json.loads(raw)
+                    except json.JSONDecodeError:
+                        send({"jsonrpc": "2.0", "id": request["id"], "error": {
+                            "code": -32603, "message": "Upstream MCP server emitted invalid JSON.",
+                        }})
+                        break
+                    if not isinstance(response, dict):
+                        send({"jsonrpc": "2.0", "id": request["id"], "error": {
+                            "code": -32603, "message": "Upstream MCP server emitted a non-object JSON frame.",
+                        }})
+                        break
+                    resp_id = response.get("id")
+                    if resp_id == request["id"] and type(resp_id) is type(request["id"]):
+                        result = response.get("result")
+                        if method == "tools/list" and isinstance(result, dict) and isinstance(result.get("tools"), list):
+                            restrict_tools(result)
                         send(response)
                         break
                     send(response)
@@ -126,6 +150,11 @@ def main() -> int:
         finally:
             if server.poll() is None:
                 server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=5)
 
 
 if __name__ == "__main__":

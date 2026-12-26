@@ -61,6 +61,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(off_main.returncode, 0)
         self.assertIn("origin/main", off_main.stderr)
 
+    def test_check_release_ref_requires_single_non_empty_arg(self):
+        missing = subprocess.run(["bash", TOOLS / "check-release-ref.sh"], cwd=self.root,
+                                 capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Usage:", missing.stderr)
+        extra = subprocess.run(["bash", TOOLS / "check-release-ref.sh", "a", "b"], cwd=self.root,
+                               capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(extra.returncode, 0)
+        self.assertIn("Usage:", extra.stderr)
+
     def test_archives_preserve_hidden_marketplace_and_script_mode(self):
         staging = self.root / "package staging"
         destination = self.root / "release assets"

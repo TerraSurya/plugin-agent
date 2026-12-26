@@ -53,7 +53,22 @@ else
   echo "[openplc_runtime_https] UNREACHABLE (https://${RUNTIME_HOST}:${RUNTIME_PORT})"
 fi
 
-if (echo >/dev/tcp/"$RUNTIME_HOST"/502) >/dev/null 2>&1; then
+modbus_reachable() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import socket, sys; s = socket.create_connection((sys.argv[1], 502), 2); s.close()' "$RUNTIME_HOST" >/dev/null 2>&1
+  elif [ -n "$NODE_PATH" ]; then
+    "$NODE_PATH" -e 'const net=require("net"),s=net.createConnection({host:process.argv[1],port:502,timeout:2000});s.on("connect",()=>{s.destroy();process.exit(0)});s.on("timeout",()=>{s.destroy();process.exit(1)});s.on("error",()=>process.exit(1));' "$RUNTIME_HOST" >/dev/null 2>&1
+  elif command -v nc >/dev/null 2>&1; then
+    case "$RUNTIME_HOST" in
+      -*) return 1 ;;
+    esac
+    nc -z -w 2 "$RUNTIME_HOST" 502 >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
+if modbus_reachable; then
   echo "[openplc_runtime_modbus] REACHABLE (${RUNTIME_HOST}:502)"
 else
   echo "[openplc_runtime_modbus] UNREACHABLE (${RUNTIME_HOST}:502)"
