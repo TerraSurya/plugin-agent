@@ -1093,6 +1093,144 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(resps[1]["error"]["code"], -32600)
         self.assertEqual(resps[2]["error"]["code"], -32602)
 
+    def test_issue_145_sniff_empty_configs_crlf_fences_doctor_ref_and_jsonc(self):
+        import importlib.util
+        from install_antigravity import _strip_jsonc
+        from plugin_builder import run_doctor, sniff_plugin
+
+        # 1. Empty MCP/hook files and tables must not report has_mcp / has_hooks.
+        empty_codex = self.root / "empty-codex"
+        (empty_codex / ".codex").mkdir(parents=True)
+        (empty_codex / ".codex/config.toml").write_text("[mcp_servers]\n", encoding="utf-8")
+        (empty_codex / "mcp_config.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        (empty_codex / ".mcp.json").write_text("{}\n", encoding="utf-8")
+        (empty_codex / ".cursor").mkdir()
+        (empty_codex / ".cursor/mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        sniff_codex = sniff_plugin(empty_codex)
+        self.assertFalse(sniff_codex["has_mcp"])
+        self.assertFalse(sniff_codex["has_hooks"])
+
+        # Non-empty [mcp_servers.demo] still sets has_mcp=True.
+        (empty_codex / ".codex/config.toml").write_text(
+            '[mcp_servers.demo]\ncommand = "npx"\n', encoding="utf-8"
+        )
+        self.assertTrue(sniff_plugin(empty_codex)["has_mcp"])
+
+        empty_claude = self.root / "empty-claude"
+        (empty_claude / ".claude-plugin").mkdir(parents=True)
+        (empty_claude / ".claude-plugin/plugin.json").write_text(
+            json.dumps({"name": "empty", "mcpServers": {}, "hooks": []}),
+            encoding="utf-8",
+        )
+        (empty_claude / ".claude").mkdir()
+        (empty_claude / ".claude/settings.json").write_text(
+            json.dumps({"hooks": {"PreToolUse": []}}),
+            encoding="utf-8",
+        )
+        sniff_claude = sniff_plugin(empty_claude)
+        self.assertEqual(sniff_claude["format"], "claude-plugin")
+        self.assertFalse(sniff_claude["has_mcp"])
+        self.assertFalse(sniff_claude["has_hooks"])
+
+        # 2. render_skills strips CRLF, indented (<= 3 spaces), longer-closing, and nested fences.
+        self.write(
+            "skills/sample/SKILL.md",
+            "---\r\nname: sample\r\ndescription: CRLF fence cases.\r\n---\r\n\r\n"
+            "```markdown\r\n[ignored](missing-1.md)\r\n````\r\n\r\n"
+            "   ```text\r\n[ignored](missing-2.md)\r\n   ```\r\n\r\n"
+            "````md\r\n```\r\n[ignored](missing-3.md)\r\n```\r\n````\r\n\r\n"
+            "End.\r\n",
+        )
+        self.build("opencode")
+
+        # 3. run_doctor deduplicates upstreams including ref.
+        doc_dir = self.root / "doc-refs"
+        doc_dir.mkdir()
+        (doc_dir / "plugin-source.json").write_text(
+            json.dumps({
+                "name": "doc-refs",
+                "version": "1.0.0",
+                "description": "Doctor ref dedup test",
+                "upstreams": [
+                    {"id": "repo", "provider": "git", "url": "https://example.invalid/r.git", "ref": "main"},
+                    {"id": "repo", "provider": "git", "url": "https://example.invalid/r.git", "ref": "v2.0"},
+                    {"id": "repo", "provider": "git", "url": "https://example.invalid/r.git", "ref": "main"},
+                ],
+                "targets": {"antigravity": {}},
+            }),
+            encoding="utf-8",
+        )
+        doc_res = run_doctor(self.root, str(doc_dir), check_updates=False)
+        self.assertEqual(len(doc_res["updates"]), 2)
+        self.assertEqual({u["pinned_ref"] for u in doc_res["updates"]}, {"main", "v2.0"})
+
+        # 4. install_antigravity._strip_jsonc preserves ",]" and ", }" inside strings.
+        raw_jsonc = (
+            '{\n'
+            '  // line comment\n'
+            '  "desc": "keep ,] and , } intact",\n'
+            '  "url": "https://example.invalid//a/*b*/",\n'
+            '  "arr": [1, 2, /* trailing */ ],\n'
+            '}\n'
+        )
+        parsed = json.loads(_strip_jsonc(raw_jsonc))
+        self.assertEqual(parsed["desc"], "keep ,] and , } intact")
+        self.assertEqual(parsed["url"], "https://example.invalid//a/*b*/")
+        self.assertEqual(parsed["arr"], [1, 2])
+
+        # 5. simulator-mcp.py allowlist, error id preservation, and invalid child JSON handling.
+        sim_src = REPO / "plugins/openplc-factoryio/files/scripts/simulator-mcp.py"
+        spec = importlib.util.spec_from_file_location("simulator_mcp", sim_src)
+        sim_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sim_mod)
+        self.assertTrue(sim_mod.tool_call_allowed({
+            "params": {"name": "factoryio_control", "arguments": {"action": "status"}},
+        }))
+        self.assertFalse(sim_mod.tool_call_allowed({
+            "params": {"name": "factoryio_control", "arguments": {"action": "status", "extra": 1}},
+        }))
+        self.assertTrue(sim_mod.tool_call_allowed({
+            "params": {"name": "factoryio_tags", "arguments": {"action": "read", "items": ["x"]}},
+        }))
+        self.assertFalse(sim_mod.tool_call_allowed({
+            "params": {"name": "factoryio_tags", "arguments": {"action": "read", "bogus": True}},
+        }))
+
+        sim_dir = self.root / "sim-proxy"
+        sim_dir.mkdir()
+        sim_copy = sim_dir / "simulator-mcp.py"
+        shutil.copy2(sim_src, sim_copy)
+        stub = sim_dir / "run-mcp.sh"
+        stub.write_text(
+            "#!/bin/sh\n"
+            "read -r _line\n"
+            "printf '{not-json\\n'\n"
+            "read -r _line\n"
+            "printf '{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{}}\\n'\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        proxy_in = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": "bad"}),
+            json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}),
+            json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}),
+        ]) + "\n"
+        proxy_proc = subprocess.run(
+            [sys.executable, "-B", str(sim_copy)],
+            input=proxy_in,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        proxy_resps = [json.loads(line) for line in proxy_proc.stdout.strip().splitlines()]
+        self.assertEqual(proxy_resps[0]["id"], 42)
+        self.assertEqual(proxy_resps[0]["error"]["code"], -32602)
+        self.assertEqual(proxy_resps[1]["id"], 7)
+        self.assertEqual(proxy_resps[1]["error"]["code"], -32603)
+        self.assertEqual(proxy_resps[2]["id"], 9)
+        self.assertEqual(proxy_resps[2]["result"], {})
+
 
 if __name__ == "__main__":
     unittest.main()
