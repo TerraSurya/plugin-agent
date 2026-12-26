@@ -250,7 +250,7 @@ fn whole_file_emission_rejects_config_merged_kinds_and_patch_collector_emits_pat
             PlatformTarget::OpenCode,
             "opencode.json",
             ConfigFormat::Json,
-            "/mcp/demo",
+            "/mcp/servers/demo",
         ),
         (
             PlatformTarget::Cursor,

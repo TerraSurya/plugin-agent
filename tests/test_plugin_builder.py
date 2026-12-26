@@ -313,6 +313,33 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "web.*stdio"):
             self.build("chatgpt-web")
 
+    def test_opencode_sniff_distinguishes_servers_from_settings(self):
+        from plugin_builder import sniff_plugin
+
+        config = self.root / "opencode.json"
+        for mcp, expected in [
+            ({"timeout": {"startup": 2000}, "servers": {}}, False),
+            ({"servers": {"probe": {"type": "local", "command": ["pa"]}}}, True),
+            ({"probe": {"type": "local", "command": ["pa"]}}, True),
+        ]:
+            config.write_text(json.dumps({"mcp": mcp}))
+            self.assertEqual(sniff_plugin(self.root)["has_mcp"], expected)
+
+    def test_opencode_preserves_disabled_servers(self):
+        config = self.root / "plugins/demo/plugin-source.json"
+        descriptor = json.loads(config.read_text())
+        servers = {
+            "local": {"type": "stdio", "command": "pa", "disabled": True},
+            "remote": {"type": "streamable-http", "url": "https://example.org", "enabled": False},
+        }
+        descriptor["targets"]["opencode"]["mcp"] = servers
+        config.write_text(json.dumps(descriptor))
+        output = json.loads((self.build("opencode") / "opencode.json").read_text())
+        self.assertIn("permissions", output)
+        for name in servers:
+            self.assertIs(output["mcp"]["servers"][name]["disabled"], True)
+            self.assertNotIn("enabled", output["mcp"]["servers"][name])
+
     def test_streamable_http_mcp_renders_per_target_and_preserves_antigravity_variables(self):
         config = self.root / "plugins/demo/plugin-source.json"
         descriptor = json.loads(config.read_text())

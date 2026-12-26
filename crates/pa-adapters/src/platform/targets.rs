@@ -23,7 +23,7 @@ pub struct PlatformSpec {
     /// Default MCP configuration path emitted when no existing file is present.
     pub default_mcp_config: &'static str,
     pub mcp_config_format: ConfigFormat,
-    /// Top-level JSON/TOML container key (`mcp`, `mcp_servers`, or `mcpServers`).
+    /// JSON pointer prefix (without leading slash), or a TOML table name.
     pub mcp_json_container_key: &'static str,
     /// Hook configuration file paths scanned for non-empty `hooks` objects.
     pub hook_config_paths: &'static [&'static str],
@@ -108,7 +108,7 @@ impl PlatformSpec {
             },
             (PlatformTarget::OpenCode, ComponentKind::McpServer) => SupportLevel::Partial {
                 degradation: "key-merged into opencode.json",
-                warning: "OpenCode MCP servers are merged under /mcp/<id> in opencode.json (or .opencode/opencode.json when already present); existing user keys are preserved.",
+                warning: "OpenCode MCP servers are merged under /mcp/servers/<id> in opencode.json (or .opencode/opencode.json when already present); existing user keys are preserved.",
             },
             (PlatformTarget::Cursor, ComponentKind::McpServer) => SupportLevel::Partial {
                 degradation: "key-merged into .cursor/mcp.json",
@@ -213,7 +213,7 @@ pub const ALL_PLATFORM_SPECS: [PlatformSpec; 5] = [
         mcp_config_paths: &[".opencode/opencode.json", "opencode.json"],
         default_mcp_config: "opencode.json",
         mcp_config_format: ConfigFormat::Json,
-        mcp_json_container_key: "mcp",
+        mcp_json_container_key: "mcp/servers",
         hook_config_paths: &[],
         default_hook_config: None,
     },

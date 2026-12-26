@@ -138,7 +138,7 @@ When `InjectionStrategy::McpGateway` is enabled, skills are **not** copied into 
 | Antigravity | `.agents/mcp_config.json` | `/mcpServers/plugin-agent-gateway` |
 | Claude Code | `.mcp.json` | `/mcpServers/plugin-agent-gateway` |
 | Codex | `.codex/config.toml` | `mcp_servers.plugin-agent-gateway` |
-| OpenCode | `opencode.json` (or existing `.opencode/opencode.json`) | `/mcp/plugin-agent-gateway` |
+| OpenCode | `opencode.json` (or existing `.opencode/opencode.json`) | `/mcp/servers/plugin-agent-gateway` |
 | Cursor | `.cursor/mcp.json` | `/mcpServers/plugin-agent-gateway` |
 
 ### Settings & Token-Savings Preview

@@ -678,6 +678,11 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
         if not isinstance(server, dict):
             raise ValueError(f"Invalid MCP server {name}")
         transport = server.get("type")
+        if target == "opencode":
+            flags = [key for key in ("enabled", "disabled") if key in server]
+            if len(flags) > 1 or any(not isinstance(server[key], bool) for key in flags):
+                raise ValueError(f"Use a single boolean disabled or enabled flag for {name}")
+            disabled = server.get("disabled", not server.get("enabled", True))
         if transport == "stdio":
             if target == "chatgpt-web":
                 raise ValueError("ChatGPT web cannot package stdio MCP")
@@ -701,7 +706,7 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                         raise ValueError(f"Missing or external MCP path for {name}: {token}")
             if target == "opencode":
                 launch = [part.replace("${PLUGIN_ROOT}", ".") for part in [command, *args]]
-                server = {"type": "local", "command": launch, "disabled": False}
+                server = {"type": "local", "command": launch, "disabled": disabled}
                 if env:
                     server["environment"] = {key: value.replace("${PLUGIN_ROOT}", ".") for key, value in env.items()}
             elif target == "claude-code":
@@ -734,7 +739,7 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                     raise ValueError(f"MCP server {name} headers must be a string-to-string object")
                 headers = {"headers": raw_headers}
             if target == "opencode":
-                server = {"type": "remote", "url": raw_url, "disabled": False} | headers
+                server = {"type": "remote", "url": raw_url, "disabled": disabled} | headers
             elif target == "antigravity":
                 extras = {key: server[key] for key in ("variables", "disabled") if key in server}
                 server = {"url": raw_url} | headers | extras
@@ -1070,12 +1075,14 @@ def _codex_toml_has_mcp(path: Path | None) -> bool:
     return isinstance(servers, dict) and len(servers) > 0
 
 
-def _has_non_empty_json_key(path: Path | None, key: str) -> bool:
-    obj = _read_json_obj_safe(path)
-    if obj is None:
+def _opencode_has_mcp(path: Path | None) -> bool:
+    mcp = (_read_json_obj_safe(path) or {}).get("mcp")
+    if not isinstance(mcp, dict):
         return False
-    val = obj.get(key)
-    return isinstance(val, (dict, list)) and len(val) > 0
+    # v2 wraps servers alongside timeout settings. Keep detecting v1 entries.
+    return _json_value_non_empty_mcp(mcp.get("servers")) or any(
+        key not in ("timeout", "servers") for key in mcp
+    )
 
 
 def sniff_plugin(target_path: Path) -> dict:
@@ -1106,8 +1113,8 @@ def sniff_plugin(target_path: Path) -> dict:
         or _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, ".claude/.mcp.json"))
         or _file_has_non_empty_mcp_json(_safe_child_path(target_path, canon_root, ".agents/mcp_config.json"))
         or _file_has_non_empty_mcp_json(cursor_mcp)
-        or _has_non_empty_json_key(oc_root, "mcp")
-        or _has_non_empty_json_key(oc_nested, "mcp")
+        or _opencode_has_mcp(oc_root)
+        or _opencode_has_mcp(oc_nested)
         or codex_has_mcp
     )
 

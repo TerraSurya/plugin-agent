@@ -89,6 +89,31 @@ class OpenCodeBuilderTests(unittest.TestCase):
             self.assertIn("*.env*", joined)
             self.assertIn("plural 'plugins'", joined)
 
+    def test_mcp_schema_and_legacy_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "opencode.json"
+            base = json.loads((PLATFORM_DIR / "opencode.json").read_text())
+            self.assertNotIn("permission", base)
+            self.assertIn({"action": "external_directory", "resource": "*", "effect": "deny"}, base["permissions"])
+            server = {"type": "local", "command": ["pa", "mcp-gateway"], "disabled": False}
+            config.write_text(json.dumps(base | {"mcp": {"servers": {"demo": server}}}))
+            self.assertTrue(validate_plugin(tmp)["ok"])
+            for invalid in [
+                {"permission": {"read": {"*.env*": "deny"}}},
+                {"permissions": {}},
+                {"mcp": {"demo": server}},
+                {"mcp": {"servers": []}},
+                {"mcp": {"servers": {"demo": server | {"enabled": True}}}},
+                {"mcp": {"servers": {"demo": server | {"disabled": "false"}}}},
+                {"mcp": {"servers": {"demo": server | {"command": "pa"}}}},
+                {"mcp": {"servers": {"demo": {"type": "remote"}}}},
+            ]:
+                with self.subTest(invalid=invalid):
+                    raw = json.dumps(base | invalid)
+                    config.write_text(raw)
+                    self.assertFalse(validate_plugin(tmp)["ok"])
+                    self.assertEqual(config.read_text(), raw)
+
     def test_protects_builder_internal_and_sibling_platform_dirs(self) -> None:
         with self.assertRaises(ValueError):
             scaffold_plugin("server-plugin-ts", "bad-out", PLATFORM_DIR / ".opencode" / "overwrite")

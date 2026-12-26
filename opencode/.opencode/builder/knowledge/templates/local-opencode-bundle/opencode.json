@@ -1,12 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "permission": {
-    "read": {
-      "*": "allow",
-      "*.env": "deny",
-      "*.env.*": "deny",
-      "*.env*": "deny"
-    },
-    "skill": "allow"
-  }
+  "permissions": [
+    {"action": "read", "resource": "*", "effect": "allow"},
+    {"action": "read", "resource": "*.env*", "effect": "deny"},
+    {"action": "skill", "resource": "*", "effect": "allow"}
+  ]
 }
