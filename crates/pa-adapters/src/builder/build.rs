@@ -150,20 +150,66 @@ pub fn check_with_policy(
     strict: bool,
     timeout: Duration,
 ) -> Result<Value> {
+    check_package(root, name, id, native.then_some(root), strict, timeout)
+}
+
+/// Stage packages from the catalog and run registered validators in a trusted checkout.
+/// Missing scripts fail verification. Never fall back to scripts in the source catalog.
+pub fn verify_catalog(root: &Path, builders: &Path) -> Result<Value> {
+    let builders = safe(builders)?;
+    if !builders.is_dir() {
+        return Err("expected a trusted builder checkout directory".into());
+    }
+    let standalone = root.join("plugin-source.json").is_file();
+    let mut catalog = catalog(root)?;
+    let mut passed = true;
+    for item in catalog["plugins"].as_array_mut().expect("catalog array") {
+        let name = text(&item["name"])?.to_owned();
+        let source = if standalone && item.get("nativePath").is_none() {
+            "."
+        } else {
+            &name
+        };
+        for (target, profile) in item["targets"].as_object_mut().expect("catalog targets") {
+            let mut report = check_package(
+                root,
+                source,
+                target,
+                Some(&builders),
+                false,
+                Duration::from_secs(60),
+            )?;
+            report["plugin"] = json!(name);
+            passed &= report["ok"] == true;
+            profile["validation"] = report;
+        }
+    }
+    catalog["ok"] = json!(passed);
+    Ok(catalog)
+}
+
+fn check_package(
+    root: &Path,
+    name: &str,
+    id: &str,
+    builders: Option<&Path>,
+    strict: bool,
+    timeout: Duration,
+) -> Result<Value> {
     let profile = spec(id)?;
     let temp = tempfile::tempdir()?;
-    let package = match name {
-        "zotero-cite" if id == "antigravity" => safe(&root.join("antigravity/zotero-cite"))?,
-        "orchestra-platform" if id == "antigravity" => {
-            safe(&root.join("antigravity/orchestra-platform/plugin"))?
-        }
-        _ => build(root, name, id, temp.path(), false)?,
+    let native_app = profile["native_plugins"].get(name);
+    let package = if let Some(entry) = native_app {
+        safe(&root.join(native_path(profile, entry)?))?
+    } else {
+        build(root, name, id, temp.path(), false)?
     };
     let layout = &profile["package"];
     let manifest = read(&package.join(text(&layout["manifest"])?))?;
     let mut checks = vec![];
-    if manifest["name"] != package.file_name().and_then(|s| s.to_str()).unwrap_or("")
-        && manifest["name"] != name
+    if manifest["name"] != name
+        && (native_app.is_some()
+            || manifest["name"] != package.file_name().and_then(|s| s.to_str()).unwrap_or(""))
     {
         return Err("unexpected manifest name".into());
     }
@@ -214,8 +260,8 @@ pub fn check_with_policy(
         }
         checks.push(json!({"tool":"strict","license":license,"skills":emitted.len(),"ok":true}));
     }
-    if native && profile.get("native_validator").is_some() {
-        checks.extend(audit::validate(root, id, &package, true, timeout)?);
+    if let Some(builders) = builders.filter(|_| profile.get("native_validator").is_some()) {
+        checks.extend(audit::validate(builders, id, &package, true, timeout)?);
     }
     Ok(json!({"ok":checks.iter().all(|x|x["ok"]==true),"plugin":name,"target":id,"checks":checks}))
 }

@@ -192,27 +192,26 @@ pub fn catalog(root: &Path) -> Result<Value> {
         }
         plugins.push(json!({"name":m["name"],"displayName":m["displayName"],"description":m["description"],"version":m["version"],"targets":profiles}));
     }
-    for dir in [
-        "antigravity/zotero-cite",
-        "antigravity/orchestra-platform/plugin",
-    ] {
-        let path = safe(&root.join(dir).join("plugin.json"))?;
-        if path.is_file() {
-            let m = read(&path)?;
-            let location = dir.trim_end_matches("/plugin");
-            let feature = if dir.ends_with("/plugin") {
-                "sidecar"
-            } else {
-                "citation panel"
-            };
-            plugins.push(json!({
-                "name":text(&m["name"])?,"displayName":m["displayName"],"description":m["description"],
-                "version":m["version"],"nativePath":dir,"targets":{"antigravity":{
-                    "platform":"Antigravity","capabilities":["skills","mcp-stdio",feature],
-                    "installation":format!("Follow the native setup instructions under {location}.")
-                }}
-            }));
+    for (profile, name, entry) in native_plugins() {
+        let dir = native_path(profile, entry)?;
+        let package = &profile["package"];
+        let path = safe(&root.join(&dir).join(text(&package["manifest"])?))?;
+        if !path.try_exists()? {
+            continue;
         }
+        let m = read(&path)?;
+        if m["name"] != name || plugins.iter().any(|plugin| plugin["name"] == name) {
+            return Err(format!("unexpected or duplicate native plugin identity: {name}").into());
+        }
+        let location = dir.trim_end_matches("/plugin");
+        let id = text(&profile["id"])?;
+        plugins.push(json!({
+            "name":name,"displayName":m["displayName"],"description":m["description"],
+            "version":m["version"],"nativePath":dir,"targets":{(id):{
+                "platform":package["label"],"capabilities":entry["capabilities"],
+                "installation":format!("Follow the native setup instructions under {location}.")
+            }}
+        }));
     }
     plugins.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let mut platforms = vec![];

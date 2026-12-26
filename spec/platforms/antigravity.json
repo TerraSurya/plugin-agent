@@ -63,5 +63,16 @@
       "warning": "Antigravity MCP servers are merged under /mcpServers/<id> in .agents/mcp_config.json; existing user keys are preserved."
     }
   },
+  "native_plugins": {
+    "zotero-cite": {
+      "path": "zotero-cite",
+      "capabilities": ["skills", "mcp-stdio", "citation panel"]
+    },
+    "orchestra-platform": {
+      "path": "orchestra-platform/plugin",
+      "capabilities": ["skills", "mcp-stdio", "sidecar"]
+    }
+  },
+  "native_workspace": "antigravity",
   "native_validator": "antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py"
 }

@@ -39,15 +39,16 @@ def native_builders() -> dict[str, dict[str, str]]:
     for profile in PROFILES.values():
         if not profile["target"] or "native_validator" not in profile:
             continue
-        workspace = profile["target"]["id"]
+        platform = profile["target"]["id"]
+        workspace = profile.get("native_workspace", platform)
         validator = Path(profile["native_validator"])
         builder = knowledge = validator.parents[1]
         validate_target = str(builder)
-        if workspace == "opencode":
+        if platform == "opencode":
             knowledge = builder / "knowledge"
             builder = builder.parent / "plugins/opencode-plugin-builder"
             validate_target = workspace
-        result[workspace] = {
+        result[platform] = {
             "workspace": workspace,
             "builder_dir": str(builder),
             "templates_dir": str(knowledge / "templates"),

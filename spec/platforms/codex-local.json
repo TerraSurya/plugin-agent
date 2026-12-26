@@ -68,5 +68,6 @@
       "warning": "Codex MCP servers are merged under mcp_servers.<id> in .codex/config.toml; existing user keys are preserved."
     }
   },
+  "native_workspace": "codex",
   "native_validator": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py"
 }

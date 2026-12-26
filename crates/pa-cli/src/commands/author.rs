@@ -74,6 +74,9 @@ pub enum AuthorCommand {
         /// Run strict checks and native validators in a trusted checkout.
         #[arg(long)]
         verify: bool,
+        /// Use native validators from this trusted checkout instead of the catalog.
+        #[arg(long, requires = "verify")]
+        builders_root: Option<PathBuf>,
     },
     /// Invoke the registered native scaffolder in a trusted checkout.
     ScaffoldNative {
@@ -285,22 +288,17 @@ pub fn run(command: AuthorCommand, json_mode: bool) -> Result<ExitCode> {
         AuthorCommand::Spec {
             action: Spec::Validate { file },
         } => builder::validate_spec(file.as_deref())?,
-        AuthorCommand::Catalog { verify } => {
-            let mut catalog = builder::catalog(root)?;
-            let mut passed = true;
+        AuthorCommand::Catalog {
+            verify,
+            builders_root,
+        } => {
             if verify {
-                for item in catalog["plugins"].as_array_mut().unwrap() {
-                    let name = item["name"].as_str().unwrap().to_owned();
-                    for (target, profile) in item["targets"].as_object_mut().unwrap() {
-                        let report =
-                            builder::check(root, &name, target, true, Duration::from_secs(60))?;
-                        passed &= report["ok"] == true;
-                        profile["validation"] = report;
-                    }
-                }
+                builder::verify_catalog(root, builders_root.as_deref().unwrap_or(root))?
+            } else {
+                let mut catalog = builder::catalog(root)?;
+                catalog["ok"] = json!(true);
+                catalog
             }
-            catalog["ok"] = json!(passed);
-            catalog
         }
         AuthorCommand::ScaffoldNative {
             plugin,

@@ -78,6 +78,21 @@ Run the following recipes in a disposable copy of `files/starters/<language>/`. 
 3. Select only `hello`, open **Diff & Sync** and preview. Expect one write to `.cursor/skills/hello/SKILL.md`. Apply the selection, compare that file with the source, then preview and sync again. Expect zero changes and conflicts. Keep local edits when resolving a conflict. A clean sync verifies the copy. Check activation separately in the host.
 4. Run `pa retrieve . --query hello --budget 2000` and `pa reduce skills/hello/SKILL.md`. Confirm the intended skill is selected and inspect the reduction before applying any change. Use [token optimization](token-optimizer.md) for larger catalogs.
 
+## Verify a separate catalog
+
+Keep the source catalog and the trusted Plugin Agent checkout in separate directories. Build `pa` from the same revision as the validators and put it on PATH. Run the following from the trusted checkout, replacing the example catalog path.
+
+```sh
+builders=$(pwd -P)
+cd /path/to/catalog
+pa validate-contract --all
+pa catalog --verify --builders-root "$builders"
+```
+
+The catalog may contain `plugins/<name>/plugin-source.json` files or a single `plugin-source.json` at its root. The CLI stages packages from that directory. It uses its embedded [platform profiles](../spec/platforms/README.md) to select native scripts under the trusted checkout and runs them there. Missing or failed validators fail the check. Profiles without a native validator use the built-in checks. Keep the separate `pa check <source> --target <id> --strict` step for license, risk and skill checks.
+
+Only point `--builders-root` at a checkout you trust. Use a physical directory without symlinks or parent traversal. Omitting the option keeps the existing behavior of running registered scripts from the current checkout. Use plain `pa catalog` for an inventory without executing validators.
+
 ## Core operator budget and gateway
 
 The operator has 16 focused native skills. Its authoring server exposes tools through `pa mcp-author`. Each core skill carries `metadata.pa-delivery` set to `native`. The read-only `pa mcp-gateway` skips those entries even when a broad root includes them. Cockpit blocks gateway sync when a native-only skill is selected. Choose Managed Copy or deselect it. Opt into a separate gateway for large packs, complete dependency closures, zero-file projects or clients without native lazy loading. Avoid also installing the same pack natively.

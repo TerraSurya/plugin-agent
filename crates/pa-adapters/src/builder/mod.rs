@@ -6,7 +6,7 @@ mod init;
 mod render;
 mod skills;
 
-pub use build::{build, build_all, check, check_with_policy};
+pub use build::{build, build_all, check, check_with_policy, verify_catalog};
 pub(crate) use contract::audit_policy;
 pub use contract::{catalog, validate_contract};
 pub use init::{Init, add_target, init, title};
@@ -48,6 +48,24 @@ pub fn validate_spec(path: Option<&Path>) -> Result<Value> {
     }
     Ok(json!({"ok":true,"validated":profiles.len()}))
 }
+fn native_plugins() -> impl Iterator<Item = (&'static Value, &'static str, &'static Value)> {
+    SPECS.iter().flat_map(|profile| {
+        profile["native_plugins"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(move |(name, entry)| (profile, name.as_str(), entry))
+    })
+}
+
+fn native_path(profile: &Value, entry: &Value) -> Result<String> {
+    Ok(format!(
+        "{}/{}",
+        text(&profile["native_workspace"])?,
+        text(&entry["path"])?
+    ))
+}
+
 fn text(v: &Value) -> Result<&str> {
     v.as_str()
         .filter(|s| !s.trim().is_empty())
