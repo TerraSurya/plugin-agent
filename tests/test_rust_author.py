@@ -41,6 +41,72 @@ class RustAuthor(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
+    def test_external_catalog_uses_only_selected_builder_checkout(self):
+        source = self.root / "catalog"
+        source.mkdir()
+        self.pa("init", "sample", "--target", "opencode", "--license", "MIT", cwd=source)
+        validator = Path(reference.PLATFORM_SPECS["opencode"]["native_validator"])
+        trusted = self.root / "trusted builders"
+        script = trusted / validator
+        script.parent.mkdir(parents=True)
+        local = source / validator
+        local.parent.mkdir(parents=True)
+        local.write_text("from pathlib import Path\nPath('executed').touch()\n")
+        args = ("catalog", "--verify", "--builders-root", str(trusted))
+        self.pa(*args, cwd=source, fails=True)
+        script.write_text("import sys\nsys.exit(1)\n")
+        self.pa(*args, cwd=source, fails=True)
+        script.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            f"assert str(Path.cwd()) == {str(trusted)!r}\n"
+            "assert '--strict' in sys.argv and (Path(sys.argv[1]) / 'opencode.json').is_file()\n"
+            "print('{\"ok\":true}')\n"
+        )
+        self.assertTrue(self.pa(*args, cwd=source)["ok"])
+        self.assertFalse((source / "executed").exists())
+        self.pa("catalog", "--builders-root", str(trusted), cwd=source, fails=True)
+        self.assertTrue(self.pa("catalog", "--verify", cwd=source)["ok"])
+        self.assertTrue((source / "executed").exists())
+        script.unlink()
+        script.symlink_to(local)
+        self.pa(*args, cwd=source, fails=True)
+
+    def test_standalone_catalog_uses_descriptor_and_embedded_specs(self):
+        self.pa("init", "example", "--standalone", "--target", "opencode", "--license", "MIT")
+        directory = self.root / "example"
+        fake = directory / "spec/platforms/opencode.json"
+        fake.parent.mkdir(parents=True)
+        fake.write_text("{}")
+        result = self.pa("catalog", "--verify", "--builders-root", str(REPO), cwd=directory)
+        self.assertTrue(result["ok"])
+        validation = result["plugins"][0]["targets"]["opencode"]["validation"]
+        self.assertEqual(validation["plugin"], "example")
+        self.assertEqual([item["name"] for item in result["plugins"]], ["example"])
+
+    def test_native_inventory_uses_profile_paths_and_checks_identity(self):
+        profile = reference.PLATFORM_SPECS["antigravity"]
+        for name, app in profile["native_plugins"].items():
+            package = self.root / profile["native_workspace"] / app["path"]
+            package.mkdir(parents=True)
+            manifest = package / profile["package"]["manifest"]
+            manifest.write_text(json.dumps({"name": "mismatch"}))
+            self.pa("catalog", fails=True)
+            self.pa("init", name, "--target", "antigravity", fails=True)
+            manifest.write_text(json.dumps({"name": name, "displayName": name,
+                                            "description": "Native", "version": "1.0.0"}))
+            self.assertTrue(self.pa("check", name, "--target", "antigravity")["ok"])
+        self.assertEqual(self.pa("catalog")["plugins"], reference.catalog(self.root)["plugins"])
+
+    def test_native_workspace_and_app_paths_cannot_escape_registry(self):
+        for key in ("native_workspace", "path"):
+            profile = reference.read_json(REPO / "spec/platforms/antigravity.json")
+            entry = profile if key == "native_workspace" else next(iter(profile["native_plugins"].values()))
+            entry[key] = "../outside"
+            reference.write_json(self.root / "bad.json", profile)
+            self.pa("spec", "validate", "bad.json", fails=True)
+            with self.assertRaises(ValueError):
+                reference.native_plugins({"antigravity": profile})
+
     def test_all_generated_packages_match_transition_builder(self):
         rust = self.root / "rust"
         python = self.root / "reference"

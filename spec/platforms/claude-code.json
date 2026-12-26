@@ -69,5 +69,6 @@
       "warning": "Claude Code MCP servers are merged under /mcpServers/<id> in .mcp.json; existing user keys are preserved."
     }
   },
+  "native_workspace": "claude-code",
   "native_validator": "claude-code/.claude/builders/claude-plugin-builder/scripts/validate_plugin.py"
 }

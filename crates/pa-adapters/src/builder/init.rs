@@ -44,7 +44,7 @@ pub fn title(name: &str, app: Option<&str>, display: Option<&str>) -> Result<Str
 }
 pub fn init(root: &Path, args: Init) -> Result<Value> {
     let id = slug(&args.name)?;
-    if args.output.is_none() && matches!(id, "zotero-cite" | "orchestra-platform") {
+    if args.output.is_none() && native_plugins().any(|(_, name, _)| name == id) {
         return Err("reserved native name".into());
     }
     let title = title(id, args.app.as_deref(), args.display.as_deref())?;

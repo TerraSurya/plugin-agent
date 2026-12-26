@@ -10,6 +10,9 @@
     "mcp_container_key", "mcp_entry_template", "hook_config_paths", "default_hook_config",
     "hooks_strategy", "agent_plugins_schema_version", "agent_plugins", "capability_matrix"
   ],
+  "dependentRequired": {
+    "native_plugins": ["native_workspace", "native_validator"]
+  },
   "properties": {
     "$schema": { "const": "./schema.json" },
     "id": { "$ref": "#/$defs/id" },
@@ -57,6 +60,19 @@
     "hooks_strategy": { "enum": ["unsupported", "merge-settings", "scan-plugins"] },
     "agent_plugins_schema_version": { "enum": ["1.0.0", "1.1.0"] },
     "agent_plugins": { "type": "object" },
+    "native_workspace": { "$ref": "#/$defs/path" },
+    "native_plugins": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "capabilities"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "capabilities": { "type": "array", "items": { "$ref": "#/$defs/text" }, "uniqueItems": true }
+        }
+      }
+    },
     "native_validator": { "$ref": "#/$defs/path" },
     "capability_matrix": {
       "type": "object",

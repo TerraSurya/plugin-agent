@@ -86,6 +86,8 @@ def load_platform_specs(directory: Path) -> dict[str, dict]:
         package = spec["package"]
         for key in ("skills_dir", "manifest", "mcp"):
             validate_relative_posix_path(package[key], f"{name}.package.{key}")
+        if "native_workspace" in spec:
+            validate_relative_posix_path(spec["native_workspace"], f"{name}.native_workspace")
         if "native_validator" in spec:
             validate_relative_posix_path(spec["native_validator"], f"{name}.native_validator")
         version = spec["agent_plugins_schema_version"]
@@ -334,10 +336,19 @@ def read_source(root: Path, name: str) -> tuple[Path, dict]:
     return source, manifest
 
 
-NATIVE_PLUGINS = {
-    "zotero-cite": ("antigravity/zotero-cite", ["skills", "mcp-stdio", "citation panel"]),
-    "orchestra-platform": ("antigravity/orchestra-platform/plugin", ["skills", "mcp-stdio", "sidecar"]),
-}
+def native_plugins(specs: dict) -> dict:
+    plugins = {}
+    for target, profile in specs.items():
+        for name, entry in profile.get("native_plugins", {}).items():
+            if identifier(name) in plugins:
+                raise ValueError(f"Duplicate native plugin {name}")
+            workspace = validate_relative_posix_path(profile["native_workspace"], "native_workspace")
+            path = validate_relative_posix_path(entry["path"], "native plugin path")
+            plugins[name] = (f"{workspace}/{path}", entry["capabilities"], target)
+    return plugins
+
+
+NATIVE_PLUGINS = native_plugins(PLATFORM_SPECS)
 
 
 def plugin_display_name(name: str, display_name: str | None, app_name: str | None) -> str:
@@ -526,15 +537,17 @@ def catalog(root: Path) -> dict:
                 ),
             }
         plugins.append({key: manifest[key] for key in fields if key in manifest} | {"targets": profiles})
-    for location, capabilities in NATIVE_PLUGINS.values():
-        manifest_path = root / location / "plugin.json"
+    for name, (location, capabilities, target) in NATIVE_PLUGINS.items():
+        manifest_path = root / location / PLATFORM_SPECS[target]["package"]["manifest"]
         if not manifest_path.is_file():
             continue
         manifest = read_json(manifest_path)
+        if manifest["name"] != name or any(plugin["name"] == name for plugin in plugins):
+            raise ValueError(f"Unexpected or duplicate native plugin identity: {name}")
         plugins.append({key: manifest[key] for key in fields if key in manifest} | {
             "nativePath": location,
-            "targets": {"antigravity": {
-                "platform": "Antigravity", "capabilities": capabilities,
+            "targets": {target: {
+                "platform": TARGETS[target][0], "capabilities": capabilities,
                 "installation": f"Follow the native setup instructions under {Path(location).parent if location.endswith('/plugin') else location}.",
             }},
         })
@@ -962,7 +975,7 @@ def _validate_cursor_package(path: Path) -> tuple[bool, dict]:
 
 def check_plugin(root: Path, name: str, target: str) -> dict:
     native = NATIVE_PLUGINS.get(name)
-    if native and target != "antigravity":
+    if native and target != native[2]:
         raise ValueError(f"Plugin {name} does not support {target}")
     staging = nullcontext() if native else tempfile.TemporaryDirectory(prefix="plugin-check-")
     with staging as directory:

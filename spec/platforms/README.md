@@ -23,6 +23,12 @@ The transition builder checks the version on a supplied `hooks.json`. It does
 not execute hooks or validate their entire payload. Native hook support is
 independent of the portable schema version.
 
+## Native workspaces
+
+`target.id` identifies a sync target in user projects. `native_workspace` locates the builder workspace relative to the trusted checkout. `native_validator` is the full checkout-relative path to its script. Update both paths together when relocating a builder. Existing profiles without a workspace use their local target ID for builder audits.
+
+A profile can register native applications in `native_plugins`, keyed by their manifest names. Each entry supplies a workspace-relative package `path` and its `capabilities`. The CLI reserves these names for in-repository creation, lists applications whose manifests exist and excludes native sources from `build-all`. Native applications stay in the source checkout when [verifying with external builders](../../docs/plugin-devkit.md#verify-a-separate-catalog). Remove a registration when the application leaves this repository. Rebuild `pa` after changing profiles.
+
 ## Add a standard Markdown and MCP host
 
 1. Copy a profile to `<id>.json`. Keep the package ID equal to the filename stem.

@@ -12,6 +12,7 @@ pub fn profiles() -> Vec<Value> {
     let mut profiles = Vec::new();
     let mut package_orders = BTreeSet::new();
     let mut target_orders = BTreeSet::new();
+    let mut native_names = BTreeSet::new();
     let mut identities = BTreeSet::new();
     for entry in fs::read_dir(ROOT).expect("platform registry") {
         let path = entry.unwrap().path();
@@ -53,6 +54,14 @@ pub fn profiles() -> Vec<Value> {
                     && variant.bytes().all(|b| b.is_ascii_alphanumeric()),
                 "invalid variant for {id}"
             );
+        }
+        if let Some(plugins) = profile["native_plugins"].as_object() {
+            for name in plugins.keys() {
+                assert!(
+                    native_names.insert(name.clone()),
+                    "duplicate native plugin {name}"
+                );
+            }
         }
         profiles.push(profile);
     }

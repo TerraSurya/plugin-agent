@@ -85,6 +85,13 @@ pub fn native_specs() -> impl Iterator<Item = &'static Value> {
         .iter()
         .filter(|p| p["target"].is_object() && p["native_validator"].is_string())
 }
+fn workspace(root: &Path, profile: &Value) -> Result<PathBuf> {
+    let path = profile
+        .get("native_workspace")
+        .unwrap_or(&profile["target"]["id"]);
+    Ok(validate_relative_path(root, text(path)?)?)
+}
+
 pub fn list(root: &Path) -> Result<Value> {
     let mut builders = vec![];
     let catalog = catalog(root)?;
@@ -121,7 +128,7 @@ pub fn list(root: &Path) -> Result<Value> {
             files.sort();
             Ok(files)
         };
-        let workspace = root.join(platform);
+        let workspace = workspace(root, p)?;
         let apps = entries(&workspace, "")?
             .into_iter()
             .filter(|s| {
@@ -182,8 +189,9 @@ pub fn audit(
         }
         let id = text(&p["id"])?;
         let validator = script(root, id)?;
+        let workspace = workspace(root, p)?;
         let target = if ws == "opencode" {
-            root.join(ws)
+            workspace.clone()
         } else {
             validator
                 .ancestors()
@@ -193,7 +201,7 @@ pub fn audit(
         };
         let checks = validate(root, id, &target, strict, timeout)?;
         let suite = if tests {
-            let path = validate_relative_path(root, &format!("{ws}/tests"))?;
+            let path = validate_relative_path(&workspace, "tests")?;
             run(
                 root,
                 Command::new("python3")
