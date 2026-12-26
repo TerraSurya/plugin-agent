@@ -51,7 +51,7 @@ body:
         - [ ] Reconcile technical deliverables and check English-only active docs and release notes, including authorized carry-overs under **Pending Human Verification**.
         - [ ] Confirm external Actions use verified 40-character commit SHAs.
         - [ ] Sync `Cargo.toml` workspace version and `Cargo.lock` entries to `X.Y.Z` in `chore/release-vX.Y.Z` and run locked tests.
-        - [ ] Verify four green checks and successful `Plugin release` preview on `main`. Record the URL and match `headSha` and `COMMIT_SHA` to the merge commit and current `origin/main`.
+        - [ ] Verify green `builders` and `rust` checks and successful `Plugin release` preview on `main`. Record the URL and match `headSha` and `COMMIT_SHA` to the merge commit and current `origin/main`.
         - [ ] Check `SHA256SUMS`, artifact contents and target system tests against the approved scope.
         - [ ] [Owner Decision] Approve the annotated tag after the final audit.
         - [ ] Verify the draft release against the approved commit.

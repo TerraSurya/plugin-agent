@@ -171,13 +171,53 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(extra.returncode, 0)
         self.assertIn("Usage:", extra.stderr)
 
+    def stage_core(self, staging):
+        for target in ("antigravity", "claude-code", "codex-local", "cursor", "opencode"):
+            directory = staging / target / "plugin-agent"
+            directory.mkdir(parents=True)
+            (directory / ".plugin-build.json").write_text(json.dumps({
+                "plugin": "plugin-agent", "target": target,
+            }))
+        marketplace = staging / "codex-local/.agents/plugins/marketplace.json"
+        marketplace.parent.mkdir(parents=True)
+        marketplace.write_text(json.dumps({"plugins": [
+            {"name": "plugin-agent", "source": {"path": "./plugin-agent"}},
+        ]}))
+        return marketplace
+
+    def test_rejects_mixed_or_incomplete_core_packages(self):
+        for case in ("wrapper", "marketplace", "missing", "link", "identity", "target"):
+            with self.subTest(case=case):
+                staging = self.root / case
+                index = self.stage_core(staging)
+                package = staging / "cursor/plugin-agent"
+                if case == "wrapper":
+                    (staging / "antigravity/other").mkdir()
+                elif case == "marketplace":
+                    data = json.loads(index.read_text())
+                    data["plugins"].append({"name": "other", "source": {"path": "./other"}})
+                    index.write_text(json.dumps(data))
+                elif case == "missing":
+                    (staging / "opencode").rename(self.root / "removed")
+                elif case == "link":
+                    (package / "link").symlink_to(index)
+                elif case == "identity":
+                    (package / ".plugin-build.json").write_text('{"target":"cursor","plugin":"other"}')
+                else:
+                    (staging / "unsupported").mkdir()
+                result = subprocess.run(
+                    ["bash", TOOLS / "package-release.sh", staging, self.root / "out"],
+                    cwd=self.root, capture_output=True, text=True, timeout=10,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid core package inventory", result.stderr)
+                self.assertFalse((self.root / "out").exists())
+
     def test_archives_preserve_hidden_marketplace_and_script_mode(self):
         staging = self.root / "package staging"
         destination = self.root / "release assets"
-        marketplace = staging / "codex-local/.agents/plugins/marketplace.json"
-        marketplace.parent.mkdir(parents=True)
-        marketplace.write_text('{"plugins": []}\n')
-        launcher = staging / "opencode/demo/scripts/start.sh"
+        marketplace = self.stage_core(staging)
+        launcher = staging / "opencode/plugin-agent/scripts/start.sh"
         launcher.parent.mkdir(parents=True)
         launcher.write_text("#!/bin/sh\nexit 0\n")
         launcher.chmod(0o755)
@@ -234,7 +274,8 @@ class ReleaseTests(unittest.TestCase):
             binary = self.binaries / name
             binary.write_text(f'#!/bin/sh\ntest "$1" = --version && echo "{name} 1.2.3"\n')
             binary.chmod(0o755)
-        self.plugin = self.root / "plugins/cursor/.cursor/mcp.json"
+        self.stage_core(self.root / "plugins")
+        self.plugin = self.root / "plugins/cursor/plugin-agent/.cursor/mcp.json"
         self.plugin.parent.mkdir(parents=True)
         self.plugin.write_text("{}\n")
 
@@ -257,7 +298,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((first / "SHA256SUMS").read_bytes(), (repeat / "SHA256SUMS").read_bytes())
         self.assertEqual((first / "COMMIT_SHA").read_text().strip(), self.git("rev-parse", "HEAD"))
         manifest = {line.split("  ")[1] for line in (first / "SHA256SUMS").read_text().splitlines()}
-        expected = {"COMMIT_SHA", "plugin-agent-cursor.tar.gz"}
+        expected = {"COMMIT_SHA"}
+        expected.update(f"plugin-agent-{target}.tar.gz" for target in
+                        ("antigravity", "claude-code", "codex-local", "cursor", "opencode"))
         for name in ("pa", "pa-cockpit"):
             folder = f"{name}-v1.2.3-linux-x86_64"
             expected.add(folder + ".tar.gz")

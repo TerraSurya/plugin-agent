@@ -2,7 +2,7 @@
 
 ## PR Checks and Previews
 
-Submit all source changes through a Pull Request targeting `main` (public repository with the active `Protect main` ruleset). The **Plugin checks** workflow runs four jobs: `builders`, `zotero-cite`, `orchestra`, and `rust`. Ensure all four checks pass on the latest PR revision, review the diff, and merge using merge commits (`gh pr merge --merge`; branch deletion is optional).
+Submit all source changes through a Pull Request targeting `main` (public repository with the active `Protect main` ruleset). The **Plugin checks** workflow requires `builders` and `rust`. Ensure both checks and any additional packaging jobs pass on the latest PR revision, review the diff, and merge using merge commits (`gh pr merge --merge`; branch deletion is optional).
 
 PR runs archive built packages as `plugin-packages-preview`. PRs touching release packaging also build `plugin-release-assets` through [Linux release assets](../.github/workflows/linux-assets.yml). Test those files against the PR merge revision. The final pre-tag check still uses the preview on `main`. Merging a same-repository `chore/release-vX.Y.Z` PR into `main` automatically requests one `Plugin release` preview. The dispatch job never checks out PR code. It checks the merge SHA before dispatch and the preview rejects a different SHA. Other dispatches and retries require explicit owner approval. A preview produces `plugin-release-assets` and skips the draft job.
 
@@ -39,7 +39,7 @@ Project tags follow **`vMAJOR.MINOR.PATCH`** (`vX.Y.Z`) independently of individ
 
 1. **Confirm scope.** Review the five audit points in the [workflow skill](../.agents/skills/plugin-agent-workflow/SKILL.md). If several milestones are open, record the owner's sequential or cumulative decision and artifact scope in their Charters. Separate verified technical work from pending access checks. List any explicitly approved carry-over under **Pending Human Verification** in the release notes and keep those checks open in Project #1. Record release-only steps as pending until tested.
 2. **Check redistribution.** Verify the source and notices for all included files and confirm [the policy](../.github/release-policy) still applies.
-3. **Prepare one release PR.** After owner approval of the scope and readiness audit, branch `chore/release-vX.Y.Z` from current `main`. Update English release notes and `[workspace.package] version` in `Cargo.toml`. Run `cargo update --workspace`, inspect the `Cargo.lock` diff and run `cargo test --workspace --locked`. Commit both files and the notes as `chore(release): prepare vX.Y.Z`. Use `Refs` for each Charter. Wait for four green jobs and owner approval before merging.
+3. **Prepare one release PR.** After owner approval of the scope and readiness audit, branch `chore/release-vX.Y.Z` from current `main`. Update English release notes and `[workspace.package] version` in `Cargo.toml`. Run `cargo update --workspace`, inspect the `Cargo.lock` diff and run `cargo test --workspace --locked`. Commit both files and the notes as `chore(release): prepare vX.Y.Z`. Use `Refs` for each Charter. Wait for both required checks and any packaging jobs and owner approval before merging.
 4. **Verify the merged revision.** Wait for the automatic preview. Set `PR` to the merged release-prep PR number. If the merge commit, remote HEAD, CI, preview or artifact disagree, stop and review the new revision. Get approval before retrying a failed or missing dispatch.
 
 ```bash
@@ -78,7 +78,20 @@ git push origin "refs/tags/$tag"
 
 The [v0.5.0 release notes](releases/v0.5.0.md) cover all five milestones from `v0.2.0` through `v0.5.0` without retroactive tags. Include the cumulative notes when reviewing the generated GitHub draft. Confirm artifact scope again for every subsequent release.
 
-The release workflow builds `pa` first and archives each generated target. The core checkout now generates five authoring profiles. The [application catalog](application-catalog.md) builds 19 profiles separately. The v0.5.0 archives still contain the combined distribution across six targets. Review the distribution plan in [#177](https://github.com/TerraSurya/plugin-agent/issues/177) before preparing the next release. The core workflow builds `pa-cockpit` from the same locked workspace as `pa`. The draft and preview contain `COMMIT_SHA`, `SHA256SUMS`, `plugin-agent-<target>.tar.gz` and two independent archives. The version comes from the workspace, so previews before version sync can still carry an earlier version.
+### Distribution inventory
+
+Keep each repository's artifacts in a separate empty directory. Check `COMMIT_SHA` against that build's checked-out commit (the merge ref for a PR) and run `sha256sum --check --strict SHA256SUMS` there. PR and main artifacts are test builds. Publication requires separate owner approval.
+
+| Owner | Version source | Payload |
+| --- | --- | --- |
+| [Core](../.github/workflows/linux-assets.yml) | Cargo workspace and lockfile | Two Linux binaries and five `plugin-agent-<target>.tar.gz` archives for `antigravity`, `claude-code`, `codex-local`, `cursor` and `opencode` |
+| [Application catalog](https://github.com/TerraSurya/plugin-agent-catalog) | Snapshot commit and each wrapper's `plugin-source.json` | One catalog archive containing 19 generated profiles for eight applications, a version inventory and licenses |
+| [Zotero Cite](https://github.com/TerraSurya/zotero-cite) | `plugin.json` | `zotero-cite-vX.Y.Z.tar.gz` with runtime requirements and launchers. Install the pinned dependency separately |
+| [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) | `plugin/plugin.json`, `pyproject.toml` and `uv.lock` | `orchestra-platform-vX.Y.Z.tar.gz` with source and an unrendered template. Sync the locked environment and render at the final path |
+
+The catalog and native projects run their own checks. Both native callers pin the [shared packaging workflow](../.github/workflows/native-assets.yml) by commit. It exports tracked files, enforces manifest identity and tag consistency, and validates the extracted payload with a pinned builder. When upgrading, verify the workflow commit and its builder revision independently. No native checkouts, external server sources, rendered user paths or wrapper bundles belong in core assets.
+
+The historical v0.5.0 archives combine six targets. [Migrate the catalog and native plugins](application-catalog.md) before replacing those installations. The core workflow builds `pa` first and `pa-cockpit` from the same locked workspace. Preview filenames reflect the workspace version until release preparation.
 
 | Archive | Contents and requirements |
 | --- | --- |

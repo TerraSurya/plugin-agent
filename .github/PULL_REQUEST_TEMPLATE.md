@@ -29,8 +29,7 @@
 - [ ] Changes are on a dedicated branch (not committed directly to `main`).
 <!-- Record only completed checks. Mark unrelated local checks N/A and link CI results. -->
 - [ ] Builders — root symlinks and shell syntax, full Action SHA pins, release guards, Python tests, specs, contracts, strict audits, catalogs and package build.
-- [ ] Zotero Cite — unit tests and strict validation.
-- [ ] Orchestra — locked Ruff and non-live tests.
+- [ ] For packaging changes, verify the relevant archives, versions, checksums and application repository checks.
 - [ ] Rust — formatting, Clippy and locked workspace tests.
 - [ ] Reconciled applicable Charter non-issue deliverables with evidence. Human checks and owner decisions remain separate.
 - [ ] No secrets, credentials or unintended files included.
@@ -41,5 +40,5 @@
 - [ ] Owner confirmed sequential or cumulative scope, included milestones and expected artifacts.
 - [ ] Updated `Cargo.toml` and `Cargo.lock` via `cargo update --workspace` and ran `cargo test --workspace --locked`.
 - [ ] Reviewed English docs and release notes, including explicitly authorized carry-overs.
-- [ ] Linked each Charter with `Refs` and confirmed all four required jobs passed.
+- [ ] Linked each Charter with `Refs` and confirmed both required jobs and any packaging jobs passed.
 - [ ] After merge, match the automatic preview `headSha` and `COMMIT_SHA` to the merged revision and current `origin/main`. Check `SHA256SUMS` and artifact scope before requesting tag approval.

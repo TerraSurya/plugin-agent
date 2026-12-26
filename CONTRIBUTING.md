@@ -46,14 +46,14 @@ git checkout -b feat/my-change
      --template PULL_REQUEST_TEMPLATE.md
    ```
    Use `Closes #<number>` only when merging completes the Issue. Use `Refs #<number>` for Charters, pending decisions, partial work and post-merge checks.
-6. **Merge** only after owner approval and all four required checks pass. Use a merge commit.
+6. **Merge** only after owner approval and both required checks and all triggered packaging jobs pass. Use a merge commit.
    ```bash
    gh pr merge --merge
    ```
 
 ## 3. Verification Before Opening a PR
 
-Use the [CI workflow](.github/workflows/ci.yml) as the reference. All four jobs are required on `main`. Run the relevant checks from the repository root with Bash, Python 3.11+ (CI uses 3.12), Node 24, stable Rust and uv. The Rust GUI job lists its Linux development libraries.
+Use the [CI workflow](.github/workflows/ci.yml) as the reference. `builders` and `rust` are required on `main`. Run the relevant checks from the repository root with Bash, Python 3.11+ (CI uses 3.12), Node 24, stable Rust and uv. The Rust GUI job lists its Linux development libraries.
 
 ### Builders
 
@@ -75,7 +75,7 @@ The workspace check verifies both root symlinks and runs `bash -n` on each track
 
 ### Native projects and Rust
 
-Check [plugin placement](docs/plugin-placement.md) first. Run native application checks in [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) using their own READMEs. Core CI currently tests pinned snapshots from both projects to preserve the required job names. Run Rust checks from the core root.
+Check [plugin placement](docs/plugin-placement.md) first. Run native application checks in [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) using their own READMEs. For shared packaging changes, test the [distribution inventory](docs/releases.md#distribution-inventory) against each caller before advancing its workflow pin. Run Rust checks from the core root.
 
 ```bash
 cargo fmt --all -- --check
@@ -85,7 +85,7 @@ cargo test --workspace --locked
 
 ### Workflow dependencies
 
-Pin external actions and reusable workflows to verified 40-character commit SHAs. Keep a readable upstream version comment. Check the commit against the upstream repository, including on weekly Dependabot PRs. Review the diff, confirm toolchain compatibility and wait for all four jobs. Local `./` workflow references use the checked-out revision. Ruleset changes require explicit owner approval.
+Pin external actions and reusable workflows to verified 40-character commit SHAs. Keep a readable upstream version comment. Check the commit against the upstream repository, including on weekly Dependabot PRs. Review the diff, confirm toolchain compatibility and wait for both required jobs and any packaging checks. Local `./` workflow references use the checked-out revision. Ruleset changes require explicit owner approval.
 
 ## 4. Pull Request, Issue & Discussion Standards
 

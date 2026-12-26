@@ -196,7 +196,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 
 **Release-Prep PR flow**
 1. After the readiness audit and owner approval, branch `chore/release-vX.Y.Z` from current `main`. Update `[workspace.package] version` to `X.Y.Z`, run `cargo update --workspace`, review `Cargo.lock` and run `cargo test --workspace --locked`. Include release notes covering each included milestone and approved carry-overs.
-2. Commit `chore(release): prepare vX.Y.Z`. Open a PR with `Refs` for each Charter, wait for all four jobs and stop for merge approval.
+2. Commit `chore(release): prepare vX.Y.Z`. Open a PR with `Refs` for each Charter, wait for `builders`, `rust` and all triggered packaging jobs and stop for merge approval.
 3. After an approved same-repository release-prep merge, `release-preview.yml` automatically requests one `workflow_dispatch` on `main`. Do not double-dispatch. Other dispatches, retries and changes to live rulesets require explicit owner approval.
 4. Follow [the release guide](../../../docs/releases.md) to match the merge SHA, current `origin/main`, CI and preview `headSha` and downloaded `COMMIT_SHA`. Verify checksums and the intended assets. Stop on drift, missing evidence or failure. Record the run link, repeat the audit and wait for separate approval before tagging, publication or closure.
 
