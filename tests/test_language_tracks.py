@@ -48,11 +48,7 @@ class LanguageTracks(unittest.TestCase):
                 items = self.pa("index", source)["components"]
                 self.assertEqual(len({item["id"] for item in items}), 4)
                 self.assertEqual(sum(item["kind"] == "skill" for item in items), 1)
-                self.pa("track", "setup")
-                self.pa("track", "new", language, "--plugin", language)
-                self.pa("track", "approve", language)
-                self.pa("track", "start", language)
-                self.assertEqual(self.pa("track", "review")["review"]["language_checks"], [language])
+                # Build before review so a compiler failure reports toolchain diagnostics.
                 work = self.root / language
                 shutil.copytree(source / "files" / "starters" / language, work)
                 env = dict(os.environ, CARGO_NET_OFFLINE="true", GOWORK="off")
@@ -65,6 +61,12 @@ class LanguageTracks(unittest.TestCase):
                     return p.stdout.strip()
 
                 invoke(profile["build"])
+                self.pa("track", "setup")
+                self.pa("track", "new", language, "--plugin", language)
+                self.pa("track", "approve", language)
+                self.pa("track", "start", language)
+                self.assertEqual(self.pa("track", "review", language)["review"]["language_checks"], [language])
+
                 run = profile["run"]
                 self.assertEqual(invoke([*run, "cli"]), "starter")
                 self.assertEqual(json.loads(invoke([*run, "hook"], '{"event":"example"}')),

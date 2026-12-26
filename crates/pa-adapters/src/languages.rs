@@ -40,7 +40,7 @@ fn profile(name: &str) -> Result<(Profile, &'static str)> {
     let (spec, source) = match name {
         "sh" => language!("sh", "main.sh"),
         "python" => language!("python", "main.py"),
-        "typescript" => language!("typescript", "main.ts"),
+        "typescript" => language!("typescript", "main.mts"),
         "rust" => language!("rust", "main.rs"),
         "go" => language!("go", "main.go"),
         "java" => language!("java", "Starter.java"),

@@ -1,8 +1,8 @@
-entry = "main.ts"
+entry = "main.mts"
 packaging = "runner"
-build = ["node", "--experimental-strip-types", "--check", "main.ts"]
-test = ["node", "--experimental-strip-types", "--check", "main.ts"]
-run = ["node", "--experimental-strip-types", "main.ts"]
+build = ["node", "--check", "main.mts"]
+test = ["node", "--check", "main.mts"]
+run = ["node", "main.mts"]
 modes = ["cli", "hook", "mcp"]
 
 [riskTier]
