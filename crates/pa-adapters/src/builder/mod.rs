@@ -107,7 +107,7 @@ fn write(path: &Path, v: &Value) -> Result<()> {
     atomic_write_bytes(path, &bytes)?;
     Ok(())
 }
-fn safe(path: &Path) -> Result<PathBuf> {
+pub(crate) fn safe(path: &Path) -> Result<PathBuf> {
     let path = std::path::absolute(path)?;
     if path
         .components()

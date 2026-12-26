@@ -31,3 +31,30 @@ fn missing_cli_fails_instead_of_reporting_an_empty_profile() {
     assert_eq!(error["ok"], false);
     assert!(error["error"].as_str().unwrap().contains("codex not found"));
 }
+
+#[test]
+fn install_requires_explicit_global_dry_run_and_one_source() {
+    for args in [
+        vec!["--scope", "global", "--marketplace", "demo"],
+        vec!["--dry-run", "--marketplace", "demo"],
+        vec!["--scope", "project", "--dry-run", "--marketplace", "demo"],
+        vec!["--scope", "global", "--dry-run"],
+        vec![
+            "--scope",
+            "global",
+            "--dry-run",
+            "--marketplace",
+            "demo",
+            "--package",
+            "dir",
+        ],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_pa"))
+            .env("PATH", "/nonexistent/pa-no-hosts")
+            .args(["install", "sample", "--target", "codex"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+    }
+}

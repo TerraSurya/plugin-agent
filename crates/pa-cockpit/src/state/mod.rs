@@ -2,6 +2,7 @@
 
 mod catalog;
 mod inspector;
+pub(crate) mod install;
 mod os;
 mod preview;
 mod project;
@@ -34,6 +35,7 @@ use sources::{default_sources, first_local_source_path};
 
 #[derive(Debug)]
 pub struct Cockpit {
+    pub install: install::Form,
     pub config_path: Option<PathBuf>,
     pub cache_root: Option<PathBuf>,
     pub sources: Vec<SourceConfig>,
@@ -247,6 +249,7 @@ impl Cockpit {
             cache_root,
             sources,
             view: MainView::PluginsCatalog,
+            install: install::Form::default(),
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             overlay: OverlayModal::None,

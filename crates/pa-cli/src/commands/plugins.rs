@@ -99,3 +99,67 @@ pub fn run(action: Plugins, json: bool) -> Result<ExitCode, String> {
     }
     Ok(ExitCode::SUCCESS)
 }
+
+#[derive(Debug, clap::Args)]
+pub struct Install {
+    /// Stable package ID without the marketplace suffix.
+    plugin: String,
+    #[arg(long)]
+    target: PlatformTarget,
+    /// Only explicit global previews are supported. Project sync uses pa inject.
+    #[arg(long,value_parser=["global"])]
+    scope: String,
+    /// Required. No installation or registration will be executed.
+    #[arg(long, required = true)]
+    dry_run: bool,
+    /// Explicit registered marketplace name for Codex or Claude Code.
+    #[arg(long, conflicts_with = "package", required_unless_present = "package")]
+    marketplace: Option<String>,
+    /// Antigravity package or Claude Code local marketplace setup preview.
+    #[arg(long)]
+    package: Option<std::path::PathBuf>,
+}
+
+pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
+    use pa_adapters::plugins::plan::{self, Source, Status};
+    let source = match (args.marketplace, args.package) {
+        (Some(name), None) => Source::Marketplace(name),
+        (None, Some(path)) => Source::Package(path),
+        _ => return Err("select one source".into()),
+    };
+    let plan = plan::global(args.target, &args.plugin, source)?;
+    if json {
+        println!("{}", serde_json::json!(plan));
+    } else {
+        println!("Global Platform • {} • {} • dry run", plan.target, plan.id);
+        println!(
+            "Profile: {}\nSource: {}",
+            plan.profile.display(),
+            plan.source
+        );
+        if let Some(path) = &plan.package {
+            println!("Package: {}", path.display());
+        }
+        if let Some(version) = &plan.version {
+            println!("Version: {version}");
+        }
+        if let Some(revision) = &plan.revision {
+            println!("Revision: {revision}");
+        }
+        for notice in &plan.permissions {
+            println!("  {notice}");
+        }
+        for reason in &plan.conflicts {
+            println!("Blocked: {reason}");
+        }
+        for line in plan.command_lines() {
+            println!("Proposed command: {line}");
+        }
+        println!("No changes applied.");
+    }
+    Ok(if plan.status == Status::Blocked {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
