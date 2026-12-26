@@ -538,6 +538,20 @@ impl Cockpit {
             return;
         };
 
+        // An unresolved selection is not consent to prune its managed files.
+        if let Some(key) = self.missing_selection(&project) {
+            if let Some(active) = self.active_project_mut() {
+                active.last_report = None;
+                active.last_multi_report = None;
+            }
+            self.navigate_to(super::types::MainView::DiffAndSync);
+            self.set_status(
+                format!("Sync paused. Cannot find staged component {key}."),
+                true,
+            );
+            return;
+        }
+
         let primary_path = config::expand_tilde(project.primary_folder.trim());
         let member_paths: Vec<PathBuf> = project
             .member_folders
@@ -572,10 +586,6 @@ impl Cockpit {
 
         if project.selected_ids.is_empty() && !has_existing_lock_entries && !has_existing_overlays {
             self.set_status("Select at least one skill/rule in Plugins first.", true);
-            return;
-        }
-        if !project.selected_ids.is_empty() && self.source_indices.is_empty() {
-            self.set_status("Load a valid source directory before syncing.", true);
             return;
         }
 
