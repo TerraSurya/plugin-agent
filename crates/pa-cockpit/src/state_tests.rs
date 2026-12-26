@@ -1555,7 +1555,13 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
-    let ws = std::env::temp_dir().join(format!("pa_cockpit_143_{nanos}"));
+    let relative = PathBuf::from(format!(".pa_cockpit_143_{nanos}"));
+    let ws = std::env::current_dir().unwrap().join(&relative);
+    fs::create_dir(&ws).unwrap();
+    let _guard = TempConfigGuard {
+        path: ws.join("cockpit.toml"),
+    };
+    let relative_src = relative.join("relative-plugins");
     let proj_dir = ws.join("project");
     let src_dir = ws.join("relative-plugins");
     fs::create_dir_all(proj_dir.join(".git/info")).unwrap();
@@ -1598,7 +1604,7 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
         crate::config::SourceConfig {
             id: String::from("local"),
             provider: ProviderKind::Local,
-            location: String::from("plugins"),
+            location: relative_src.to_string_lossy().into_owned(),
             git_ref: None,
             enabled: true,
             pinned_sha: None,
@@ -1612,8 +1618,14 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
             pinned_sha: None,
         },
     ];
-    let local_idx = pa_adapters::index_upstream_tree("local", "plugins", "main", None, &src_dir)
-        .expect("local index");
+    let local_idx = pa_adapters::index_upstream_tree(
+        "local",
+        &relative_src.to_string_lossy(),
+        "main",
+        None,
+        &src_dir,
+    )
+    .expect("local index");
     let hooks_idx = pa_adapters::index_upstream_tree("hooks-src", "local", "main", None, &src_dir)
         .expect("hooks index");
     let skill_key = make_selection_key("local", "alpha");
@@ -1623,8 +1635,7 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
     app.source_indices
         .insert(String::from("hooks-src"), hooks_idx);
     // Intentionally insert a relative PathBuf for "local" to verify run_injection resolves it.
-    app.source_roots
-        .insert(String::from("local"), PathBuf::from("plugins"));
+    app.source_roots.insert(String::from("local"), relative_src);
     app.source_roots
         .insert(String::from("hooks-src"), src_dir.clone());
 
@@ -1647,9 +1658,7 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
     let mcp_raw = fs::read_to_string(proj_dir.join(".mcp.json")).expect(".mcp.json");
     assert!(mcp_raw.contains("plugin-agent-gateway"));
     assert!(mcp_raw.contains("mcp-gateway"));
-    let expected_abs_root = std::fs::canonicalize("plugins").unwrap_or_else(|_| {
-        pa_core::normalize_lexical(&std::env::current_dir().unwrap().join("plugins"))
-    });
+    let expected_abs_root = std::fs::canonicalize(&src_dir).unwrap();
     assert!(
         mcp_raw.contains(&expected_abs_root.to_string_lossy().into_owned()),
         "gateway --root must be absolute ({}), got: {mcp_raw}",
@@ -1664,6 +1673,4 @@ fn cockpit_mcp_gateway_resolves_relative_local_root_and_combines_hooks() {
         settings_raw.contains("echo b"),
         "missing hook-b: {settings_raw}"
     );
-
-    let _ = fs::remove_dir_all(&ws);
 }

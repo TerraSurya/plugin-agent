@@ -3,6 +3,14 @@
   "displayName": "PA - ArtCraft - GridCraft",
   "version": "0.1.0",
   "description": "Inspect and edit spreadsheet workbooks, formulas, and CSV data with GridCraft.",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity"],
+  "components": [
+    {"id": "artcraft-gridcraft", "kind": "skill", "path": "skills/artcraft-gridcraft/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "gridcraft-analysis-and-charts", "kind": "skill", "path": "skills/gridcraft-analysis-and-charts/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "gridcraft-modeling-and-formulas", "kind": "skill", "path": "skills/gridcraft-modeling-and-formulas/SKILL.md", "platforms": ["antigravity"], "riskTier": 0},
+    {"id": "artcraft-gridcraft-mcp", "kind": "mcp-server", "path": "files/scripts/run-gridcraft.sh", "platforms": ["antigravity"], "riskTier": 2}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

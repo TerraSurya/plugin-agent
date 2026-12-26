@@ -1281,6 +1281,44 @@ fn mcp_gateway_strategy_emits_config_only_preserves_user_mcp_and_persists_settin
 }
 
 #[test]
+fn gateway_sync_rejects_native_only_skill_without_writing_configuration() {
+    let tmp = TempDir::new("native-operator");
+    let src = tmp.path().join("source");
+    let target = tmp.path().join("project");
+    fs::create_dir(&target).unwrap();
+    let path = write_skill(&src, "plan-plugin", "placeholder");
+    fs::write(
+        path,
+        include_str!("../../../plugins/plugin-agent/skills/plan-plugin/SKILL.md"),
+    )
+    .unwrap();
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![SourceConfig {
+        id: "local".into(),
+        provider: ProviderKind::Local,
+        location: src.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    app.reload_all_sources();
+    let mut project = ProjectEntry::new("Native", target.to_string_lossy().into_owned(), false);
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project.injection_strategy = InjectionStrategy::McpGateway;
+    app.projects.push(project);
+    app.active_project_idx = 0;
+    app.toggle_component_unchecked(&make_selection_key("local", "plan-plugin"));
+    app.run_injection(false);
+    assert!(
+        app.status_is_error && app.status_message.contains("native delivery"),
+        "{}",
+        app.status_message
+    );
+    assert!(!target.join(".mcp.json").exists());
+    assert!(!target.join(".plugin-agent/lock.json").exists());
+}
+
+#[test]
 fn issue_126_mcp_gateway_sync_badge_collision_and_invalidation() {
     let tmp = TempDir::new("126-gw-badge");
     let src_dir = tmp.path().join("src");

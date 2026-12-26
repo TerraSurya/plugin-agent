@@ -57,6 +57,9 @@ impl GatewayState {
         for root in roots {
             let loaded = load_indexed_skills(root, "mcp-gateway", true)?;
             for skill in loaded {
+                if skill.native_only {
+                    continue;
+                }
                 if skills.contains_key(&skill.id) {
                     eprintln!(
                         "mcp-gateway: skipping duplicate skill `{}` from {}",

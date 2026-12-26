@@ -1,79 +1,29 @@
 {
   "name": "plugin-agent",
   "displayName": "PA - Plugin Agent - Authoring",
-  "version": "0.2.0",
-  "description": "Plan, create, edit, and add target platforms for plugins across Antigravity, Codex, OpenCode, Claude Code, and Cursor, in both the plugin-agent monorepo and standalone repositories.",
+  "version": "0.3.0",
+  "description": "Author and validate plugins, manage optional tracks, maintain platform profiles and sync project skills with pa.",
   "author": "Plugin Agent Team",
   "license": "MIT OR Apache-2.0",
-  "supported_platforms": [
-    "antigravity",
-    "codex-local",
-    "opencode",
-    "claude-code",
-    "cursor"
-  ],
+  "supported_platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"],
   "components": [
-    {
-      "id": "plan-plugin",
-      "kind": "skill",
-      "path": "skills/plan-plugin/SKILL.md",
-      "platforms": [
-        "antigravity",
-        "codex-local",
-        "opencode",
-        "claude-code",
-        "cursor"
-      ]
-    },
-    {
-      "id": "create-plugin",
-      "kind": "skill",
-      "path": "skills/create-plugin/SKILL.md",
-      "platforms": [
-        "antigravity",
-        "codex-local",
-        "opencode",
-        "claude-code",
-        "cursor"
-      ]
-    },
-    {
-      "id": "edit-plugin",
-      "kind": "skill",
-      "path": "skills/edit-plugin/SKILL.md",
-      "platforms": [
-        "antigravity",
-        "codex-local",
-        "opencode",
-        "claude-code",
-        "cursor"
-      ]
-    },
-    {
-      "id": "manage-platforms",
-      "kind": "skill",
-      "path": "skills/manage-platforms/SKILL.md",
-      "platforms": [
-        "antigravity",
-        "codex-local",
-        "opencode",
-        "claude-code",
-        "cursor"
-      ]
-    },
-    {
-      "id": "plugin-agent-mcp",
-      "kind": "mcp-server",
-      "path": "files/scripts/mcp_server.py",
-      "platforms": [
-        "antigravity",
-        "codex-local",
-        "opencode",
-        "claude-code",
-        "cursor"
-      ],
-      "riskTier": 1
-    }
+    {"id": "add-platform-spec", "kind": "skill", "path": "skills/add-platform-spec/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "add-target", "kind": "skill", "path": "skills/add-target/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "audit-builders", "kind": "skill", "path": "skills/audit-builders/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "create-plugin", "kind": "skill", "path": "skills/create-plugin/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "doctor-updates", "kind": "skill", "path": "skills/doctor-updates/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "edit-plugin", "kind": "skill", "path": "skills/edit-plugin/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "install-plugin", "kind": "skill", "path": "skills/install-plugin/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "manage-overlays", "kind": "skill", "path": "skills/manage-overlays/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "optimize-tokens", "kind": "skill", "path": "skills/optimize-tokens/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "plan-plugin", "kind": "skill", "path": "skills/plan-plugin/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "sync-and-conflicts", "kind": "skill", "path": "skills/sync-and-conflicts/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "track-plan", "kind": "skill", "path": "skills/track-plan/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "track-review-revert", "kind": "skill", "path": "skills/track-review-revert/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "track-setup", "kind": "skill", "path": "skills/track-setup/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "validate-plugin", "kind": "skill", "path": "skills/validate-plugin/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "wrap-upstream", "kind": "skill", "path": "skills/wrap-upstream/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 0},
+    {"id": "plugin-agent-mcp", "kind": "mcp-server", "path": "files/scripts/mcp_server.py", "platforms": ["antigravity", "codex-local", "opencode", "claude-code", "cursor"], "riskTier": 2}
   ],
   "targets": {
     "antigravity": {

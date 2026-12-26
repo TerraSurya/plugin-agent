@@ -1,18 +1,17 @@
 //! Shared skill indexing and bounded file-reading helpers for `pa-cli` commands and `mcp-gateway`.
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use pa_adapters::{index_upstream_tree, resolve_head_sha};
 use pa_core::{ComponentKind, SkillCandidate, parse_skill_markdown};
 
-/// Maximum size for `SKILL.md` files loaded into memory by CLI/gateway commands (1 MiB).
-pub const MAX_SKILL_BYTES: u64 = 1_048_576;
+pub use pa_core::fs_guard::{MAX_SKILL_BYTES, read_regular_file_utf8_bounded};
 
 /// Indexed skill record normalized from `pa_adapters::index_upstream_tree`.
 #[derive(Debug, Clone)]
 pub struct LoadedSkill {
+    pub native_only: bool,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -33,32 +32,6 @@ impl LoadedSkill {
             tokens: self.tokens,
         }
     }
-}
-
-/// Reads up to `max_bytes` UTF-8 text from an already-opened regular file handle using
-/// `Read::take(max_bytes + 1)` to avoid check-then-read TOCTOU races and unbounded allocations.
-pub fn read_regular_file_utf8_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
-    let meta = fs::symlink_metadata(path).map_err(|e| format!("stat failed: {e}"))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("path must be a regular non-symlink file".to_string());
-    }
-    let file = File::open(path).map_err(|e| format!("open failed: {e}"))?;
-    if !file
-        .metadata()
-        .map_err(|e| format!("metadata failed: {e}"))?
-        .is_file()
-    {
-        return Err("path is not a regular file".to_string());
-    }
-    let mut buf = Vec::new();
-    let limit = max_bytes.saturating_add(1);
-    file.take(limit)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("read failed: {e}"))?;
-    if buf.len() as u64 > max_bytes {
-        return Err(format!("file exceeds {max_bytes} byte limit"));
-    }
-    String::from_utf8(buf).map_err(|_| "file is not valid UTF-8 text".to_string())
 }
 
 /// Indexes skills under `root` safely (rejecting symlinks and root escapes).
@@ -119,9 +92,13 @@ pub fn load_indexed_skills(
             continue;
         }
 
+        let mut native_only = false;
         let parsed = match read_regular_file_utf8_bounded(&canon_skill_md, MAX_SKILL_BYTES) {
             Ok(raw) => match parse_skill_markdown(&raw) {
-                Ok(doc) => Some(doc),
+                Ok(doc) => {
+                    native_only = pa_core::frontmatter::is_native_only(&raw);
+                    Some(doc)
+                }
                 Err(err) if strict_parse => {
                     eprintln!(
                         "{source_id}: skipping skill `{}` (invalid SKILL.md: {err})",
@@ -161,6 +138,7 @@ pub fn load_indexed_skills(
             .replace('\\', "/");
 
         out.push(LoadedSkill {
+            native_only,
             id: comp.id.clone(),
             name,
             description,

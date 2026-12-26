@@ -42,7 +42,7 @@ fn call(root: &Path, trusted: bool, name: &str, a: &Value) -> Result<Value> {
         "init" => serde_json::from_value::<Create>(a.clone())?.execute(root),
         "catalog" => builder::catalog(root),
         "get_architecture_guide" => Ok(
-            json!({"guide":include_str!("../../../../plugins/plugin-agent/skills/manage-platforms/SKILL.md")}),
+            json!({"guide":include_str!("../../../../plugins/plugin-agent/skills/add-platform-spec/references/builders.md")}),
         ),
         "add_target" => builder::add_target(
             root,
@@ -67,7 +67,9 @@ fn call(root: &Path, trusted: bool, name: &str, a: &Value) -> Result<Value> {
             Path::new(a["output_root"].as_str().unwrap_or("dist/plugins")),
             a["replace"] == true,
         ),
-        "check" => builder::check(root, plugin, target, trusted, timeout),
+        "check" => {
+            builder::check_with_policy(root, plugin, target, trusted, a["strict"] == true, timeout)
+        }
         "sniff_plugin" => Ok(serde_json::to_value(pa_adapters::sniff_plugin_dir(
             &root.join(string("path")),
         )?)?),

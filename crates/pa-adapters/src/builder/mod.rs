@@ -6,7 +6,8 @@ mod init;
 mod render;
 mod skills;
 
-pub use build::{build, build_all, check};
+pub use build::{build, build_all, check, check_with_policy};
+pub(crate) use contract::audit_policy;
 pub use contract::{catalog, validate_contract};
 pub use init::{Init, add_target, init, title};
 

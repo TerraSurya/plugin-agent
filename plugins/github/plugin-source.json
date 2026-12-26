@@ -4,6 +4,11 @@
   "version": "0.1.0",
   "description": "Unified GitHub operations across personal and organization repositories: PR review, issue triage, Actions debugging, Projects V2, org governance, and tier-aware channel routing via GitHub MCP, gh CLI/API, and web fallback.",
   "author": "Plugin Agent Team",
+  "license": "MIT OR Apache-2.0",
+  "supported_platforms": ["antigravity", "codex-local", "opencode"],
+  "components": [
+    {"id": "github", "kind": "skill", "path": "skills/github/SKILL.md", "platforms": ["antigravity", "codex-local", "opencode"], "riskTier": 0}
+  ],
   "targets": {
     "antigravity": {
       "capabilities": [

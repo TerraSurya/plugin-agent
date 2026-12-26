@@ -51,13 +51,13 @@ Generated packages are written to `dist/plugins/<target>/<plugin>/` (gitignored)
 
 For Antigravity profiles using a `pg-` ID prefix, pass `--plugin-id pg-colab` to `tools/install_antigravity.py`. Use `--action list` to inspect IDs and display names, `--action update` to refresh from the checkout, and `--action uninstall` to remove the selected ID.
 
-The authoring package launches `pa mcp-author` directly. Its four skills and 13 MCP tools use the embedded registry. Standalone authoring requires no checkout, Python runtime or `PLUGIN_AGENT_WORKSPACE` setting. The server runs in the host working directory by default. Set `--workspace <directory>` to choose another root. Use absolute source paths when the host starts in the package directory.
+The authoring package launches `pa mcp-author` directly. Its 16 native skills cover authoring, tracks, platforms and runtime management alongside 13 MCP tools. The optional gateway skips core skills. Follow the [Plugin DevKit](docs/plugin-devkit.md) for a standalone walkthrough. Standalone authoring requires no checkout, Python runtime or `PLUGIN_AGENT_WORKSPACE` setting. The server runs in the host working directory by default. Set `--workspace <directory>` to choose another root. Use absolute source paths when the host starts in the package directory.
 
 ```sh
-pa init example --target cursor --output-dir ./standalone --lang rust --risk-tier 1
+pa init example --target cursor --output-dir ./standalone --lang rust --risk-tier 1 --license MIT
 pa add-target ./standalone/example --target claude-code
 pa validate-contract ./standalone/example
-pa check ./standalone/example --target cursor
+pa check ./standalone/example --target cursor --strict
 pa build ./standalone/example --target cursor
 ```
 

@@ -87,6 +87,7 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "standalone": {"type": "boolean", "description": "Create ./<plugin>. Conflicts with output_dir."},
         "output_dir": {
           "type": "string",
           "description": "Optional parent directory for standalone repositories."
@@ -433,6 +434,7 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "strict": {"type": "boolean", "description": "Check license, risk tiers and skill inventory."},
         "plugin": {
           "type": "string"
         },
