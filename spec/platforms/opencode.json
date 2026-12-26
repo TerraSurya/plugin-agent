@@ -1,0 +1,69 @@
+{
+  "$schema": "./schema.json",
+  "id": "opencode",
+  "label": "OpenCode",
+  "target": {
+    "id": "opencode",
+    "variant": "OpenCode",
+    "order": 3
+  },
+  "package": {
+    "order": 3,
+    "label": "OpenCode",
+    "skills_dir": ".opencode/skills",
+    "manifest": "opencode.json",
+    "mcp": "opencode.json",
+    "format": "opencode",
+    "installation": "Open the generated directory as an OpenCode workspace bundle."
+  },
+  "skills_dir": ".opencode/skills",
+  "extra_scan_skill_dirs": [],
+  "rules_dir": ".opencode/rules",
+  "rule_ext": ".md",
+  "extra_scan_rule_dirs": [],
+  "agents_dir": ".opencode/agents",
+  "commands_dir": ".opencode/commands",
+  "hooks_scan_dirs": [
+    ".opencode/plugins"
+  ],
+  "mcp_config_paths": [
+    ".opencode/opencode.json",
+    "opencode.json"
+  ],
+  "default_mcp_config": "opencode.json",
+  "mcp_config_format": "json",
+  "hook_config_paths": [],
+  "default_hook_config": null,
+  "mcp_container_key": "mcp/servers",
+  "mcp_entry_template": "opencode-v2",
+  "hooks_strategy": "scan-plugins",
+  "agent_plugins_schema_version": "1.0.0",
+  "agent_plugins": {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "mcp_schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+  },
+  "capability_matrix": {
+    "skill": {
+      "level": "full"
+    },
+    "rule": {
+      "level": "full"
+    },
+    "agent": {
+      "level": "full"
+    },
+    "command": {
+      "level": "full"
+    },
+    "hook": {
+      "level": "incompatible",
+      "reason": "OpenCode uses JS/TS files under .opencode/plugins/ rather than JSON hook configs"
+    },
+    "mcp-server": {
+      "level": "partial",
+      "degradation": "key-merged into opencode.json",
+      "warning": "OpenCode MCP servers are merged under /mcp/servers/<id> in opencode.json (or .opencode/opencode.json when already present); existing user keys are preserved."
+    }
+  },
+  "native_validator": "opencode/.opencode/builder/scripts/validate_plugin.py"
+}

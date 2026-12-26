@@ -79,6 +79,8 @@ Tested CLI versions: WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, GridCr
 
 ## Compatibility & Platform Builders
 
+The [platform registry](spec/platforms/README.md) defines package and project layouts, capability levels, MCP conventions, and native validators. Cargo embeds the local adapters from these profiles. The Python builder reads them from the checkout when generating packages.
+
 Meta Builder provides `init` for canonical shared sources and `scaffold-native` for existing platform-native templates (discoverable via `list_platform_builders`):
 
 ```bash

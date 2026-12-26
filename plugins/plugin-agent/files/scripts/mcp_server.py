@@ -16,8 +16,18 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ENV = "PLUGIN_AGENT_WORKSPACE"
 AUDIT_SCRIPT = ".agents/plugins/meta-builder/scripts/audit_builders.py"
 BUILD_SCRIPT = "tools/plugin_builder.py"
-PLATFORMS = ("all", "antigravity", "codex", "opencode", "claude-code")
-TARGETS = ("antigravity", "codex-local", "chatgpt-web", "opencode", "claude-code", "cursor")
+
+# Installed packages carry only the public enums and need no workspace for discovery.
+_profile = Path(__file__).with_name("authoring-targets.json")
+if PLUGIN_ROOT.name != "files" or _profile.is_file():
+    AUTHORING_TARGETS = json.loads(_profile.read_text(encoding="utf-8"))
+else:
+    # Direct launch from the canonical source tree.
+    sys.path.insert(0, str(PLUGIN_ROOT.parents[2] / "tools"))
+    from plugin_builder import AUTHORING_TARGETS
+
+PLATFORMS = AUTHORING_TARGETS["platforms"]
+TARGETS = AUTHORING_TARGETS["targets"]
 UPSTREAM_PROVIDERS = ("git", "local", "npm", "pypi", "cargo", "homebrew", "release-asset", "remote-http")
 UPSTREAM_RUNNERS = ("npx", "uvx", "brew", "cargo", "pipx")
 UPSTREAM_MODES = ("vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package")
@@ -152,7 +162,7 @@ TOOLS = [
         "Create a platform-native project from an existing template.",
         properties={
             "plugin": {"type": "string"},
-            "target": {"type": "string", "enum": [target for target in TARGETS if target not in ("chatgpt-web", "cursor")]},
+            "target": {"type": "string", "enum": AUTHORING_TARGETS["scaffold"]},
             "template": {"type": "string"},
             **NAMING_PROPERTIES,
         },

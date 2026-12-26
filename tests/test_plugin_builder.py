@@ -271,6 +271,7 @@ class BuilderTests(unittest.TestCase):
         tools = self.root / "tools"
         tools.mkdir()
         shutil.copy2(REPO / "tools/plugin_builder.py", tools)
+        shutil.copytree(REPO / "spec/platforms", self.root / "spec/platforms")
         calls = [
             {"plugin": "mcp-skill", "targets": ["opencode", "claude-code"], "app_name": "Demo",
              "display_name": "MCP Skill"},

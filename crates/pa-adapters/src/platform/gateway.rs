@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use pa_core::{
-    ComponentKind, ConfigFormat, ConfigKeyPatch, DesiredConfigPatch, InjectionMode, PlatformTarget,
-    RiskTier, normalize_lexical,
+    ComponentKind, ConfigFormat, ConfigKeyPatch, DesiredConfigPatch, InjectionMode, RiskTier,
+    normalize_lexical,
 };
 
 use crate::source::{AdapterError, AdapterResult};
@@ -13,7 +13,7 @@ use super::config_patch::{
     build_opencode_local_mcp_value, build_standard_stdio_mcp_value, escape_json_pointer_segment,
     format_toml_key_segment, json_value_to_toml_value,
 };
-use super::targets::platform_spec;
+use super::targets::{McpEntryTemplate, platform_spec};
 use super::{PlatformAdapter, to_posix_path};
 
 /// Reserved MCP server identifier emitted for zero-file `InjectionStrategy::McpGateway`.
@@ -130,7 +130,9 @@ pub fn build_mcp_gateway_config_patch(
     let container_key = platform_spec(adapter.target()).mcp_json_container_key;
     let (key_path, serialized_value) = match format {
         ConfigFormat::Json => {
-            let val = if adapter.target() == PlatformTarget::OpenCode {
+            let val = if platform_spec(adapter.target()).mcp_entry_template
+                == McpEntryTemplate::OpenCodeV2
+            {
                 build_opencode_local_mcp_value(command, &args, None)
             } else {
                 build_standard_stdio_mcp_value(command, &args, None)

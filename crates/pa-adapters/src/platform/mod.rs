@@ -20,7 +20,8 @@ pub use gateway::{
 };
 pub use targets::{
     ALL_PLATFORM_SPECS, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter,
-    OpenCodeAdapter, PlatformSpec, adapter_for, platform_spec,
+    McpEntryTemplate, OpenCodeAdapter, PACKAGE_SPECS_JSON, PlatformSpec, adapter_for,
+    platform_spec,
 };
 
 const MAX_COMPONENT_SLUG_LEN: usize = 128;

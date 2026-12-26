@@ -17,17 +17,7 @@ import tempfile
 import tomllib
 from urllib.parse import unquote, urlsplit
 
-AGENT_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/"
 AGY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
-TARGETS = {
-    "antigravity": ("Antigravity", "skills"),
-    "codex-local": ("ChatGPT/Codex", "skills"),
-    "chatgpt-web": ("ChatGPT/Codex", "skills"),
-    "opencode": ("OpenCode", ".opencode/skills"),
-    "claude-code": ("Claude Code", "skills"),
-    "cursor": ("Cursor", ".cursor/skills"),
-}
-PLATFORM_NAMES = set(TARGETS.keys()) | {"codex"}
 UPSTREAM_PROVIDERS = {"git", "local", "npm", "pypi", "cargo", "homebrew", "release-asset", "remote-http"}
 UPSTREAM_RUNNERS = {"npx", "uvx", "brew", "cargo", "pipx"}
 UPSTREAM_MODES = {"vendored", "local-fetch-only", "pinned-ref", "detached", "remote-mcp", "package"}
@@ -42,9 +32,6 @@ COMPONENT_FIELDS = {"id", "kind", "path", "platforms", "description", "riskTier"
 FRONTMATTER = re.compile(r"(?m)^([a-z][a-z0-9-]*):[ \t]*")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONTROL_FILES = {"SKILL.md", "append.md", "frontmatter.json"}
-MANIFESTS = {"plugin.json", ".antigravity-plugin/plugin.json", ".claude-plugin/plugin.json",
-             ".cursor-plugin/plugin.json", ".cursor/mcp.json",
-             "mcp.json", ".mcp.json", "mcp_config.json", "opencode.json", ".plugin-build.json"}
 IGNORE = shutil.ignore_patterns("node_modules", "dist", "__pycache__", "*.pyc", ".venv", ".git",
                                 ".env", ".env.*", "config.env", "*.local.json", "*.local.toml",
                                 "*.key", "*.pem", "credentials.json", "token.json")
@@ -77,6 +64,52 @@ def validate_relative_posix_path(value: object, label: str) -> str:
     if any(part in ("", ".", "..") for part in parts):
         raise ValueError(f"Invalid {label}: unsafe path segment in {value!r}")
     return value
+
+
+def load_platform_specs(directory: Path) -> dict[str, dict]:
+    """Load trusted builder data from this checkout, never from --workspace."""
+    specs = {}
+    for path in sorted(directory.glob("*.json")):
+        if path.name == "schema.json":
+            continue
+        spec = read_json(path)
+        name = identifier(spec["id"])
+        if name != path.stem or spec["$schema"] != "./schema.json":
+            raise ValueError(f"Invalid platform identity in {path}")
+        package = spec["package"]
+        for key in ("skills_dir", "manifest", "mcp"):
+            validate_relative_posix_path(package[key], f"{name}.package.{key}")
+        if "native_validator" in spec:
+            validate_relative_posix_path(spec["native_validator"], f"{name}.native_validator")
+        version = spec["agent_plugins_schema_version"]
+        base = f"https://agent-plugins.org/schemas/{version}/"
+        schemas = {"$schema": base + "plugin.schema.json", "mcp_schema": base + "mcp.schema.json"}
+        if version == "1.1.0":
+            schemas["hooks_schema"] = base + "hooks.schema.json"
+        if version not in ("1.0.0", "1.1.0") or spec["agent_plugins"] != schemas:
+            raise ValueError(f"Mismatched Agent Plugins schema version in {path}")
+        specs[name] = spec
+    if not specs:
+        raise ValueError(f"No platform profiles in {directory}")
+    return dict(sorted(specs.items(), key=lambda pair: pair[1]["package"]["order"]))
+
+
+PLATFORM_SPECS = load_platform_specs(Path(__file__).resolve().parents[1] / "spec/platforms")
+TARGETS = {name: (spec["package"]["label"], spec["package"]["skills_dir"])
+           for name, spec in PLATFORM_SPECS.items()}
+PLATFORM_NAMES = set(TARGETS) | {spec["target"]["id"] for spec in PLATFORM_SPECS.values() if spec["target"]}
+MANIFESTS = {".antigravity-plugin/plugin.json", ".plugin-build.json"} | {
+    spec["package"][key] for spec in PLATFORM_SPECS.values() for key in ("manifest", "mcp")
+}
+NATIVE_SCAFFOLDERS = {
+    name: str(Path(spec["native_validator"]).with_name("scaffold_plugin.py"))
+    for name, spec in PLATFORM_SPECS.items() if spec["target"] and "native_validator" in spec
+}
+AUTHORING_TARGETS = {
+    "platforms": ["all", *(PLATFORM_SPECS[name]["target"]["id"] for name in NATIVE_SCAFFOLDERS)],
+    "targets": list(TARGETS),
+    "scaffold": list(NATIVE_SCAFFOLDERS),
+}
 
 
 def validate_risk_tier(value: object, label: str) -> int:
@@ -306,14 +339,6 @@ NATIVE_PLUGINS = {
 }
 
 
-NATIVE_SCAFFOLDERS = {
-    "antigravity": "antigravity/.agents/plugins/agy-builder/scripts/scaffold_plugin.py",
-    "codex-local": "codex/.agents/plugins/codex-plugin-builder/scripts/scaffold_plugin.py",
-    "opencode": "opencode/.opencode/builder/scripts/scaffold_plugin.py",
-    "claude-code": "claude-code/.claude/builders/claude-plugin-builder/scripts/scaffold_plugin.py",
-}
-
-
 def plugin_display_name(name: str, display_name: str | None, app_name: str | None) -> str:
     label = name.replace("-", " ").title() if display_name is None else display_name.strip()
     app = "Plugin Agent" if app_name is None else app_name.strip()
@@ -493,17 +518,11 @@ def catalog(root: Path) -> dict:
                 "platform": TARGETS[target][0],
                 "capabilities": options.get("capabilities", []),
                 "prerequisites": options.get("prerequisites", []),
-                "installation": {
-                    "antigravity": "Install the generated directory with agy plugin install.",
-                    "codex-local": "Add the generated directory to a Codex local marketplace.",
-                    "chatgpt-web": (
-                        "Connect the remote MCP in ChatGPT and follow the package README."
-                        if options.get("mcp") else "Use the generated Agent Plugin package on a supported ChatGPT surface."
-                    ),
-                    "opencode": "Open the generated directory as an OpenCode workspace bundle.",
-                    "claude-code": "Load the generated directory with claude --plugin-dir.",
-                    "cursor": "Install the generated directory as a Cursor plugin or copy .cursor/ rules, skills, and mcp.json.",
-                }[target],
+                "installation": (
+                    "Connect the remote MCP in ChatGPT and follow the package README."
+                    if target == "chatgpt-web" and options.get("mcp")
+                    else PLATFORM_SPECS[target]["package"]["installation"]
+                ),
             }
         plugins.append({key: manifest[key] for key in fields if key in manifest} | {"targets": profiles})
     for location, capabilities in NATIVE_PLUGINS.values():
@@ -670,6 +689,8 @@ def render_skills(layers: list[Path], package: Path, target: str, options: dict)
 
 
 def render_mcp(package: Path, target: str, options: dict) -> dict:
+    spec = PLATFORM_SPECS[target]
+    flavor = spec["package"]["format"]
     servers = options.get("mcp", {})
     if not isinstance(servers, dict):
         raise ValueError("MCP configuration must be a map")
@@ -678,13 +699,13 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
         if not isinstance(server, dict):
             raise ValueError(f"Invalid MCP server {name}")
         transport = server.get("type")
-        if target == "opencode":
+        if spec["mcp_entry_template"] == "opencode-v2":
             flags = [key for key in ("enabled", "disabled") if key in server]
             if len(flags) > 1 or any(not isinstance(server[key], bool) for key in flags):
                 raise ValueError(f"Use a single boolean disabled or enabled flag for {name}")
             disabled = server.get("disabled", not server.get("enabled", True))
         if transport == "stdio":
-            if target == "chatgpt-web":
+            if spec["mcp_entry_template"] == "remote-only":
                 raise ValueError("ChatGPT web cannot package stdio MCP")
             command = server.get("command")
             args = server.get("args", [])
@@ -694,7 +715,7 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
             if not isinstance(env, dict) or any(not isinstance(value, str) for value in env.values()):
                 raise ValueError(f"Invalid MCP environment for {name}")
             cwd = server.get("cwd")
-            if cwd is not None and (not isinstance(cwd, str) or target in ("opencode", "claude-code", "cursor")):
+            if cwd is not None and (not isinstance(cwd, str) or flavor in ("opencode", "claude-code", "cursor")):
                 raise ValueError(f"Unsupported explicit MCP cwd on {target}: {name}")
             paths = [command, *args]
             if cwd:
@@ -704,24 +725,24 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                     path = (package / token.removeprefix("${PLUGIN_ROOT}/")).resolve()
                     if not path.is_relative_to(package) or not path.exists():
                         raise ValueError(f"Missing or external MCP path for {name}: {token}")
-            if target == "opencode":
+            if spec["mcp_entry_template"] == "opencode-v2":
                 launch = [part.replace("${PLUGIN_ROOT}", ".") for part in [command, *args]]
                 server = {"type": "local", "command": launch, "disabled": disabled}
                 if env:
                     server["environment"] = {key: value.replace("${PLUGIN_ROOT}", ".") for key, value in env.items()}
-            elif target == "claude-code":
+            elif flavor == "claude-code":
                 launch = [part.replace("${PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}") for part in [command, *args]]
                 server = {"command": launch[0], "args": launch[1:]}
                 if env:
                     server["env"] = {
                         key: value.replace("${PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}") for key, value in env.items()
                     }
-            elif target == "cursor":
+            elif flavor == "cursor":
                 launch = [part.replace("${PLUGIN_ROOT}", ".") for part in [command, *args]]
                 server = {"command": launch[0], "args": launch[1:]}
                 if env:
                     server["env"] = {key: value.replace("${PLUGIN_ROOT}", ".") for key, value in env.items()}
-            elif target == "antigravity":
+            elif flavor == "antigravity":
                 server = {key: value for key, value in server.items() if key != "type"}
         elif transport == "streamable-http":
             raw_url = server.get("url")
@@ -738,14 +759,14 @@ def render_mcp(package: Path, target: str, options: dict) -> dict:
                 ):
                     raise ValueError(f"MCP server {name} headers must be a string-to-string object")
                 headers = {"headers": raw_headers}
-            if target == "opencode":
+            if spec["mcp_entry_template"] == "opencode-v2":
                 server = {"type": "remote", "url": raw_url, "disabled": disabled} | headers
-            elif target == "antigravity":
+            elif flavor == "antigravity":
                 extras = {key: server[key] for key in ("variables", "disabled") if key in server}
                 server = {"url": raw_url} | headers | extras
-            elif target == "claude-code":
+            elif flavor == "claude-code":
                 server = {"type": "http", "url": raw_url} | headers
-            elif target == "cursor":
+            elif flavor == "cursor":
                 server = {"url": raw_url} | headers
         else:
             raise ValueError(f"Unsupported MCP transport for {name}: {transport}")
@@ -759,19 +780,11 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
     native = options.get("manifest", {})
     servers = render_mcp(package, target, options)
     display = {"displayName": manifest["displayName"]} if manifest.get("displayName") else {}
-    if target == "antigravity":
-        write_json(package / "plugin.json", display | native | identity | {"$schema": AGY_SCHEMA, "author": author})
-        if servers:
-            write_json(package / "mcp_config.json", {"mcpServers": servers})
-    elif target == "claude-code":
-        write_json(package / ".claude-plugin/plugin.json", display | native | identity | {"author": {"name": author}})
-        if servers:
-            write_json(package / ".mcp.json", {"mcpServers": servers})
-    elif target == "cursor":
-        write_json(package / ".cursor-plugin/plugin.json", display | native | identity | {"author": {"name": author}})
-        if servers:
-            write_json(package / ".cursor/mcp.json", {"mcpServers": servers})
-    elif target == "opencode":
+    spec = PLATFORM_SPECS[target]
+    layout = spec["package"]
+    flavor = layout["format"]
+    schema = spec["agent_plugins"]
+    if flavor == "opencode":
         config = {
             "$schema": "https://opencode.ai/config.json",
             "name": manifest["name"],
@@ -779,19 +792,36 @@ def write_package_manifest(package: Path, manifest: dict, target: str, options: 
         } | native
         if servers:
             config["mcp"] = {"servers": servers}
-        write_json(package / "opencode.json", config)
+        write_json(package / layout["manifest"], config)
+        return
+
+    if flavor == "antigravity":
+        data = display | native | identity | {"$schema": AGY_SCHEMA, "author": author}
+    elif flavor in ("claude-code", "cursor"):
+        data = display | native | identity | {"author": {"name": author}}
+    elif flavor == "agent-plugins":
+        if native.get("$schema", schema["$schema"]) != schema["$schema"]:
+            raise ValueError(f"Mismatched plugin.json schema for {target}")
+        hooks = package / "hooks.json"
+        if hooks.exists() and ("hooks_schema" not in schema or read_json(hooks).get("$schema") != schema["hooks_schema"]):
+            raise ValueError(f"Mismatched hooks.json schema for {target}")
+        data = identity | {"$schema": schema["$schema"], "author": {"name": author}}
+        if target in ("codex-local", "chatgpt-web"):
+            openai = dict(native)
+            if display:
+                openai["interface"] = display | openai.get("interface", {})
+            if target == "codex-local":
+                openai["requires_local_executor"] = True
+            if openai:
+                data["extensions"] = {"com.openai": openai}
+        elif native:
+            data["extensions"] = native
     else:
-        openai = dict(native)
-        if display:
-            openai["interface"] = display | openai.get("interface", {})
-        if target == "codex-local":
-            openai["requires_local_executor"] = True
-        data = identity | {"$schema": AGENT_SCHEMA + "plugin.schema.json", "author": {"name": author}}
-        if openai:
-            data["extensions"] = {"com.openai": openai}
-        write_json(package / "plugin.json", data)
-        if servers:
-            write_json(package / "mcp.json", {"$schema": AGENT_SCHEMA + "mcp.schema.json", "mcpServers": servers})
+        raise ValueError(f"Unsupported package format: {flavor}")
+    write_json(package / layout["manifest"], data)
+    if servers:
+        config = {"$schema": schema["mcp_schema"]} if flavor == "agent-plugins" else {}
+        write_json(package / layout["mcp"], config | {"mcpServers": servers})
 
 
 @contextmanager
@@ -836,10 +866,12 @@ def build_plugin(root: Path, name: str, target: str, output_root: Path, *, repla
         for path in MANIFESTS:
             if (package / path).exists():
                 raise ValueError(f"Only the builder may write {path}")
-        if (package / "skills").exists() or (package / ".opencode/skills").exists() or (package / ".cursor/skills").exists():
+        if any((package / skills).exists() for _, skills in TARGETS.values()):
             raise ValueError("Put skills in the source skills directory or a target's skills overlay")
         render_skills(layers, package, target, options)
         write_package_manifest(package, manifest, target, options)
+        if name in ("plugin-agent", "meta-builder") and (package / "scripts/mcp_server.py").is_file():
+            write_json(package / "scripts/authoring-targets.json", AUTHORING_TARGETS)
         write_json(package / ".plugin-build.json", marker)
         with output_lock(destination.parent):
             backup = staging / "previous"
@@ -930,13 +962,6 @@ def _validate_cursor_package(path: Path) -> tuple[bool, dict]:
 
 
 def check_plugin(root: Path, name: str, target: str) -> dict:
-    validators = {
-        "antigravity": "antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py",
-        "codex-local": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py",
-        "chatgpt-web": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py",
-        "opencode": "opencode/.opencode/builder/scripts/validate_plugin.py",
-        "claude-code": "claude-code/.claude/builders/claude-plugin-builder/scripts/validate_plugin.py",
-    }
     native = NATIVE_PLUGINS.get(name)
     if native and target != "antigravity":
         raise ValueError(f"Plugin {name} does not support {target}")
@@ -946,7 +971,16 @@ def check_plugin(root: Path, name: str, target: str) -> dict:
         if target == "cursor":
             ok, report = _validate_cursor_package(path)
             return {"ok": ok, "plugin": name, "target": target, "checks": [{"tool": "cursor-validator", "ok": ok, "report": report}]}
-        cmd = [sys.executable, "-B", str(root / validators[target]), str(path), "--strict", "--json"]
+        spec = PLATFORM_SPECS[target]
+        if "native_validator" not in spec:
+            layout = spec["package"]
+            checks = []
+            for key, schema in ((layout["manifest"], "$schema"), (layout["mcp"], "mcp_schema")):
+                if key == layout["manifest"] or (path / key).exists():
+                    matches = read_json(path / key).get("$schema") == spec["agent_plugins"][schema]
+                    checks.append({"tool": f"{key} schema version", "ok": matches})
+            return {"ok": all(check["ok"] for check in checks), "plugin": name, "target": target, "checks": checks}
+        cmd = [sys.executable, "-B", str(root / spec["native_validator"]), str(path), "--strict", "--json"]
         if target in ("codex-local", "chatgpt-web"):
             cmd += ["--surface", "all" if target == "chatgpt-web" else target]
         has_agy = target == "antigravity" and shutil.which("agy") is not None

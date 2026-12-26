@@ -519,14 +519,10 @@ fn inspect_declared_path(
 pub fn parse_platforms(raw: &[String]) -> Vec<PlatformTarget> {
     let mut out = Vec::new();
     for item in raw {
-        let target = match item.as_str() {
-            "antigravity" => Some(PlatformTarget::Antigravity),
-            "claude-code" => Some(PlatformTarget::ClaudeCode),
-            "codex" | "codex-local" => Some(PlatformTarget::Codex),
-            "opencode" => Some(PlatformTarget::OpenCode),
-            "cursor" => Some(PlatformTarget::Cursor),
-            _ => None,
-        };
+        let target = crate::ALL_PLATFORM_SPECS
+            .iter()
+            .find(|spec| spec.id == item || spec.target.as_str() == item)
+            .map(|spec| spec.target);
         if let Some(t) = target
             && !out.contains(&t)
         {
