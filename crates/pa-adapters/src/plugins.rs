@@ -36,7 +36,7 @@ pub struct Capabilities {
 /// Static adapter support, independent of PATH or a user's profile.
 pub fn capabilities(target: PlatformTarget) -> Capabilities {
     use PlatformTarget::{Antigravity, ClaudeCode, Codex};
-    use Support::{NativeOnly, Supported, Unsupported};
+    use Support::{Supported, Unsupported};
     let executable = match target {
         Codex => Some("codex"),
         Antigravity => Some("agy"),
@@ -45,7 +45,7 @@ pub fn capabilities(target: PlatformTarget) -> Capabilities {
     }
     .filter(|_| cfg!(target_os = "linux"));
     let native = if executable.is_some() {
-        NativeOnly
+        Supported
     } else {
         Unsupported
     };
@@ -53,21 +53,13 @@ pub fn capabilities(target: PlatformTarget) -> Capabilities {
     Capabilities {
         target: target.as_str(),
         executable,
-        inventory: if executable.is_some() {
-            Supported
-        } else {
-            Unsupported
-        },
+        inventory: native,
         available: if target == Antigravity || executable.is_none() {
             Unsupported
         } else {
             Supported
         },
-        install: if executable.is_some() {
-            Supported
-        } else {
-            Unsupported
-        },
+        install: native,
         enable: toggle,
         disable: toggle,
         update: if target == ClaudeCode {
@@ -76,7 +68,7 @@ pub fn capabilities(target: PlatformTarget) -> Capabilities {
             Unsupported
         },
         remove: native,
-        rollback: Unsupported,
+        rollback: native,
     }
 }
 
@@ -382,14 +374,14 @@ mod tests {
                 .contains("unsupported")
         );
         for row in PlatformTarget::ALL.map(capabilities) {
-            for operation in [
-                row.enable,
-                row.disable,
-                row.update,
-                row.remove,
-                row.rollback,
-            ] {
-                assert_ne!(operation, Support::Supported);
+            assert_eq!(row.remove, row.install);
+            assert_eq!(row.rollback, row.install);
+            assert_eq!(row.enable, row.disable);
+            if row.target == Codex.as_str() {
+                assert_eq!(row.enable, Support::Unsupported);
+            }
+            if row.target != ClaudeCode.as_str() {
+                assert_eq!(row.update, Support::Unsupported);
             }
         }
     }

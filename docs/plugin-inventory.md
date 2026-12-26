@@ -13,9 +13,9 @@ pa plugins list --target claude-code --available --json
 
 | Host CLI tested | Inventory | Available offers | Install | Enable / disable | Update | Remove | Rollback |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Codex 0.174.0 (`codex`) | Yes | Yes | Yes | — | — | Native only | — |
-| Antigravity 1.6.4 (`agy`) | Yes | — | Yes | Native only | — | Native only | — |
-| Claude Code 2.1.358 (`claude`) | Yes | Yes | Yes | Native only | Native only | Native only | — |
+| Codex 0.174.0 (`codex`) | Yes | Yes | Yes | — | — | Yes | Install / removal |
+| Antigravity 1.6.4 (`agy`) | Yes | — | Yes | Yes | — | Yes | Install / removal / toggle |
+| Claude Code 2.1.358 (`claude`) | Yes | Yes | Yes | Yes | Yes | Yes | Install / removal / toggle / version |
 | OpenCode and Cursor | — | — | — | — | — | — | — |
 
 The target is `codex` for an installed host and `codex-local` when building a package. The ChatGPT web bundle has no local CLI adapter.
@@ -83,3 +83,31 @@ For Claude Code local setup, the first approval copies the package into the user
 - **Recover** by inspecting the native list and repeating the original preview after an interruption. If the change landed, confirm the recovery plan to finish recording it without another install. If the host shows no change and the destination is clear, review the retry. For interrupted marketplace setup, repeat the package preview before installing. A conflicting cache, modified copy, missing source or uncertain state blocks the operation. Inspect the host and restore the reviewed source or resolve the conflict before retrying. There is no automatic removal or rollback.
 
 Keep `<profile>/plugin-agent/records/<host>/` private. The CLI writes the intended operation, source path, version, fingerprint and prior enabled state atomically before native changes. A null prior state means no previous registration. Only a verified result establishes ownership. Records omit host output, credentials and settings. Native CLIs manage their own configuration and caches. Use the host's trusted profile and preserve the records for future maintenance.
+
+## Manage a user plugin
+
+Use `pa plugins list --target HOST` first. Lifecycle commands require one verified, managed registration in the selected user profile. If it is unmanaged, review [adoption](#existing-installations-and-recovery) first. Resolve duplicate registrations in the host. Project injection and local overlays have separate controls.
+
+```sh
+pa plugins disable plugin-agent --target claude-code --scope global --dry-run
+# Review the profile, source, before and after states, permissions and command.
+pa plugins disable plugin-agent --target claude-code --scope global --apply PLAN_ID
+pa plugins list --target claude-code
+```
+
+Replace `disable` with the desired operation. Each change needs its own preview and confirmation. Add `--json` for `plan_id`, `change.before`, `change.after` and native arguments. An absent registration has `enabled: null`. The version and fingerprint identify the payload involved in that change.
+
+| Operation | Effect and limits |
+| --- | --- |
+| `enable` / `disable` | Change the user registration in Antigravity or Claude Code. Enabling requires the recorded source and payload. |
+| `update` | Ask Claude Code to install the different version currently offered at the recorded local marketplace path. Check the direction of the version change. Same-version replacements are blocked. Restart Claude Code to load the change. |
+| `remove` | Uninstall one managed user registration. Keep shared marketplaces, source packages and the local record. Claude Code uses `--keep-data` without dependency pruning. Hosts may retain inactive cache entries. |
+| `rollback` | Reverse the last supported change. Review the proposed native action and the conditions below. |
+
+### Rollback and interruptions
+
+The profile record holds one undo point. Rolling back a new installation removes it. Adoption alone never authorizes an uninstall through rollback. A toggle can be reversed. An enabled registration removed through `pa` can be reinstalled when the original package and registration policy still match. Restoring a removed disabled plugin would activate it, so that operation is blocked. A completed rollback cannot itself be rolled back.
+
+For a Claude Code version rollback, the recorded marketplace must offer the previous version with the exact prior fingerprint. If it does not, the preview stops. Plugin Agent never edits a shared marketplace to select an older version. The cache check recognizes Claude Code's non-executable `.orphaned_at` timestamp at the cache root. Source packages are always fingerprinted in full.
+
+If a command fails or access changes, inspect the native registration and repeat the **same** operation with `--dry-run`. When the host already reported the intended result, a recovery preview has no native commands. Confirm it to verify and finish the record. If the prior state remains intact, review a retry with a new plan ID. Other operations stay blocked while a change is pending. Restore missing access or resolve conflicting state in the host before retrying. A successful CLI exit alone never establishes the new state.

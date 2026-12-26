@@ -9,7 +9,7 @@ Use the active guides for current workflows. The historical notes at the end of 
 | [Rust plugin authoring](../README.md) | Author standalone plugins, configure MCP, build packages and run native checks with `pa`. |
 | [Plugin placement](plugin-placement.md) | Choose the owning repository for new, imported and private plugins. |
 | [Application catalog](application-catalog.md) | Build applications separately, register both sources and roll back a migration. |
-| [Native plugin inventory](plugin-inventory.md) | Inspect registrations and preview global installs in the Linux CLI and Cockpit. Apply reviewed plans, adopt existing plugins and recover interrupted installs in the CLI. |
+| [Native plugin inventory](plugin-inventory.md) | Inspect registrations and preview global installs in the Linux CLI and Cockpit. Apply reviewed plans, manage user registrations and recover interrupted changes in the CLI. |
 | [Plugin DevKit](plugin-devkit.md) | Follow a standalone walkthrough, run examples, validate plugins in strict mode and sync with Cockpit. |
 | [Platform registry](../spec/platforms/README.md) | Inspect embedded profiles, manifest versions and validation rules. |
 | [Language profiles and tracks](../spec/languages/README.md) | Choose a starter mode, query the registry, review changes and preview rollbacks. |

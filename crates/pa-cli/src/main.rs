@@ -36,7 +36,7 @@ enum Commands {
     },
     /// Preview or apply a reviewed installation in a native user profile.
     Install(commands::plugins::Install),
-    /// Inspect native host plugin registrations without installing anything.
+    /// Inspect registrations and manage user plugins with reviewed plans.
     Plugins {
         #[command(subcommand)]
         action: commands::plugins::Plugins,

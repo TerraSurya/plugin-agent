@@ -93,7 +93,7 @@ pub(super) struct Info {
 
 // A skipped link, special file or subdirectory would give a misleading revision.
 // Bound the walk and hash relative filenames as well as their contents.
-fn fingerprint(root: &Path) -> Result<String, String> {
+fn fingerprint(root: &Path, claude_cache: bool) -> Result<String, String> {
     let mut queue = vec![root.to_path_buf()];
     let mut hashes = std::collections::BTreeMap::new();
     let mut remaining = 64 * 1024 * 1024u64;
@@ -138,11 +138,25 @@ fn fingerprint(root: &Path) -> Result<String, String> {
             };
             #[cfg(not(unix))]
             let executable = false;
+            // Claude marks old cache entries after an update or uninstall.
+            // Only ignore its non-executable root timestamp in a native cache.
+            if claude_cache
+                && key == ".orphaned_at"
+                && !executable
+                && contents.len() == 13
+                && contents.iter().all(u8::is_ascii_digit)
+            {
+                continue;
+            }
             hashes.insert(key.to_owned(), (sha256_hex(&contents), executable));
         }
     }
     let bytes = serde_json::to_vec(&hashes).map_err(|_| "cannot fingerprint package")?;
     Ok(format!("sha256:{}", sha256_hex(&bytes)))
+}
+
+pub(super) fn cache_revision(host: PlatformTarget, root: &Path) -> Result<String, String> {
+    fingerprint(root, host == ClaudeCode)
 }
 
 pub(super) fn inspect(host: PlatformTarget, root: &Path, id: &str) -> Result<Info, String> {
@@ -180,7 +194,7 @@ pub(super) fn inspect(host: PlatformTarget, root: &Path, id: &str) -> Result<Inf
     {
         return Err("expected an Antigravity package".into());
     }
-    let revision = fingerprint(root)?;
+    let revision = fingerprint(root, false)?;
     let mut permissions =
         vec!["Review plugin code and access before enabling. Host permissions may vary.".into()];
     for (key, paths, notice) in [
