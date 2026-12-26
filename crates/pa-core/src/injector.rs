@@ -1107,12 +1107,12 @@ fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
     managed
 }
 
-/// Resolves `<common-git-dir>/info/exclude` for both regular Git repos (`.git/` directory)
-/// and linked Git worktrees (`.git` file containing `gitdir:` and optional `commondir`).
-fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
+/// Resolves the common Git directory (`<repo>/.git` for normal repositories, or the
+/// target `commondir` for linked Git worktrees).
+pub fn resolve_git_common_dir(repo_root: &Path) -> Option<PathBuf> {
     let dot_git = repo_root.join(".git");
     if dot_git.is_dir() {
-        return Some(dot_git.join("info").join("exclude"));
+        return Some(dot_git);
     }
     if dot_git.is_file() {
         let raw = fs::read_to_string(&dot_git).ok()?;
@@ -1135,17 +1135,27 @@ fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
             if commondir_file.is_file() {
                 let common_raw = fs::read_to_string(&commondir_file).ok()?;
                 let trimmed = common_raw.trim();
-                let p = PathBuf::from(trimmed);
-                if p.is_absolute() { p } else { gitdir.join(p) }
+                if trimmed.is_empty() {
+                    gitdir
+                } else {
+                    let p = PathBuf::from(trimmed);
+                    if p.is_absolute() { p } else { gitdir.join(p) }
+                }
             } else {
                 gitdir
             }
         };
         if common_dir.is_dir() {
-            return Some(common_dir.join("info").join("exclude"));
+            return Some(common_dir);
         }
     }
     None
+}
+
+/// Resolves `<common-git-dir>/info/exclude` for both regular Git repos (`.git/` directory)
+/// and linked Git worktrees (`.git` file containing `gitdir:` and optional `commondir`).
+fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
+    resolve_git_common_dir(repo_root).map(|dir| dir.join("info").join("exclude"))
 }
 
 /// Idempotently updates the managed Local Overlay block in `<repo>/.git/info/exclude`

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use pa_adapters::{
     MCP_GATEWAY_SERVER_ID, adapter_for, build_mcp_gateway_config_patch,
     collect_component_config_patch, collect_component_emitted_files, combine_hook_patches,
+    expected_mcp_config_key_path,
 };
 use pa_core::{
     ComponentKind, ComponentOrigin, ComponentSelection, DesiredInjection, InjectionMode,
@@ -37,14 +38,79 @@ impl Cockpit {
         kind: Option<ComponentKind>,
     ) -> ComponentSyncState {
         let colliding = if self.namespace_colliding_slugs {
-            self.active_cross_source_collisions()
+            self.cross_source_collisions_for(project)
                 .into_iter()
                 .map(|c| (c.kind, c.slug))
                 .collect()
         } else {
             BTreeSet::new()
         };
-        self.component_sync_state_with_collisions(project, source_id, comp_id, kind, &colliding)
+        self.component_sync_state_with_collisions(
+            project,
+            source_id,
+            comp_id,
+            kind,
+            &colliding,
+            &[],
+        )
+    }
+
+    fn resolve_component_config_keys(
+        &self,
+        project: &ProjectEntry,
+        source_id: &str,
+        comp_id: &str,
+        kind: Option<ComponentKind>,
+        colliding_pairs: &BTreeSet<(ComponentKind, String)>,
+    ) -> Vec<String> {
+        let is_gateway_skill = project.injection_strategy == InjectionStrategy::McpGateway
+            && kind == Some(ComponentKind::Skill);
+        if is_gateway_skill {
+            return Vec::new();
+        }
+        let Some(k) = kind else {
+            return Vec::new();
+        };
+        if !matches!(k, ComponentKind::McpServer | ComponentKind::Hook) {
+            return Vec::new();
+        }
+        let primary_path = config::expand_tilde(project.primary_folder.trim());
+        let adapter = adapter_for(project.target_platform);
+        if adapter.config_target_for(&primary_path, k).is_none() {
+            return Vec::new();
+        }
+        let key = make_selection_key(source_id, comp_id);
+        let resolved = self
+            .resolve_component(&key)
+            .or_else(|| self.resolve_component(comp_id));
+        let Some((_, src_root, _, comp)) = resolved else {
+            return Vec::new();
+        };
+        let is_colliding = colliding_pairs.contains(&(comp.kind, comp.id.clone()));
+        let effective_slug = if self.namespace_colliding_slugs {
+            resolve_effective_slug(
+                source_id,
+                &comp.id,
+                is_colliding,
+                SlugCollisionStrategy::PrefixWithSourceId,
+            )
+        } else {
+            comp.id.clone()
+        };
+        let mut effective_comp = comp.clone();
+        effective_comp.id = effective_slug;
+        let full_src = src_root.join(&comp.relative_path);
+        collect_component_config_patch(
+            adapter.as_ref(),
+            &primary_path,
+            &effective_comp,
+            &full_src,
+            project.injection_mode,
+        )
+        .ok()
+        .flatten()
+        .map(|patch| patch.patches.into_iter().map(|kp| kp.key_path).collect())
+        .unwrap_or_default()
     }
 
     fn component_sync_state_with_collisions(
@@ -54,6 +120,7 @@ impl Cockpit {
         comp_id: &str,
         kind: Option<ComponentKind>,
         colliding_pairs: &BTreeSet<(ComponentKind, String)>,
+        extra_config_keys: &[String],
     ) -> ComponentSyncState {
         if !is_component_selected(project, source_id, comp_id) {
             return ComponentSyncState::NotSelected;
@@ -76,31 +143,78 @@ impl Cockpit {
 
         let primary_path = config::expand_tilde(project.primary_folder.trim());
         let adapter = adapter_for(project.target_platform);
-        let expected_config_rel = if is_gateway_skill {
+        let expected_config_target = if is_gateway_skill {
             adapter
                 .config_target_for(&primary_path, ComponentKind::McpServer)
-                .map(|(p, _)| p.to_string_lossy().replace('\\', "/"))
+                .map(|(p, fmt)| (p.to_string_lossy().replace('\\', "/"), fmt))
         } else {
             kind.and_then(|k| adapter.config_target_for(&primary_path, k))
-                .map(|(p, _)| p.to_string_lossy().replace('\\', "/"))
+                .map(|(p, fmt)| (p.to_string_lossy().replace('\\', "/"), fmt))
         };
+        let expected_config_rel = expected_config_target.as_ref().map(|(rel, _)| rel.as_str());
         let expected_rel = if is_gateway_skill {
             None
         } else {
             kind.and_then(|k| adapter.target_path_for(Path::new(""), k, &effective_slug))
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
         };
+        let expected_config_keys: Vec<String> = if !extra_config_keys.is_empty() {
+            extra_config_keys.to_vec()
+        } else if let Some((rel, fmt)) = expected_config_target.as_ref() {
+            if is_gateway_skill {
+                expected_mcp_config_key_path(project.target_platform, *fmt, MCP_GATEWAY_SERVER_ID)
+                    .into_iter()
+                    .collect()
+            } else if kind == Some(ComponentKind::McpServer) {
+                expected_mcp_config_key_path(project.target_platform, *fmt, &effective_slug)
+                    .into_iter()
+                    .collect()
+            } else if kind == Some(ComponentKind::Hook) {
+                project
+                    .cached_lockfile
+                    .as_ref()
+                    .map(|lockfile| {
+                        lockfile
+                            .entries
+                            .values()
+                            .filter(|e| {
+                                e.component_id == effective_slug && e.source_id == source_id
+                            })
+                            .filter_map(|e| e.owned_config_keys.get(rel.as_str()))
+                            .flatten()
+                            .map(|k| k.key_path.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let match_config_key = |rel: &str, key_prefix: &str, raw: &str| {
+            if expected_config_keys.is_empty() {
+                return false;
+            }
+            if let Some(kp) = raw.strip_prefix(key_prefix) {
+                return expected_config_keys.iter().any(|ek| ek == kp);
+            }
+            if let Some((r, kp)) = decode_overlay_config_key(raw) {
+                return r == rel && expected_config_keys.iter().any(|ek| ek == kp);
+            }
+            false
+        };
 
         if let Some(multi) = &project.last_multi_report
-            && let Some(rel) = expected_rel.as_deref().or(expected_config_rel.as_deref())
+            && let Some(rel) = expected_rel.as_deref().or(expected_config_rel)
         {
             let is_config_patch = expected_rel.is_none() && expected_config_rel.is_some();
             let key_prefix = format!("{rel}#");
             let match_key = |path: &str| {
-                if is_gateway_skill {
-                    path.starts_with(key_prefix.as_str()) && path.contains(MCP_GATEWAY_SERVER_ID)
+                if is_config_patch {
+                    match_config_key(rel, key_prefix.as_str(), path)
                 } else {
-                    path == rel || (is_config_patch && path.starts_with(key_prefix.as_str()))
+                    path == rel
                 }
             };
             let mut saw_conflict = false;
@@ -146,15 +260,13 @@ impl Cockpit {
         {
             return ComponentSyncState::Conflict;
         }
-        if let Some(rel) = expected_config_rel.as_deref() {
+        if let Some(rel) = expected_config_rel {
             let key_prefix = format!("{rel}#");
-            if project.cached_disk_conflicts.iter().any(|c| {
-                if is_gateway_skill {
-                    c.starts_with(key_prefix.as_str()) && c.contains(MCP_GATEWAY_SERVER_ID)
-                } else {
-                    c == rel || c.starts_with(key_prefix.as_str())
-                }
-            }) {
+            if project
+                .cached_disk_conflicts
+                .iter()
+                .any(|c| match_config_key(rel, key_prefix.as_str(), c))
+            {
                 return ComponentSyncState::Conflict;
             }
         }
@@ -171,7 +283,7 @@ impl Cockpit {
                         if !matches_entry {
                             continue;
                         }
-                        if let Some(rel) = expected_config_rel.as_deref() {
+                        if let Some(rel) = expected_config_rel {
                             if let Some(keys) = entry.owned_config_keys.get(rel)
                                 && !keys.is_empty()
                             {
@@ -228,23 +340,21 @@ impl Cockpit {
                 {
                     return ComponentSyncState::Synced;
                 }
-                if let Some(rel) = expected_config_rel.as_deref() {
-                    let has_overlay_key =
-                        project.overlay_hashes.get(&target_key).is_some_and(|m| {
-                            m.keys().any(|raw| {
-                                if raw == rel && !is_gateway_skill {
-                                    return true;
-                                }
-                                decode_overlay_config_key(raw)
-                                    .or_else(|| raw.split_once('#'))
-                                    .is_some_and(|(r, kp)| {
-                                        r == rel
-                                            && (!is_gateway_skill
-                                                || kp.contains(MCP_GATEWAY_SERVER_ID))
+                if let Some(rel) = expected_config_rel {
+                    let key_prefix = format!("{rel}#");
+                    let has_overlay_keys = !expected_config_keys.is_empty()
+                        && project.overlay_hashes.get(&target_key).is_some_and(|m| {
+                            expected_config_keys.iter().all(|ek| {
+                                let encoded = encode_overlay_config_key(rel, ek);
+                                let legacy = format!("{key_prefix}{ek}");
+                                m.contains_key(&encoded)
+                                    || m.contains_key(&legacy)
+                                    || m.keys().any(|raw| {
+                                        decode_overlay_config_key(raw) == Some((rel, ek))
                                     })
                             })
                         });
-                    if has_overlay_key && project.sync_state_cache.present_disk_paths.contains(rel)
+                    if has_overlay_keys && project.sync_state_cache.present_disk_paths.contains(rel)
                     {
                         return ComponentSyncState::Synced;
                     }
@@ -300,7 +410,7 @@ impl Cockpit {
         let mut staged = 0usize;
         let mut conflicts = 0usize;
         let colliding = if self.namespace_colliding_slugs {
-            self.active_cross_source_collisions()
+            self.cross_source_collisions_for(project)
                 .into_iter()
                 .map(|c| (c.kind, c.slug))
                 .collect()
@@ -316,9 +426,14 @@ impl Cockpit {
             } else {
                 ("", id.as_str(), None)
             };
-            match self
-                .component_sync_state_with_collisions(project, source_id, comp_id, kind, &colliding)
-            {
+            match self.component_sync_state_with_collisions(
+                project,
+                source_id,
+                comp_id,
+                kind,
+                &colliding,
+                &[],
+            ) {
                 ComponentSyncState::Staged => staged += 1,
                 ComponentSyncState::Conflict => conflicts += 1,
                 ComponentSyncState::Synced | ComponentSyncState::NotSelected => {}
@@ -327,8 +442,8 @@ impl Cockpit {
         (staged, conflicts)
     }
 
-    /// Recomputes `preview_cache` and active project `sync_state_cache.component_sync_states`
-    /// so Iced's `view()` performs zero filesystem I/O.
+    /// Recomputes `preview_cache` and every project's `sync_state_cache.component_sync_states`
+    /// so Iced's `view()` performs zero filesystem I/O and non-active sidebar badges stay current.
     pub fn refresh_derived_caches(&mut self) {
         let member_folders = if let Some(project) = self.active_project() {
             let primary_path = config::expand_tilde(project.primary_folder.trim());
@@ -341,12 +456,11 @@ impl Cockpit {
         } else {
             Vec::new()
         };
-        let (graph_preview, budget, breakdown) = self.compute_preview();
+        let (_, budget, breakdown) = self.compute_preview();
         let gateway_savings = self.active_gateway_savings_preview();
         let inspected_component_deps = self.compute_inspected_component_deps();
 
         self.preview_cache = PreviewCache {
-            graph_preview,
             budget,
             breakdown,
             gateway_savings,
@@ -355,9 +469,10 @@ impl Cockpit {
             revision: self.preview_cache.revision.wrapping_add(1),
         };
 
-        if let Some(project_snapshot) = self.active_project().cloned() {
+        for idx in 0..self.projects.len() {
+            let project_snapshot = self.projects[idx].clone();
             let colliding = if self.namespace_colliding_slugs {
-                self.active_cross_source_collisions()
+                self.cross_source_collisions_for(&project_snapshot)
                     .into_iter()
                     .map(|c| (c.kind, c.slug))
                     .collect()
@@ -374,16 +489,24 @@ impl Cockpit {
                 } else {
                     ("", id.as_str(), None)
                 };
-                let state = self.component_sync_state_with_collisions(
+                let extra_keys = self.resolve_component_config_keys(
                     &project_snapshot,
                     source_id,
                     comp_id,
                     kind,
                     &colliding,
                 );
+                let state = self.component_sync_state_with_collisions(
+                    &project_snapshot,
+                    source_id,
+                    comp_id,
+                    kind,
+                    &colliding,
+                    &extra_keys,
+                );
                 states.insert(make_selection_key(source_id, comp_id), state);
             }
-            if let Some(p) = self.active_project_mut() {
+            if let Some(p) = self.projects.get_mut(idx) {
                 p.sync_state_cache.component_sync_states = states;
             }
         }

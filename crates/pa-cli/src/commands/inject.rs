@@ -11,8 +11,9 @@ use pa_adapters::{
 };
 use pa_core::{
     ComponentKind, DesiredInjection, InjectionMode, PlatformTarget,
-    apply_project_injection_with_patches, canonical_value_hash, decode_overlay_config_key,
-    encode_overlay_config_key, load_lockfile, save_lockfile, sha256_hex, sync_git_info_exclude,
+    apply_project_injection_with_patches, atomic_write_bytes, canonical_value_hash,
+    decode_overlay_config_key, encode_overlay_config_key, load_lockfile, resolve_git_common_dir,
+    save_lockfile, sha256_hex, sync_git_info_exclude,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -289,40 +290,6 @@ pub fn inject(
     })
 }
 
-fn resolve_git_common_dir(project: &Path) -> Option<PathBuf> {
-    let dot_git = project.join(".git");
-    if dot_git.is_dir() {
-        return Some(dot_git);
-    }
-    if dot_git.is_file() {
-        let raw = fs::read_to_string(&dot_git).ok()?;
-        let gitdir_raw = raw.lines().find_map(|line| {
-            line.trim()
-                .strip_prefix("gitdir:")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })?;
-        let gitdir = {
-            let p = PathBuf::from(gitdir_raw);
-            if p.is_absolute() { p } else { project.join(p) }
-        };
-        let common_dir = {
-            let commondir_file = gitdir.join("commondir");
-            if commondir_file.is_file() {
-                let common_raw = fs::read_to_string(&commondir_file).ok()?;
-                let p = PathBuf::from(common_raw.trim());
-                if p.is_absolute() { p } else { gitdir.join(p) }
-            } else {
-                gitdir
-            }
-        };
-        if common_dir.is_dir() {
-            return Some(common_dir);
-        }
-    }
-    None
-}
-
 fn has_git_info_dir(project: &Path) -> bool {
     resolve_git_common_dir(project).is_some()
 }
@@ -364,32 +331,8 @@ fn save_overlay_hashes(project: &Path, hashes: &BTreeMap<String, String>) -> Res
             }
         }
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| {
-            format!(
-                "failed creating overlay state dir {}: {err}",
-                parent.display()
-            )
-        })?;
-    }
     let body = serde_json::to_string_pretty(hashes)
         .map_err(|err| format!("failed serializing overlay state: {err}"))?;
-    let tmp_name = format!(
-        "{}.{}.tmp",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("plugin-agent-overlay.json"),
-        std::process::id()
-    );
-    let tmp_path = path.with_file_name(tmp_name);
-    fs::write(&tmp_path, body).map_err(|err| {
-        format!(
-            "failed writing temp overlay state {}: {err}",
-            tmp_path.display()
-        )
-    })?;
-    fs::rename(&tmp_path, &path).map_err(|err| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("failed replacing overlay state {}: {err}", path.display())
-    })
+    atomic_write_bytes(&path, body.as_bytes())
+        .map_err(|err| format!("failed replacing overlay state {}: {err}", path.display()))
 }

@@ -61,10 +61,7 @@ fn open_containing_folder_button<'a>(dir: std::path::PathBuf) -> Element<'a, Mes
     .into()
 }
 
-pub(super) fn right_sidebar_pane<'a>(
-    app: &'a Cockpit,
-    preview: Option<pa_core::GraphPreview>,
-) -> Element<'a, Message> {
+pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
     let pane_w = if app.right_sidebar_expanded {
         (app.viewport_size.0 * 0.40).clamp(360.0, 540.0)
     } else {
@@ -116,7 +113,7 @@ pub(super) fn right_sidebar_pane<'a>(
         None => right_sidebar_home(app),
         Some(InspectedTarget::Catalog(id)) => {
             if let Some((_, _, idx, comp)) = app.resolve_component(id) {
-                catalog_inspector_panel(app, comp, idx.commit_sha.as_deref(), preview)
+                catalog_inspector_panel(app, comp, idx.commit_sha.as_deref())
             } else {
                 right_sidebar_missing("Component not found in active catalog sources.")
             }
@@ -547,7 +544,6 @@ pub(super) fn catalog_inspector_panel<'a>(
     app: &'a Cockpit,
     comp: &'a DiscoveredComponent,
     source_sha: Option<&'a str>,
-    preview: Option<pa_core::GraphPreview>,
 ) -> Element<'a, Message> {
     let comp_key = make_selection_key(&comp.source_id, &comp.id);
     let active_project = app.active_project();
@@ -564,7 +560,6 @@ pub(super) fn catalog_inspector_panel<'a>(
         RiskTier::Tier2Runtime => ("Tier 2 · Runtime", theme::PILL_DANGER),
     };
     let deps_count = app.preview_cache.inspected_component_deps;
-    let _ = preview;
     let sha_short = source_sha
         .map(|s| pa_core::truncate_prefix(s, 7))
         .unwrap_or("unversioned");

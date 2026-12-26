@@ -33,8 +33,8 @@ pub use platform::{
     GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID,
     OpenCodeAdapter, PlatformAdapter, PlatformSpec, SupportLevel, adapter_for,
     build_mcp_gateway_config_patch, collect_component_config_patch,
-    collect_component_emitted_files, combine_hook_patches, estimate_gateway_savings, platform_spec,
-    sanitize_component_slug,
+    collect_component_emitted_files, combine_hook_patches, estimate_gateway_savings,
+    expected_mcp_config_key_path, platform_spec, sanitize_component_slug,
 };
 pub use scanner::scan_project_inventory;
 pub use sniffer::{PluginFormat, SniffedPlugin, sniff_plugin_dir};

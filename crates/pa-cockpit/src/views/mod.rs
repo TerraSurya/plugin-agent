@@ -35,7 +35,6 @@ pub(crate) use modals::matching_settings_sections;
 const CONTENT_MAX_W: f32 = 820.0;
 
 pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
-    let preview = app.preview_cache.graph_preview.clone();
     let budget = app.preview_cache.budget.clone();
     let breakdown = app.preview_cache.breakdown.clone();
 
@@ -153,7 +152,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
     shell = shell.push(main_canvas);
 
     if app.right_sidebar_open {
-        shell = shell.push(right_sidebar_pane(app, preview));
+        shell = shell.push(right_sidebar_pane(app));
     }
 
     let base = container(shell)

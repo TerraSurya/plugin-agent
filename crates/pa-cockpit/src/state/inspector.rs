@@ -501,28 +501,7 @@ impl Cockpit {
             }
         }
 
-        #[cfg(unix)]
-        let orig_perms = fs::metadata(&path).ok().map(|m| m.permissions());
-
-        let tmp_name = format!(
-            "{}.{}.tmp",
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| String::from("cockpit-edit")),
-            std::process::id()
-        );
-        let tmp_path = path.with_file_name(tmp_name);
-        if let Err(err) = fs::write(&tmp_path, text.as_bytes()) {
-            let _ = fs::remove_file(&tmp_path);
-            self.set_status(format!("Failed writing temp file: {err}"), true);
-            return false;
-        }
-        #[cfg(unix)]
-        if let Some(perms) = orig_perms {
-            let _ = fs::set_permissions(&tmp_path, perms);
-        }
-        if let Err(err) = fs::rename(&tmp_path, &path) {
-            let _ = fs::remove_file(&tmp_path);
+        if let Err(err) = pa_core::atomic_write_bytes(&path, text.as_bytes()) {
             self.set_status(format!("Failed saving file atomically: {err}"), true);
             return false;
         }
