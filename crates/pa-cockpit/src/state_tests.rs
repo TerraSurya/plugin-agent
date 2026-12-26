@@ -1757,3 +1757,45 @@ fn moved_selection_blocks_preview_and_apply_until_explicitly_replaced() {
     assert!(!project.join(".agents/skills/moved/SKILL.md").exists());
     assert!(project.join(".agents/skills/keep/SKILL.md").exists());
 }
+
+#[test]
+fn manage_scopes_preserve_project_settings_until_review_and_guard_missing_selections() {
+    use crate::state::{ProjectEntry, install::Action};
+
+    let cfg = TempConfigGuard::new("plugin-scopes");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let root = cfg.path.parent().unwrap().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    app.projects.push(ProjectEntry::new(
+        "workspace",
+        root.to_string_lossy(),
+        false,
+    ));
+    let _ = app.update(Message::OpenInstallPreview);
+    let _ = app.update(Message::ReviewProjectScope);
+    assert_eq!(app.view, MainView::InstallPreview);
+    let _ = app.update(Message::Install(Action::Scope(Some(
+        InjectionMode::LocalOverlay,
+    ))));
+    let _ = app.update(Message::Install(Action::Host(PlatformTarget::ClaudeCode)));
+    assert!(!app.install.ready());
+    assert_eq!(app.projects[0].injection_mode, InjectionMode::TeamCommitted);
+    let _ = app.update(Message::ReviewProjectScope);
+    assert_eq!(app.view, MainView::DiffAndSync);
+    assert_eq!(app.projects[0].injection_mode, InjectionMode::LocalOverlay);
+    assert_eq!(app.projects[0].target_platform, PlatformTarget::ClaudeCode);
+    app.projects[0].selected_ids.insert("missing::skill".into());
+    let _ = app.update(Message::OpenInstallPreview);
+    let _ = app.update(Message::Install(Action::Scope(Some(
+        InjectionMode::TeamCommitted,
+    ))));
+    let _ = app.update(Message::Install(Action::Host(PlatformTarget::Codex)));
+    let _ = app.update(Message::ReviewProjectScope);
+    assert_eq!(app.view, MainView::DiffAndSync);
+    assert_eq!(app.projects[0].injection_mode, InjectionMode::LocalOverlay);
+    assert_eq!(app.projects[0].target_platform, PlatformTarget::ClaudeCode);
+    assert!(app.projects[0].last_report.is_none());
+    app.run_injection(false);
+    assert!(app.projects[0].last_multi_report.is_none());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}

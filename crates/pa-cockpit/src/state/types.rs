@@ -240,6 +240,7 @@ pub enum Message {
     OpenPluginsCatalog,
     OpenPluginsInstalled,
     OpenInstallPreview,
+    ReviewProjectScope,
     Install(super::install::Action),
     OpenDiffView,
     NavigateBack,

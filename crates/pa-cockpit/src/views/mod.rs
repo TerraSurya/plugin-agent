@@ -56,7 +56,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
     let inner_main: Element<'_, Message> = match app.view {
         MainView::PluginsCatalog => plugins_catalog_view(app),
         MainView::PluginsInstalled => plugins_installed_view(app),
-        MainView::InstallPreview => install::view(&app.install),
+        MainView::InstallPreview => install::view(app),
         MainView::ProjectOverview => project_workspace_view(app, budget, breakdown),
         MainView::ProjectInjected => project_injected_view(app, budget),
         MainView::DiffAndSync => diff_sync_view(app, budget),

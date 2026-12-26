@@ -9,11 +9,11 @@ Use the active guides for current workflows. The historical notes at the end of 
 | [Rust plugin authoring](../README.md) | Author standalone plugins, configure MCP, build packages and run native checks with `pa`. |
 | [Plugin placement](plugin-placement.md) | Choose the owning repository for new, imported and private plugins. |
 | [Application catalog](application-catalog.md) | Build applications separately, register both sources and roll back a migration. |
-| [Native plugin inventory](plugin-inventory.md) | Inspect registrations and preview global installs in the Linux CLI and Cockpit. Apply reviewed plans, manage user registrations and recover interrupted changes in the CLI. |
+| [Native plugin inventory](plugin-inventory.md) | Inspect registrations, apply reviewed plans and recover interrupted changes in the Linux CLI and Cockpit. |
 | [Plugin DevKit](plugin-devkit.md) | Follow a standalone walkthrough, run examples, validate plugins in strict mode and sync with Cockpit. |
 | [Platform registry](../spec/platforms/README.md) | Inspect embedded profiles, manifest versions and validation rules. |
 | [Language profiles and tracks](../spec/languages/README.md) | Choose a starter mode, query the registry, review changes and preview rollbacks. |
-| [Cockpit guide](cockpit-guide.md) | Follow the five-step `pa-cockpit` workflow, choose between `Team-Committed` and `Local Overlay`, and interpret `Staged`, `Synced` and `Conflict` badges. The guide also covers context cost, risk tiers, shortcuts and troubleshooting. |
+| [Cockpit guide](cockpit-guide.md) | Manage global plugins, choose project or local overlay sync, and interpret `Staged`, `Synced` and `Conflict` badges. The guide also covers context cost, risk tiers, shortcuts and troubleshooting. |
 | [Design files](design/) | Use `plugin-agent.figcraft` as the canonical FigCraft file. See `design/README.md` for the exported `tokens.json` and `figcraft.connect.json` files. |
 | [Releases](releases.md) | Verify CI artifacts, prepare GitHub releases and roll back an installation. |
 | [Token optimizer](token-optimizer.md) | Learn how the deterministic pipeline handles dependency graph retrieval (`pa retrieve`), routing and the local MCP gateway. The guide also describes planned compression. |

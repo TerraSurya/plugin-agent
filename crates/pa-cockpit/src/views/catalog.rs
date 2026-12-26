@@ -146,7 +146,7 @@ pub(super) fn plugins_header<'a>(active: MainView) -> Element<'a, Message> {
                 Message::OpenPluginsInstalled,
             ),
             (
-                "Global preview".into(),
+                "Manage".into(),
                 active == MainView::InstallPreview,
                 Message::OpenInstallPreview
             ),

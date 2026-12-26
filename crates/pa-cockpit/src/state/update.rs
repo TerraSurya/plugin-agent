@@ -29,6 +29,26 @@ impl Cockpit {
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenInstallPreview => self.navigate_to(MainView::InstallPreview),
             Message::Install(action) => return self.install.update(action),
+            Message::ReviewProjectScope => {
+                if self.view != MainView::InstallPreview || self.install.busy {
+                    return Task::none();
+                }
+                let (Some(mode), Some(project)) = (self.install.mode, self.active_project()) else {
+                    return Task::none();
+                };
+                if self.missing_selection(project).is_none() {
+                    let target = self.install.target;
+                    if let Some(project) = self.active_project_mut() {
+                        project.target_platform = target;
+                        project.injection_mode = mode;
+                        project.refresh_disk_sync_cache();
+                    }
+                    self.invalidate_active_reports();
+                    self.refresh_active_project_inventory();
+                    self.persist();
+                }
+                return self.update(Message::OpenDiffView);
+            }
             Message::OpenDiffView => {
                 if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
                     self.overlay = OverlayModal::None;
