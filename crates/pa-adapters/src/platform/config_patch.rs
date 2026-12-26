@@ -8,7 +8,7 @@ use pa_core::{
 
 use crate::source::{AdapterError, AdapterResult, DiscoveredComponent};
 
-use super::targets::platform_spec;
+use super::targets::{McpEntryTemplate, platform_spec};
 use super::{PlatformAdapter, sanitize_component_slug, to_posix_path};
 
 /// Builds a canonical standard MCP stdio configuration JSON value.
@@ -71,7 +71,7 @@ pub(crate) fn translate_mcp_server_for_target(
         .as_object()
         .ok_or_else(|| invalid("MCP server must be an object"))?;
 
-    if target == PlatformTarget::OpenCode {
+    if platform_spec(target).mcp_entry_template == McpEntryTemplate::OpenCodeV2 {
         // Accept v1 sources, but never silently reactivate a disabled server.
         let disabled = match (obj.get("disabled"), obj.get("enabled")) {
             (None, None) => false,

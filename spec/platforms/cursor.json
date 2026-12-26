@@ -1,0 +1,67 @@
+{
+  "$schema": "./schema.json",
+  "id": "cursor",
+  "label": "Cursor",
+  "target": {
+    "id": "cursor",
+    "variant": "Cursor",
+    "order": 4
+  },
+  "package": {
+    "order": 5,
+    "label": "Cursor",
+    "skills_dir": ".cursor/skills",
+    "manifest": ".cursor-plugin/plugin.json",
+    "mcp": ".cursor/mcp.json",
+    "format": "cursor",
+    "installation": "Install the generated directory as a Cursor plugin or copy .cursor/ rules, skills, and mcp.json."
+  },
+  "skills_dir": ".cursor/skills",
+  "extra_scan_skill_dirs": [],
+  "rules_dir": ".cursor/rules",
+  "rule_ext": ".mdc",
+  "extra_scan_rule_dirs": [],
+  "agents_dir": null,
+  "commands_dir": null,
+  "hooks_scan_dirs": [],
+  "mcp_config_paths": [
+    ".cursor/mcp.json"
+  ],
+  "default_mcp_config": ".cursor/mcp.json",
+  "mcp_config_format": "json",
+  "hook_config_paths": [],
+  "default_hook_config": null,
+  "mcp_container_key": "mcpServers",
+  "mcp_entry_template": "standard",
+  "hooks_strategy": "unsupported",
+  "agent_plugins_schema_version": "1.0.0",
+  "agent_plugins": {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "mcp_schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+  },
+  "capability_matrix": {
+    "skill": {
+      "level": "full"
+    },
+    "rule": {
+      "level": "full"
+    },
+    "agent": {
+      "level": "incompatible",
+      "reason": "Custom agent files are not supported on Cursor."
+    },
+    "command": {
+      "level": "incompatible",
+      "reason": "Standalone command files are not supported on Cursor."
+    },
+    "hook": {
+      "level": "incompatible",
+      "reason": "Hooks are not supported on Cursor."
+    },
+    "mcp-server": {
+      "level": "partial",
+      "degradation": "key-merged into .cursor/mcp.json",
+      "warning": "Cursor MCP servers are merged under /mcpServers/<id> in .cursor/mcp.json; existing user keys are preserved."
+    }
+  }
+}

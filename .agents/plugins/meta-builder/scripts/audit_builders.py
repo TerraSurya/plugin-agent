@@ -29,52 +29,39 @@ PLUGIN_MANIFEST_MARKERS = (
     "package.json",
 )
 
-PLATFORM_SPECS: dict[str, dict[str, str]] = {
-    "antigravity": {
-        "workspace": "antigravity",
-        "builder_dir": "antigravity/.agents/plugins/agy-builder",
-        "templates_dir": "antigravity/.agents/plugins/agy-builder/templates",
-        "references_dir": "antigravity/.agents/plugins/agy-builder/references",
-        "schemas_dir": "antigravity/.agents/plugins/agy-builder/schemas",
-        "validator": "antigravity/.agents/plugins/agy-builder/scripts/validate_plugin.py",
-        "validate_target": "antigravity/.agents/plugins/agy-builder",
-        "tests_dir": "antigravity/tests",
-        "default_output_dir": "antigravity/<plugin-name>",
-    },
-    "codex": {
-        "workspace": "codex",
-        "builder_dir": "codex/.agents/plugins/codex-plugin-builder",
-        "templates_dir": "codex/.agents/plugins/codex-plugin-builder/templates",
-        "references_dir": "codex/.agents/plugins/codex-plugin-builder/references",
-        "schemas_dir": "codex/.agents/plugins/codex-plugin-builder/schemas",
-        "validator": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py",
-        "validate_target": "codex/.agents/plugins/codex-plugin-builder",
-        "tests_dir": "codex/tests",
-        "default_output_dir": "codex/<plugin-name>",
-    },
-    "opencode": {
-        "workspace": "opencode",
-        "builder_dir": "opencode/.opencode/plugins/opencode-plugin-builder",
-        "templates_dir": "opencode/.opencode/builder/knowledge/templates",
-        "references_dir": "opencode/.opencode/builder/knowledge/references",
-        "schemas_dir": "opencode/.opencode/builder/knowledge/schemas",
-        "validator": "opencode/.opencode/builder/scripts/validate_plugin.py",
-        "validate_target": "opencode",
-        "tests_dir": "opencode/tests",
-        "default_output_dir": "opencode/<plugin-name>",
-    },
-    "claude-code": {
-        "workspace": "claude-code",
-        "builder_dir": "claude-code/.claude/builders/claude-plugin-builder",
-        "templates_dir": "claude-code/.claude/builders/claude-plugin-builder/templates",
-        "references_dir": "claude-code/.claude/builders/claude-plugin-builder/references",
-        "schemas_dir": "claude-code/.claude/builders/claude-plugin-builder/schemas",
-        "validator": "claude-code/.claude/builders/claude-plugin-builder/scripts/validate_plugin.py",
-        "validate_target": "claude-code/.claude/builders/claude-plugin-builder",
-        "tests_dir": "claude-code/tests",
-        "default_output_dir": "claude-code/<plugin-name>",
-    },
-}
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+from plugin_builder import PLATFORM_SPECS as PROFILES
+
+
+def native_builders() -> dict[str, dict[str, str]]:
+    """Resolve the audit workspaces from the native validator locations."""
+    result = {}
+    for profile in PROFILES.values():
+        if not profile["target"] or "native_validator" not in profile:
+            continue
+        workspace = profile["target"]["id"]
+        validator = Path(profile["native_validator"])
+        builder = knowledge = validator.parents[1]
+        validate_target = str(builder)
+        if workspace == "opencode":
+            knowledge = builder / "knowledge"
+            builder = builder.parent / "plugins/opencode-plugin-builder"
+            validate_target = workspace
+        result[workspace] = {
+            "workspace": workspace,
+            "builder_dir": str(builder),
+            "templates_dir": str(knowledge / "templates"),
+            "references_dir": str(knowledge / "references"),
+            "schemas_dir": str(knowledge / "schemas"),
+            "validator": str(validator),
+            "validate_target": validate_target,
+            "tests_dir": f"{workspace}/tests",
+            "default_output_dir": f"{workspace}/<plugin-name>",
+        }
+    return result
+
+
+PLATFORM_SPECS = native_builders()
 
 
 def list_platform_builders() -> list[dict[str, Any]]:
@@ -101,7 +88,7 @@ def list_platform_builders() -> list[dict[str, Any]]:
                     continue
                 if any((entry / marker).is_file() for marker in PLUGIN_MANIFEST_MARKERS):
                     app_plugins.append(entry.name)
-        profiles = {"codex-local", "chatgpt-web"} if platform == "codex" else {platform}
+        profiles = {key for key, spec in PROFILES.items() if spec.get("native_validator") == cfg["validator"]}
         canonical_plugins = [
             {"name": plugin["name"], "targets": sorted(profiles & plugin["targets"].keys())}
             for plugin in canonical

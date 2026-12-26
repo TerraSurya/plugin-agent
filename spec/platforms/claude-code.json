@@ -1,0 +1,73 @@
+{
+  "$schema": "./schema.json",
+  "id": "claude-code",
+  "label": "Claude Code",
+  "target": {
+    "id": "claude-code",
+    "variant": "ClaudeCode",
+    "order": 1
+  },
+  "package": {
+    "order": 4,
+    "label": "Claude Code",
+    "skills_dir": "skills",
+    "manifest": ".claude-plugin/plugin.json",
+    "mcp": ".mcp.json",
+    "format": "claude-code",
+    "installation": "Load the generated directory with claude --plugin-dir."
+  },
+  "skills_dir": ".claude/skills",
+  "extra_scan_skill_dirs": [],
+  "rules_dir": ".claude/rules",
+  "rule_ext": ".md",
+  "extra_scan_rule_dirs": [],
+  "agents_dir": ".claude/agents",
+  "commands_dir": ".claude/commands",
+  "hooks_scan_dirs": [
+    ".claude/hooks"
+  ],
+  "mcp_config_paths": [
+    ".mcp.json",
+    ".claude/.mcp.json"
+  ],
+  "default_mcp_config": ".mcp.json",
+  "mcp_config_format": "json",
+  "hook_config_paths": [
+    ".claude/settings.json",
+    ".claude/settings.local.json"
+  ],
+  "default_hook_config": ".claude/settings.json",
+  "mcp_container_key": "mcpServers",
+  "mcp_entry_template": "standard",
+  "hooks_strategy": "merge-settings",
+  "agent_plugins_schema_version": "1.0.0",
+  "agent_plugins": {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "mcp_schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+  },
+  "capability_matrix": {
+    "skill": {
+      "level": "full"
+    },
+    "rule": {
+      "level": "full"
+    },
+    "agent": {
+      "level": "full"
+    },
+    "command": {
+      "level": "full"
+    },
+    "hook": {
+      "level": "partial",
+      "degradation": "key-merged into .claude/settings.json",
+      "warning": "Claude Code hooks are merged under /hooks/<event> in .claude/settings.json; existing user hooks are preserved."
+    },
+    "mcp-server": {
+      "level": "partial",
+      "degradation": "key-merged into .mcp.json",
+      "warning": "Claude Code MCP servers are merged under /mcpServers/<id> in .mcp.json; existing user keys are preserved."
+    }
+  },
+  "native_validator": "claude-code/.claude/builders/claude-plugin-builder/scripts/validate_plugin.py"
+}

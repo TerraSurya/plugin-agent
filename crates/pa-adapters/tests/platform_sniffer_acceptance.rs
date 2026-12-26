@@ -61,7 +61,10 @@ fn dummy_component(id: &str, kind: ComponentKind, rel_path: &str) -> DiscoveredC
 
 #[test]
 fn cursor_adapter_and_five_platform_capability_matrix() {
-    assert_eq!(PlatformTarget::ALL.len(), 5);
+    assert_eq!(
+        PlatformTarget::ALL.len(),
+        pa_adapters::ALL_PLATFORM_SPECS.len()
+    );
     assert!("cursor".parse::<PlatformTarget>() == Ok(PlatformTarget::Cursor));
 
     let root = Path::new("/proj");

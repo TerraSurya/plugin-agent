@@ -31,8 +31,8 @@ pub use manifest::{
 pub use platform::{
     ALL_PLATFORM_SPECS, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter,
     GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID,
-    OpenCodeAdapter, PlatformAdapter, PlatformSpec, SupportLevel, adapter_for,
-    build_mcp_gateway_config_patch, collect_component_config_patch,
+    McpEntryTemplate, OpenCodeAdapter, PACKAGE_SPECS_JSON, PlatformAdapter, PlatformSpec,
+    SupportLevel, adapter_for, build_mcp_gateway_config_patch, collect_component_config_patch,
     collect_component_emitted_files, combine_hook_patches, estimate_gateway_savings,
     expected_mcp_config_key_path, platform_spec, sanitize_component_slug,
 };

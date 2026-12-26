@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plugin Agent platform profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema", "id", "label", "target", "package", "skills_dir", "extra_scan_skill_dirs",
+    "rules_dir", "rule_ext", "extra_scan_rule_dirs", "agents_dir", "commands_dir",
+    "hooks_scan_dirs", "mcp_config_paths", "default_mcp_config", "mcp_config_format",
+    "mcp_container_key", "mcp_entry_template", "hook_config_paths", "default_hook_config",
+    "hooks_strategy", "agent_plugins_schema_version", "agent_plugins", "capability_matrix"
+  ],
+  "properties": {
+    "$schema": { "const": "./schema.json" },
+    "id": { "$ref": "#/$defs/id" },
+    "label": { "$ref": "#/$defs/text" },
+    "target": {
+      "description": "Local sync identity. Package-only surfaces have no local target.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "variant", "order"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "variant": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+        "order": { "$ref": "#/$defs/order" }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order", "label", "skills_dir", "manifest", "mcp", "format", "installation"],
+      "properties": {
+        "order": { "$ref": "#/$defs/order" },
+        "label": { "$ref": "#/$defs/text" },
+        "skills_dir": { "$ref": "#/$defs/path" },
+        "manifest": { "$ref": "#/$defs/path" },
+        "mcp": { "$ref": "#/$defs/path" },
+        "format": { "enum": ["agent-plugins", "antigravity", "claude-code", "cursor", "opencode"] },
+        "installation": { "$ref": "#/$defs/text" }
+      }
+    },
+    "skills_dir": { "$ref": "#/$defs/path" },
+    "extra_scan_skill_dirs": { "$ref": "#/$defs/paths" },
+    "rules_dir": { "$ref": "#/$defs/optionalPath" },
+    "rule_ext": { "type": "string", "pattern": "^[.][a-z0-9]+$" },
+    "extra_scan_rule_dirs": { "$ref": "#/$defs/paths" },
+    "agents_dir": { "$ref": "#/$defs/optionalPath" },
+    "commands_dir": { "$ref": "#/$defs/optionalPath" },
+    "hooks_scan_dirs": { "$ref": "#/$defs/paths" },
+    "mcp_config_paths": { "$ref": "#/$defs/paths", "minItems": 1 },
+    "default_mcp_config": { "$ref": "#/$defs/path" },
+    "mcp_config_format": { "enum": ["json", "toml"] },
+    "mcp_container_key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*$" },
+    "mcp_entry_template": { "enum": ["standard", "opencode-v2", "remote-only"] },
+    "hook_config_paths": { "$ref": "#/$defs/paths" },
+    "default_hook_config": { "$ref": "#/$defs/optionalPath" },
+    "hooks_strategy": { "enum": ["unsupported", "merge-settings", "scan-plugins"] },
+    "agent_plugins_schema_version": { "enum": ["1.0.0", "1.1.0"] },
+    "agent_plugins": { "type": "object" },
+    "native_validator": { "$ref": "#/$defs/path" },
+    "capability_matrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "rule", "agent", "command", "hook", "mcp-server"],
+      "properties": {
+        "skill": { "$ref": "#/$defs/full" },
+        "rule": { "$ref": "#/$defs/file" },
+        "agent": { "$ref": "#/$defs/file" },
+        "command": { "$ref": "#/$defs/file" },
+        "hook": { "oneOf": [{ "$ref": "#/$defs/partial" }, { "$ref": "#/$defs/incompatible" }] },
+        "mcp-server": { "$ref": "#/$defs/partial" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "package": { "properties": { "format": { "const": "opencode" } } } } },
+      "then": {
+        "properties": {
+          "mcp_entry_template": { "const": "opencode-v2" },
+          "mcp_config_format": { "const": "json" },
+          "mcp_container_key": { "const": "mcp/servers" }
+        }
+      },
+      "else": { "properties": { "mcp_entry_template": { "enum": ["standard", "remote-only"] } } }
+    },
+    {
+      "if": { "properties": { "target": { "type": "null" } } },
+      "then": { "properties": { "mcp_entry_template": { "const": "remote-only" } } },
+      "else": { "properties": { "mcp_entry_template": { "enum": ["standard", "opencode-v2"] } } }
+    }
+  ],
+  "if": { "properties": { "agent_plugins_schema_version": { "const": "1.0.0" } } },
+  "then": {
+    "properties": {
+      "agent_plugins": {
+        "const": {
+          "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+          "mcp_schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "agent_plugins": {
+        "const": {
+          "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          "mcp_schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+          "hooks_schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "[^\\s]" },
+    "order": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "path": { "type": "string", "pattern": "^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*(/[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*$" },
+    "optionalPath": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/path" }] },
+    "paths": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
+    "full": { "const": { "level": "full" } },
+    "file": { "oneOf": [{ "$ref": "#/$defs/full" }, { "$ref": "#/$defs/incompatible" }] },
+    "partial": {
+      "type": "object", "additionalProperties": false,
+      "required": ["level", "degradation", "warning"],
+      "properties": {
+        "level": { "const": "partial" },
+        "degradation": { "$ref": "#/$defs/text" },
+        "warning": { "$ref": "#/$defs/text" }
+      }
+    },
+    "incompatible": {
+      "type": "object", "additionalProperties": false,
+      "required": ["level", "reason"],
+      "properties": {
+        "level": { "const": "incompatible" },
+        "reason": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

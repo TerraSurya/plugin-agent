@@ -1,0 +1,65 @@
+{
+  "$schema": "./schema.json",
+  "id": "chatgpt-web",
+  "label": "ChatGPT Web",
+  "target": null,
+  "package": {
+    "order": 2,
+    "label": "ChatGPT/Codex",
+    "skills_dir": "skills",
+    "manifest": "plugin.json",
+    "mcp": "mcp.json",
+    "format": "agent-plugins",
+    "installation": "Use the generated Agent Plugin package on a supported ChatGPT surface."
+  },
+  "skills_dir": "skills",
+  "extra_scan_skill_dirs": [],
+  "rules_dir": null,
+  "rule_ext": ".md",
+  "extra_scan_rule_dirs": [],
+  "agents_dir": null,
+  "commands_dir": null,
+  "hooks_scan_dirs": [],
+  "mcp_config_paths": [
+    "mcp.json"
+  ],
+  "default_mcp_config": "mcp.json",
+  "mcp_config_format": "json",
+  "mcp_container_key": "mcpServers",
+  "hook_config_paths": [],
+  "default_hook_config": null,
+  "mcp_entry_template": "remote-only",
+  "hooks_strategy": "unsupported",
+  "agent_plugins_schema_version": "1.0.0",
+  "agent_plugins": {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "mcp_schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+  },
+  "capability_matrix": {
+    "skill": {
+      "level": "full"
+    },
+    "rule": {
+      "level": "incompatible",
+      "reason": "ChatGPT Web does not install local project files."
+    },
+    "agent": {
+      "level": "incompatible",
+      "reason": "ChatGPT Web does not install local project files."
+    },
+    "command": {
+      "level": "incompatible",
+      "reason": "ChatGPT Web does not install local project files."
+    },
+    "hook": {
+      "level": "incompatible",
+      "reason": "ChatGPT Web does not install local project files."
+    },
+    "mcp-server": {
+      "level": "partial",
+      "degradation": "remote MCP only",
+      "warning": "ChatGPT Web requires a remote HTTPS MCP server."
+    }
+  },
+  "native_validator": "codex/.agents/plugins/codex-plugin-builder/scripts/validate_plugin.py"
+}

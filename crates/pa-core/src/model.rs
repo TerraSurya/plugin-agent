@@ -5,46 +5,28 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// Supported AI coding platforms targeted by Plugin Agent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PlatformTarget {
-    Antigravity,
-    ClaudeCode,
-    Codex,
-    OpenCode,
-    Cursor,
+macro_rules! declare_targets {
+    ($(($variant:ident, $id:literal, $label:literal),)+) => {
+        /// Local sync targets. Keep serde's existing kebab-case spelling for saved projects.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum PlatformTarget { $($variant,)+ }
+
+        impl PlatformTarget {
+            pub const ALL: [Self; [$(Self::$variant,)+].len()] = [$(Self::$variant,)+];
+
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $id,)+ }
+            }
+
+            pub const fn label(self) -> &'static str {
+                match self { $(Self::$variant => $label,)+ }
+            }
+        }
+    };
 }
 
-impl PlatformTarget {
-    pub const ALL: [Self; 5] = [
-        Self::Antigravity,
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::OpenCode,
-        Self::Cursor,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Antigravity => "antigravity",
-            Self::ClaudeCode => "claude-code",
-            Self::Codex => "codex",
-            Self::OpenCode => "opencode",
-            Self::Cursor => "cursor",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Antigravity => "Antigravity",
-            Self::ClaudeCode => "Claude Code",
-            Self::Codex => "Codex",
-            Self::OpenCode => "OpenCode",
-            Self::Cursor => "Cursor",
-        }
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/targets.rs"));
 
 impl fmt::Display for PlatformTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -56,14 +38,11 @@ impl FromStr for PlatformTarget {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "antigravity" => Ok(Self::Antigravity),
-            "claude-code" => Ok(Self::ClaudeCode),
-            "codex" => Ok(Self::Codex),
-            "opencode" => Ok(Self::OpenCode),
-            "cursor" => Ok(Self::Cursor),
-            other => Err(format!("unknown platform target `{other}`")),
-        }
+        let id = s.trim().to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|t| t.as_str() == id)
+            .ok_or_else(|| format!("unknown platform target `{id}`"))
     }
 }
 
