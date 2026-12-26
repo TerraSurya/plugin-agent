@@ -87,6 +87,9 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+TOOLS_BY_NAME: dict[str, dict[str, Any]] = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+
+
 def _resolve_topic(topic: str) -> Path:
     mapping = {
         "agent-plugins-spec": REFERENCES_DIR / "agent-plugins-spec.md",
@@ -104,12 +107,22 @@ def _resolve_topic(topic: str) -> Path:
     return mapping[topic]
 
 
+def _is_safe_file(path: Path, base_dir: Path) -> bool:
+    return (
+        not path.is_symlink()
+        and path.is_file()
+        and path.resolve().is_relative_to(base_dir.resolve())
+    )
+
+
 def _list_resources() -> list[dict[str, str]]:
     res: list[dict[str, str]] = []
     for path in sorted(REFERENCES_DIR.glob("*.md")):
-        res.append({"uri": f"codex-builder://specs/{path.stem}", "name": path.name, "mimeType": "text/markdown"})
+        if _is_safe_file(path, REFERENCES_DIR):
+            res.append({"uri": f"codex-builder://specs/{path.stem}", "name": path.name, "mimeType": "text/markdown"})
     for path in sorted(SCHEMAS_DIR.glob("*.json")):
-        res.append({"uri": f"codex-builder://schemas/{path.name}", "name": path.name, "mimeType": "application/schema+json"})
+        if _is_safe_file(path, SCHEMAS_DIR):
+            res.append({"uri": f"codex-builder://schemas/{path.name}", "name": path.name, "mimeType": "application/schema+json"})
     return res
 
 
@@ -118,10 +131,36 @@ def _read_resource(uri: str) -> dict[str, Any]:
         if resource["uri"] == uri:
             directory = REFERENCES_DIR if resource["mimeType"] == "text/markdown" else SCHEMAS_DIR
             target = directory / resource["name"]
-            return {"contents": [{
-                "uri": uri, "mimeType": resource["mimeType"], "text": target.read_text(encoding="utf-8"),
-            }]}
+            if _is_safe_file(target, directory):
+                return {"contents": [{
+                    "uri": uri, "mimeType": resource["mimeType"], "text": target.read_text(encoding="utf-8"),
+                }]}
     raise ValueError(f"Resource not found: {uri}")
+
+
+def _validate_arguments(tool_name: str, args: dict[str, Any]) -> None:
+    schema = TOOLS_BY_NAME.get(tool_name)
+    if schema is None:
+        raise ValueError(f"Unknown tool: {tool_name}")
+    props = schema.get("properties", {})
+    for req_key in schema.get("required", ()):
+        if req_key not in args:
+            raise ValueError(f"Missing required argument '{req_key}' for {tool_name}.")
+    if schema.get("additionalProperties") is False:
+        unknown = sorted(set(args.keys()) - set(props.keys()))
+        if unknown:
+            raise ValueError(f"Unexpected argument(s) for {tool_name}: {', '.join(unknown)}.")
+    for key, value in args.items():
+        spec = props.get(key)
+        if not isinstance(spec, dict):
+            continue
+        expected = spec.get("type")
+        if expected == "string" and not isinstance(value, str):
+            raise ValueError(f"Argument '{key}' for {tool_name} must be a string.")
+        if expected == "boolean" and not isinstance(value, bool):
+            raise ValueError(f"Argument '{key}' for {tool_name} must be a boolean.")
+        if "enum" in spec and value not in spec["enum"]:
+            raise ValueError(f"Invalid value '{value}' for argument '{key}' in {tool_name}.")
 
 
 def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -159,49 +198,90 @@ def _send(msg: dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
+def _is_valid_req_id(value: Any) -> bool:
+    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _handle_line(raw: str) -> dict[str, Any] | None:
+    try:
+        req = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}
+
+    if not isinstance(req, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    has_id = "id" in req
+    req_id = req.get("id")
+    if has_id and not _is_valid_req_id(req_id):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request id"}}
+    if req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
+        return {"jsonrpc": "2.0", "id": req_id if has_id else None, "error": {"code": -32600, "message": "Invalid request"}}
+    method = req["method"]
+    if method.startswith("notifications/"):
+        if has_id:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Notifications must not include an id."}}
+        return None
+    if not has_id:
+        return None
+    if "params" in req and not isinstance(req["params"], (dict, list)):
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid params container."}}
+    params = req.get("params")
+
+    try:
+        if method == "initialize":
+            if params is not None and not isinstance(params, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "initialize params must be an object."}}
+            result: Any = {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
+                "serverInfo": {"name": "codex-plugin-builder", "version": "1.0.0"},
+            }
+        elif method == "ping":
+            if params is not None and not isinstance(params, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "ping params must be an object."}}
+            result = {}
+        elif method == "tools/list":
+            if params is not None and not isinstance(params, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "tools/list params must be an object."}}
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not params["name"]:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "tools/call requires a string tool name."}}
+            arguments = params.get("arguments", {})
+            if not isinstance(arguments, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Tool arguments must be an object."}}
+            try:
+                _validate_arguments(params["name"], arguments)
+            except ValueError as exc:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
+            result = _call_tool(params["name"], arguments)
+        elif method == "resources/list":
+            if params is not None and not isinstance(params, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "resources/list params must be an object."}}
+            result = {"resources": _list_resources()}
+        elif method == "resources/read":
+            if not isinstance(params, dict) or not isinstance(params.get("uri"), str) or not params["uri"]:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "resources/read requires a string uri."}}
+            result = _read_resource(params["uri"])
+        else:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+    except (ValueError, OSError) as exc:
+        if method == "tools/call":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}}
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
+    except Exception as exc:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"Internal error: {exc}"}}
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
 def main() -> int:
     for line in sys.stdin:
         raw = line.strip()
         if not raw:
             continue
-        try:
-            req = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
-            continue
-        req_id = req.get("id")
-        method = req.get("method", "")
-        params = req.get("params") or {}
-        if req_id is None and method.startswith("notifications/"):
-            continue
-        try:
-            if method == "initialize":
-                result: Any = {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
-                    "serverInfo": {"name": "codex-plugin-builder", "version": "1.0.0"},
-                }
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": TOOLS}
-            elif method == "tools/call":
-                result = _call_tool(str(params.get("name", "")), dict(params.get("arguments") or {}))
-            elif method == "resources/list":
-                result = {"resources": _list_resources()}
-            elif method == "resources/read":
-                result = _read_resource(str(params.get("uri", "")))
-            else:
-                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
-                continue
-            if req_id is not None:
-                _send({"jsonrpc": "2.0", "id": req_id, "result": result})
-        except Exception as exc:
-            if req_id is not None:
-                if method == "tools/call":
-                    _send({"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}})
-                else:
-                    _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
+        response = _handle_line(raw)
+        if response is not None:
+            _send(response)
     return 0
 
 

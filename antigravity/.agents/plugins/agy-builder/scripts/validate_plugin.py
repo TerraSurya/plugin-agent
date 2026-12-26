@@ -475,6 +475,9 @@ def _validate_sidecars(plugin_dir: Path, findings: list[dict[str, str]]) -> int:
     return count
 
 
+CLI_VALIDATE_TIMEOUT_SECONDS = 60
+
+
 def run_agy_cli_validate(plugin_dir: Path, strict: bool) -> dict[str, Any] | None:
     """Invoke official `agy plugin validate` CLI if available on PATH."""
     agy_bin = shutil.which("agy")
@@ -483,7 +486,20 @@ def run_agy_cli_validate(plugin_dir: Path, strict: bool) -> dict[str, Any] | Non
     cmd = [agy_bin, "plugin", "validate", str(plugin_dir), "--json"]
     if strict:
         cmd.append("--strict")
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=CLI_VALIDATE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "exitCode": 124,
+            "result": None,
+            "stderr": f"agy plugin validate timed out after {CLI_VALIDATE_TIMEOUT_SECONDS}s.",
+        }
     parsed: dict[str, Any] | None = None
     try:
         parsed = json.loads(proc.stdout) if proc.stdout.strip() else None
