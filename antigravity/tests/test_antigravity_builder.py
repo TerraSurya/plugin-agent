@@ -158,6 +158,63 @@ class AntigravityBuilderTests(unittest.TestCase):
             {"openplc://exit-codes", "openplc://addressing-rules", "factoryio://prefab-summary"},
         )
 
+    def test_mcp_resource_traversal_jsonrpc_validation_and_cli_timeout(self) -> None:
+        from unittest.mock import patch
+        import mcp_server  # noqa: E402
+        import validate_plugin as vp  # noqa: E402
+
+        requests = [
+            json.dumps(["batch"]),
+            json.dumps({"id": 1, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": True, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": {}, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "notifications/initialized"}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_templates", "arguments": "bad"}}),
+            json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_spec_reference", "arguments": {}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "get_spec_reference", "arguments": {"topic": "plugin-spec", "extra": 1}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "get_spec_reference", "arguments": {"topic": "unknown-topic"}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 7, "method": "resources/read", "params": {"uri": "antigravity-builder://specs/../../README"}}),
+            json.dumps({"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {"uri": "antigravity-builder://schemas/../../../plugin.json"}}),
+            json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping", "params": "bad"}),
+        ]
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "mcp_server.py")],
+            input="\n".join(requests) + "\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        resps = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(resps), 13)
+        for resp in resps[:6]:
+            self.assertEqual(resp["error"]["code"], -32600, resp)
+        for resp in resps[6:12]:
+            self.assertEqual(resp["error"]["code"], -32602, resp)
+        self.assertEqual(resps[12]["error"]["code"], -32600, resps[12])
+
+        # Symlinked resource inside references/ is rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            refs = Path(tmp) / "refs"
+            refs.mkdir()
+            secret = Path(tmp) / "secret.md"
+            secret.write_text("top-secret", encoding="utf-8")
+            (refs / "escape.md").symlink_to(secret)
+            with patch.object(mcp_server, "REFERENCES_DIR", refs):
+                with self.assertRaises(ValueError):
+                    mcp_server._read_resource("antigravity-builder://specs/escape")
+
+        # CLI timeout is caught cleanly and sets ok=False with exitCode=124.
+        with (
+            patch.object(vp.shutil, "which", return_value="/usr/bin/agy"),
+            patch.object(vp.subprocess, "run", side_effect=subprocess.TimeoutExpired("agy", 60)) as mock_run,
+        ):
+            cli_res = vp.run_agy_cli_validate(BUILDER_DIR, strict=True)
+            self.assertIsNotNone(cli_res)
+            self.assertEqual(cli_res["exitCode"], 124)
+            self.assertIn("timed out", cli_res["stderr"])
+            self.assertEqual(mock_run.call_args.kwargs.get("timeout"), vp.CLI_VALIDATE_TIMEOUT_SECONDS)
+
 
 if __name__ == "__main__":
     unittest.main()

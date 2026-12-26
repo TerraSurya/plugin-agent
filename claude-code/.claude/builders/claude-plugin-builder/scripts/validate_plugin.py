@@ -245,11 +245,27 @@ def _validate_mcp_and_lsp(plugin_dir: Path, findings: list[dict[str, str]]) -> t
     return mcp_count, lsp_count
 
 
+CLI_VALIDATE_TIMEOUT_SECONDS = 60
+
+
 def _run_claude_cli_validate(plugin_dir: Path) -> dict[str, Any] | None:
     claude_bin = shutil.which("claude")
     if not claude_bin:
         return None
-    proc = subprocess.run([claude_bin, "plugin", "validate", str(plugin_dir)], capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            [claude_bin, "plugin", "validate", str(plugin_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=CLI_VALIDATE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "exitCode": 124,
+            "stdout": "",
+            "stderr": f"claude plugin validate timed out after {CLI_VALIDATE_TIMEOUT_SECONDS}s.",
+        }
     return {"exitCode": proc.returncode, "stdout": proc.stdout.strip(), "stderr": proc.stderr.strip()}
 
 
