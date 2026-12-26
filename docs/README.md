@@ -1,34 +1,34 @@
 # Documentation Index
 
-Peta cepat dokumentasi di `docs/` agar manusia dan AI agent dapat langsung membedakan dokumen aktif dari catatan perencanaan historis.
+Use the active guides for current workflows. The historical notes at the end of this page record earlier plans and decisions.
 
 ## Active Documentation
 
-| Path | Isi |
+| Guide | What it covers |
 | --- | --- |
-| [Rust plugin authoring](../README.md) | Standalone authoring, MCP setup, package builds and native checks with `pa`. |
-| [Plugin DevKit](plugin-devkit.md) | Standalone walkthrough, executable recipes, strict checks and Cockpit sync. |
-| [Platform registry](../spec/platforms/README.md) | Embedded profiles, manifest versions and validation. |
-| [Language profiles and tracks](../spec/languages/README.md) | Starter modes, registry queries, review checks and rollback previews. |
-| [`cockpit-guide.md`](cockpit-guide.md) | User guide for `pa-cockpit`: 5-step workflow, `Team-Committed` vs `Local Overlay`, status badges (`Staged`/`Synced`/`Conflict`), context cost, Risk Tiers, shortcuts, and troubleshooting. |
-| [`design/`](design/) | Single-file FigCraft Source of Truth (`plugin-agent.figcraft`), exported `tokens.json`, `figcraft.connect.json`, dan panduan `design/README.md`. |
-| [`releases.md`](releases.md) | Panduan artifact CI, GitHub Releases, dan rollback. |
-| [`token-optimizer.md`](token-optimizer.md) | Deterministic token optimization pipeline: dependency-graph retrieval (`pa retrieve`), planned compression, routing, and local MCP gateway. |
-| [`upstream-maintenance.md`](upstream-maintenance.md) | Panduan pemeliharaan skill, MCP, CLI, atau aset dari upstream eksternal. |
+| [Rust plugin authoring](../README.md) | Author standalone plugins, configure MCP, build packages and run native checks with `pa`. |
+| [Plugin DevKit](plugin-devkit.md) | Follow a standalone walkthrough, run examples, validate plugins in strict mode and sync with Cockpit. |
+| [Platform registry](../spec/platforms/README.md) | Inspect embedded profiles, manifest versions and validation rules. |
+| [Language profiles and tracks](../spec/languages/README.md) | Choose a starter mode, query the registry, review changes and preview rollbacks. |
+| [Cockpit guide](cockpit-guide.md) | Follow the five-step `pa-cockpit` workflow, choose between `Team-Committed` and `Local Overlay`, and interpret `Staged`, `Synced` and `Conflict` badges. The guide also covers context cost, risk tiers, shortcuts and troubleshooting. |
+| [Design files](design/) | Use `plugin-agent.figcraft` as the canonical FigCraft file. See `design/README.md` for the exported `tokens.json` and `figcraft.connect.json` files. |
+| [Releases](releases.md) | Verify CI artifacts, prepare GitHub releases and roll back an installation. |
+| [Token optimizer](token-optimizer.md) | Learn how the deterministic pipeline handles dependency graph retrieval (`pa retrieve`), routing and the local MCP gateway. The guide also describes planned compression. |
+| [Upstream maintenance](upstream-maintenance.md) | Maintain skills, MCP servers, CLIs and assets from external sources. |
 
 ## Architecture Decisions & Planning Hub (GitHub)
 
-Keputusan arsitektur lintas platform & perangkat disimpan sebagai single source of truth di GitHub:
+GitHub is the authoritative record for architecture decisions across platforms and devices.
 
 - [Project #1 — Plugin Agent Development](https://github.com/users/TerraSurya/projects/1)
-- [Discussion #36 — Cockpit Rust, ECC Upstream Adapter, Multi-Folder Skill Injector & Riset Hemat Token](https://github.com/TerraSurya/plugin-agent/discussions/36)
-- [Discussion #37 — Model Package Manager & Sync Engine untuk Komponen Pihak Ketiga](https://github.com/TerraSurya/plugin-agent/discussions/37)
-- [Discussion #47 — Desain UI/UX `pa-cockpit` v0.1.0 & Artefak FigCraft](https://github.com/TerraSurya/plugin-agent/discussions/47)
+- [Discussion #36 — Rust Cockpit, ECC upstream adapter, multi-folder skill injector and token efficiency research](https://github.com/TerraSurya/plugin-agent/discussions/36)
+- [Discussion #37 — Package management and synchronization for third-party components](https://github.com/TerraSurya/plugin-agent/discussions/37)
+- [Discussion #47 — `pa-cockpit` v0.1.0 UI and UX design and FigCraft artifacts](https://github.com/TerraSurya/plugin-agent/discussions/47)
 
 ## Historical / Planning Notes
 
-Catatan lama dipertahankan di lokasi semula agar tautan internal tidak patah:
+These notes remain in their original locations to preserve existing links.
 
-- [`plugin-audit.md`](plugin-audit.md) — audit paket plugin awal sebelum go-public.
-- [`unified-builder-plan.md`](unified-builder-plan.md) — rencana penyatuan builder lintas platform.
-- [`superpowers/plans/2026-12-10-colab-and-factoryio.md`](superpowers/plans/2026-12-10-colab-and-factoryio.md) — catatan rencana pilot Colab & Factory I/O.
+- [Initial plugin audit](plugin-audit.md) — Review of plugin packages before the repository became public.
+- [Unified builder plan](unified-builder-plan.md) — Proposal to unify builders across platforms.
+- [Colab and Factory I/O pilot](superpowers/plans/2026-12-10-colab-and-factoryio.md) — Planning notes for the two pilot integrations.
