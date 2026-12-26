@@ -44,7 +44,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: python3 tools/plugin_builder.py build-all --output-root "$RUNNER_TEMP/plugin-packages"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p pa-cli
+      - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
+      - run: pa build-all --output-root "$RUNNER_TEMP/plugin-packages"
       - id: package
         run: |
           bash tools/package-release.sh "$RUNNER_TEMP/plugin-packages" "$RUNNER_TEMP/release-assets"

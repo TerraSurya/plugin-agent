@@ -12,7 +12,7 @@ Use this skill when adding a new target platform to an existing plugin or mainta
 Use the `add_target` MCP tool or CLI to add a platform profile to `plugin-source.json` (works in both monorepo and standalone repos):
 
 ```sh
-python3 tools/plugin_builder.py add-target <plugin-id-or-standalone-path> \
+pa add-target <plugin-id-or-standalone-path> \
   --target <antigravity|codex-local|chatgpt-web|opencode|claude-code|cursor> \
   --capability skills
 ```
@@ -24,9 +24,9 @@ Then:
 3. Validate and build the new target:
 
 ```sh
-python3 tools/plugin_builder.py validate-contract <plugin-id-or-standalone-path>
-python3 tools/plugin_builder.py check <plugin-id> --target <target>
-python3 tools/plugin_builder.py build <plugin-id> --target <target>
+pa validate-contract <plugin-id-or-standalone-path>
+pa check <plugin-id> --target <target>
+pa build <plugin-id> --target <target>
 ```
 
 ## 2. Maintain the Four Native Platform Builders
@@ -43,5 +43,5 @@ Use `list_platform_builders` to inspect existing templates and native app plugin
 Each native builder scaffolds its own applications into `<platform>/<plugin-name>/`. Keep the platform's manifest, SDK, and hook contract when editing its builder. After changing any platform builder, run `audit_platform_builder` or:
 
 ```sh
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict --json
+pa audit-builders --strict --json
 ```

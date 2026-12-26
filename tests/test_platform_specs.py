@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -83,8 +84,9 @@ class PlatformSpecs(unittest.TestCase):
             return subprocess.run([sys.executable, str(tools / "plugin_builder.py"), *args],
                                   capture_output=True, text=True, cwd=self.root, timeout=10)
 
-        init = run("init", "sample", "--target", "example")
-        self.assertEqual(init.returncode, 0, init.stderr)
+        # Exercise a new profile before rebuilding the Rust registry.
+        fixture = runpy.run_path(str(tools / "plugin_builder.py"))
+        fixture["init_plugin"](self.root, "sample", ["example"])
         hooks = self.root / "plugins/sample/files/hooks.json"
         builder.write_json(hooks, {"$schema": "https://agent-plugins.org/schemas/1.0.0/hooks.schema.json"})
         self.assertNotEqual(run("check", "sample", "--target", "example").returncode, 0)
@@ -96,14 +98,15 @@ class PlatformSpecs(unittest.TestCase):
         request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
         env = dict(os.environ, HOME=str(self.root))
         env.pop("PLUGIN_AGENT_WORKSPACE", None)
-        for name in ("plugin-agent", "meta-builder"):
-            package = builder.build_plugin(REPO, name, "antigravity", self.root)
-            child = subprocess.run(
-                [sys.executable, "-I", str(package / "scripts/mcp_server.py")],
-                input=request, capture_output=True, text=True, timeout=10, cwd=self.root, env=env, check=True,
-            )
-            tools = {t["name"]: t["inputSchema"]["properties"] for t in json.loads(child.stdout)["result"]["tools"]}
-            self.assertEqual(tools["build"]["target"]["enum"], list(builder.TARGETS))
-            self.assertEqual(tools["scaffold_native"]["target"]["enum"], list(builder.NATIVE_SCAFFOLDERS))
-            self.assertEqual(tools["audit_platform_builder"]["platform"]["enum"],
-                             ["all", "antigravity", "codex", "opencode", "claude-code"])
+        package = builder.build_plugin(REPO, "plugin-agent", "antigravity", self.root)
+        entry = builder.read_json(package / "mcp_config.json")["mcpServers"]["mcp"]
+        self.assertEqual([entry["command"], *entry["args"]], ["pa", "mcp-author"])
+        child = subprocess.run(
+            [entry["command"], *entry["args"]],
+            input=request, capture_output=True, text=True, timeout=10, cwd=self.root, env=env, check=True,
+        )
+        tools = {t["name"]: t["inputSchema"]["properties"] for t in json.loads(child.stdout)["result"]["tools"]}
+        self.assertEqual(tools["build"]["target"]["enum"], list(builder.TARGETS))
+        self.assertEqual(tools["scaffold_native"]["target"]["enum"], list(builder.NATIVE_SCAFFOLDERS))
+        self.assertEqual(tools["audit_platform_builder"]["platform"]["enum"],
+                         ["all", "antigravity", "codex", "opencode", "claude-code"])

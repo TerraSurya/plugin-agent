@@ -23,9 +23,9 @@ Use this skill to evolve an existing plugin (monorepo or standalone) without bre
 5. **Re-validate & rebuild affected targets:**
 
 ```sh
-python3 tools/plugin_builder.py validate-contract <plugin-id-or-standalone-path>
-python3 tools/plugin_builder.py check <plugin-id> --target <target>
-python3 tools/plugin_builder.py build <plugin-id> --target <target> --replace
+pa validate-contract <plugin-id-or-standalone-path>
+pa check <plugin-id> --target <target>
+pa build <plugin-id> --target <target> --replace
 ```
 
 In a monorepo checkout, also run `python3 -m unittest discover -s tests -v` when changing shared builder behavior.

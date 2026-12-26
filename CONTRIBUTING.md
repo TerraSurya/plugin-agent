@@ -50,15 +50,26 @@ git checkout -b feat/my-change
 
 ## 3. Verification Before Opening a PR
 
+Build the local authoring CLI before testing. The Python parity suite and the native host adapters use Python 3.11+.
+
+```bash
+cargo build --locked -p pa-cli
+export PATH="$PWD/target/debug:$PATH"
+pa spec validate
+pa validate-contract --all
+python3 -m unittest discover -s tests -v
+```
+
 Run the relevant checks before pushing:
 
 - **Platform builders audit (strict):**
   ```bash
+  pa audit-builders --strict
   python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
   ```
 - **Canonical plugin check** (when editing `plugins/<name>/`):
   ```bash
-  python3 tools/plugin_builder.py check <plugin> --target <target>
+  pa check <plugin> --target <target> --native --timeout 60
   ```
 - **Plugin unit tests** for any modified plugin under `antigravity/`, `codex/`, `opencode/`, or `claude-code/`.
 

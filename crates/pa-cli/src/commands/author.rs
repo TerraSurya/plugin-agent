@@ -1,0 +1,308 @@
+use clap::{Args, Subcommand};
+use pa_adapters::builder::{self, Result, audit};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
+
+#[derive(Debug, Subcommand)]
+pub enum AuthorCommand {
+    /// Create a canonical source or a standalone source under --output-dir.
+    Init(Box<Create>),
+    /// Add a new package profile without replacing existing targets.
+    AddTarget {
+        plugin: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        capability: Vec<String>,
+        #[arg(long)]
+        variant: Option<String>,
+    },
+    /// Validate components, upstream references, paths and target profiles.
+    ValidateContract {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        plugin: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Build one generated profile.
+    Build {
+        plugin: String,
+        #[arg(long)]
+        target: String,
+        #[command(flatten)]
+        publish: Publish,
+    },
+    /// Build all canonical profiles, excluding native-only plugins.
+    BuildAll(Publish),
+    /// Check a staged package. Use --native only in a trusted checkout.
+    Check {
+        plugin: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        native: bool,
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+    },
+    /// Audit validators and native suites in a trusted checkout.
+    AuditBuilders {
+        #[arg(long, default_value = "all")]
+        platform: String,
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        list: bool,
+        #[arg(long)]
+        no_tests: bool,
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+    },
+    /// Inspect the embedded registry or validate a platform JSON file.
+    Spec {
+        #[command(subcommand)]
+        action: Spec,
+    },
+    /// List installed source profiles.
+    Catalog {
+        /// Run strict checks and native validators in a trusted checkout.
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Invoke the registered native scaffolder in a trusted checkout.
+    ScaffoldNative {
+        plugin: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        template: String,
+        #[arg(long)]
+        app_name: Option<String>,
+        #[arg(long)]
+        display_name: Option<String>,
+        #[arg(long)]
+        output_dir: Option<PathBuf>,
+    },
+    /// Serve authoring tools over MCP stdio. Native scripts require --trusted-native.
+    McpAuthor {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        trusted_native: bool,
+    },
+}
+#[derive(Debug, Args)]
+pub struct Publish {
+    #[arg(long, default_value = "dist/plugins")]
+    output_root: PathBuf,
+    #[arg(long)]
+    replace: bool,
+}
+#[derive(Debug, Subcommand)]
+pub enum Spec {
+    List,
+    Validate { file: Option<PathBuf> },
+}
+#[derive(Debug, Args, serde::Deserialize)]
+pub struct Create {
+    plugin: String,
+    #[arg(long = "target", required = true)]
+    targets: Vec<String>,
+    #[arg(long)]
+    output_dir: Option<PathBuf>,
+    #[arg(long)]
+    app_name: Option<String>,
+    #[arg(long)]
+    display_name: Option<String>,
+    #[arg(long)]
+    license: Option<String>,
+    #[arg(long)]
+    lang: Option<String>,
+    #[arg(long)]
+    risk_tier: Option<u8>,
+    #[arg(long)]
+    upstream_provider: Option<String>,
+    #[arg(long)]
+    upstream_url: Option<String>,
+    #[arg(long)]
+    upstream_ref: Option<String>,
+    #[arg(long)]
+    upstream_mode: Option<String>,
+    #[arg(long)]
+    upstream_runner: Option<String>,
+    /// Repeat for multiple named upstreams. Each value is a JSON object.
+    #[arg(long="upstream",value_parser=parse_upstream)]
+    #[serde(default)]
+    upstreams: Vec<Value>,
+}
+fn parse_upstream(s: &str) -> std::result::Result<Value, String> {
+    serde_json::from_str(s).map_err(|e| e.to_string())
+}
+impl Create {
+    pub(super) fn execute(self, root: &Path) -> Result<Value> {
+        let mut upstream = json!({});
+        for (key, value) in [
+            ("provider", self.upstream_provider),
+            ("url", self.upstream_url),
+            ("ref", self.upstream_ref),
+            ("mode", self.upstream_mode),
+            ("runner", self.upstream_runner),
+        ] {
+            if let Some(v) = value {
+                upstream[key] = json!(v);
+            }
+        }
+        let upstream = if upstream == json!({}) {
+            None
+        } else {
+            if upstream.get("provider").is_none() || upstream.get("url").is_none() {
+                return Err("provide both --upstream-provider and --upstream-url".into());
+            }
+            upstream["riskTier"] = json!(self.risk_tier.unwrap_or(0));
+            Some(upstream)
+        };
+        let risk = if upstream.is_none() {
+            self.risk_tier
+        } else {
+            None
+        };
+        builder::init(
+            root,
+            builder::Init {
+                name: self.plugin,
+                targets: self.targets,
+                app: self.app_name,
+                display: self.display_name,
+                output: self.output_dir,
+                license: self.license,
+                lang: self.lang,
+                risk,
+                upstream,
+                upstreams: self.upstreams,
+            },
+        )
+    }
+}
+pub(super) fn publish(
+    root: &Path,
+    plugin: &str,
+    target: &str,
+    output: &Path,
+    replace: bool,
+) -> Result<Value> {
+    let path = builder::build(root, plugin, target, output, replace)?;
+    let mut data = json!({"ok":true,"plugin":plugin,"target":target,"path":path});
+    if target == "codex-local" {
+        data["marketplace"] = json!(
+            path.parent()
+                .unwrap()
+                .join(".agents/plugins/marketplace.json")
+        );
+    }
+    Ok(data)
+}
+pub fn run(command: AuthorCommand, json_mode: bool) -> Result<ExitCode> {
+    let root = &std::env::current_dir()?;
+    let data = match command {
+        AuthorCommand::Init(create) => create.execute(root)?,
+        AuthorCommand::AddTarget {
+            plugin,
+            target,
+            capability,
+            variant,
+        } => builder::add_target(root, &plugin, &target, &capability, variant.as_deref())?,
+        AuthorCommand::ValidateContract { plugin, .. } => {
+            builder::validate_contract(root, plugin.as_deref())?
+        }
+        AuthorCommand::Build {
+            plugin,
+            target,
+            publish: opts,
+        } => publish(root, &plugin, &target, &opts.output_root, opts.replace)?,
+        AuthorCommand::BuildAll(opts) => builder::build_all(root, &opts.output_root, opts.replace)?,
+        AuthorCommand::Check {
+            plugin,
+            target,
+            native,
+            timeout,
+        } => builder::check(root, &plugin, &target, native, Duration::from_secs(timeout))?,
+        AuthorCommand::AuditBuilders {
+            platform,
+            strict,
+            list,
+            no_tests,
+            timeout,
+        } => {
+            if list {
+                audit::list(root)?
+            } else {
+                audit::audit(
+                    root,
+                    &platform,
+                    strict,
+                    !no_tests,
+                    Duration::from_secs(timeout),
+                )?
+            }
+        }
+        AuthorCommand::Spec { action: Spec::List } => json!(*builder::SPECS),
+        AuthorCommand::Spec {
+            action: Spec::Validate { file },
+        } => builder::validate_spec(file.as_deref())?,
+        AuthorCommand::Catalog { verify } => {
+            let mut catalog = builder::catalog(root)?;
+            let mut passed = true;
+            if verify {
+                for item in catalog["plugins"].as_array_mut().unwrap() {
+                    let name = item["name"].as_str().unwrap().to_owned();
+                    for (target, profile) in item["targets"].as_object_mut().unwrap() {
+                        let report =
+                            builder::check(root, &name, target, true, Duration::from_secs(60))?;
+                        passed &= report["ok"] == true;
+                        profile["validation"] = report;
+                    }
+                }
+            }
+            catalog["ok"] = json!(passed);
+            catalog
+        }
+        AuthorCommand::ScaffoldNative {
+            plugin,
+            target,
+            template,
+            app_name,
+            display_name,
+            output_dir,
+        } => {
+            let display = builder::title(&plugin, app_name.as_deref(), display_name.as_deref())?;
+            audit::scaffold(
+                root,
+                &target,
+                &plugin,
+                &template,
+                &display,
+                output_dir.as_deref(),
+            )?
+        }
+        AuthorCommand::McpAuthor {
+            workspace,
+            trusted_native,
+        } => {
+            super::author_mcp::serve(&workspace.canonicalize()?, trusted_native)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
+    if json_mode {
+        println!("{data}");
+    } else {
+        println!("{}", serde_json::to_string_pretty(&data)?);
+    }
+    Ok(if data["ok"] == false {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}

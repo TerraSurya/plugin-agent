@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from plugin_builder import build_plugin, identifier, read_json, write_json
+from plugin_builder import identifier, read_json, write_json
 
 
 def _strip_jsonc(raw: str) -> str:
@@ -67,7 +67,11 @@ def install_package(source_id: str, plugin_id: str, installed: dict, *, update: 
 
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="plugin-agent-antigravity-") as stage:
-        package = build_plugin(root, source_id, "antigravity", Path(stage))
+        result = subprocess.check_output(
+            ["pa", "--json", "build", source_id, "--target", "antigravity", "--output-root", stage],
+            cwd=root, text=True, timeout=60,
+        )
+        package = Path(json.loads(result)["path"])
         manifest_file = package / "plugin.json"
         manifest = read_json(manifest_file)
         if manifest["name"] != plugin_id:

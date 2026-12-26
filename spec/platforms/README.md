@@ -42,13 +42,17 @@ independent of the portable schema version.
    Run the checks below. The Rust contract test iterates all registered targets.
 
 ```sh
+cargo build --locked -p pa-cli
+export PATH="$PWD/target/debug:$PATH"
+pa spec validate
 cargo test --locked -p pa-adapters --test platform_specs
 python3 -m unittest discover -s tests -p test_platform_specs.py -v
-python3 tools/plugin_builder.py catalog --verify
+pa catalog --verify
+pa audit-builders --strict
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 ```
 
-Run the builder from a checkout that includes `spec/platforms`. The
-`--workspace` option selects sources and destinations only. The authoring
-packages embed their public tool choices in `scripts/authoring-targets.json`.
-The source descriptor `plugin-source.json` remains build-time input.
+Rebuild `pa` after changing a profile. The authoring tools and package layouts
+use the same embedded registry. The standalone CLI can validate a candidate
+with `pa spec validate <profile.json>` before recompilation. The source
+descriptor `plugin-source.json` remains build-time input.

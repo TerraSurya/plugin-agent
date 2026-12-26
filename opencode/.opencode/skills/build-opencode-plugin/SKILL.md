@@ -19,9 +19,9 @@ Read local docs under `.opencode/builder/knowledge/` before searching externally
 ## Workflow
 
 1. Choose the delivery path.
-   - For Meta Builder, Colab, and OpenPLC & Factory I/O, edit `plugins/<id>/` from the repository root and keep OpenCode-specific changes in `variants/opencode/`. Run `python3 tools/plugin_builder.py build <id> --target opencode`.
+   - For Plugin Agent, Colab, and OpenPLC & Factory I/O, edit `plugins/<id>/` from the repository root and keep OpenCode-specific changes in `variants/opencode/`. Run `pa build <id> --target opencode`.
    - For a standalone project bundle, use the `local-opencode-bundle` template. Put project skills under `.opencode/skills/` and configure MCP through `mcp.servers` as needed.
    - For custom SDK behavior, choose `server-plugin-ts` or `fullstack-tui-rpc-plugin` based on the surfaces the user needs. Use `Plugin.define` for server features and export only implemented package entrypoints. Use the config's `plugins` list to register native packages when needed.
 2. For standalone scaffolding, use `opencode_builder_scaffold` or run `python3 .opencode/builder/scripts/scaffold_plugin.py --template <tpl> --name <name>` from `opencode/`. The default destination is `opencode/<name>/` in the current checkout.
 3. Add enforceable v2 controls to `permissions`. Use an explicit deny rule for `read` of `*.env*` in generated headless bundles. Keep guidance for the agent in `AGENTS.md` or the skill.
-4. Run `python3 tools/plugin_builder.py check <id> --target opencode` from the repository root for shared-source packages. For standalone packages, use `opencode_builder_validate` or run `python3 .opencode/builder/scripts/validate_plugin.py <target-dir> --strict --json` from `opencode/`.
+4. Run `pa check <id> --target opencode` from the repository root for shared-source packages. For standalone packages, use `opencode_builder_validate` or run `python3 .opencode/builder/scripts/validate_plugin.py <target-dir> --strict --json` from `opencode/`.

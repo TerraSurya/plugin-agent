@@ -3,16 +3,16 @@
 Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Protect main` ruleset).
 
 ## Sources of Truth
-- **Root rules:** `AGENTS.md` is canonical (`GEMINI.md` and `CLAUDE.md` symlink to it); subfolder rules live under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/plugins/meta-builder/rules/`.
+- **Root rules:** `AGENTS.md` is canonical (`GEMINI.md` and `CLAUDE.md` symlink to it); subfolder rules live under `antigravity/`, `claude-code/`, `codex/`, `opencode/`, and `.agents/rules/meta-builder.md`.
 - **Planning hub:** GitHub Issues, Discussions, Milestones (each anchored by a `[Milestone] vX.Y.Z Charter & Release Gate` Issue), and Project #1 (`Plugin Agent Development`); see [CONTRIBUTING.md](./CONTRIBUTING.md) for human contributor docs.
 
 ## Local Directory Map
 - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
-- `plugins/` & `dist/plugins/` — Canonical plugin sources built via `tools/plugin_builder.py`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
+- `plugins/` & `dist/plugins/` — Canonical plugin sources built via `pa build`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
 - `antigravity/`, `claude-code/`, `codex/`, `opencode/` — Native platform builders and platform-scoped app plugins (`zotero-cite`, `orchestra-platform`, `openplc-factoryio`).
 - `docs/` — Active docs indexed in [docs/README.md](./docs/README.md) (including `docs/design/plugin-agent.figcraft`), releases, and upstream maintenance guides.
 - `tests/` & `tools/` — Python builder tests and `plugin_builder.py`.
-- `.agents/` — Workspace-scoped customizations (`plugins/meta-builder/`, `skills/plugin-agent-workflow/`). Do not create global symlinks.
+- `.agents/` — Workspace-scoped customizations (`rules/meta-builder.md`, `plugins/meta-builder/`, `skills/plugin-agent-workflow/`). Do not create global symlinks.
 - `.github/` — CI workflows (`ci.yml`, `release.yml`), YAML issue forms, and `PULL_REQUEST_TEMPLATE.md`.
 
 ## When to Load the Workflow Skill

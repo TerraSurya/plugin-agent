@@ -79,14 +79,13 @@
     "antigravity": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
-        "Python 3.10+",
-        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+        "Plugin Agent CLI (pa) on PATH"
       ],
       "mcp": {
         "mcp": {
           "type": "stdio",
-          "command": "python3",
-          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+          "command": "pa",
+          "args": ["mcp-author"]
         }
       },
       "manifest": {
@@ -101,56 +100,52 @@
     "codex-local": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
-        "Python 3.10+",
-        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+        "Plugin Agent CLI (pa) on PATH"
       ],
       "mcp": {
         "mcp": {
           "type": "stdio",
-          "command": "python3",
-          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+          "command": "pa",
+          "args": ["mcp-author"]
         }
       }
     },
     "opencode": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
-        "Python 3.10+",
-        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+        "Plugin Agent CLI (pa) on PATH"
       ],
       "mcp": {
         "mcp": {
           "type": "stdio",
-          "command": "python3",
-          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+          "command": "pa",
+          "args": ["mcp-author"]
         }
       }
     },
     "claude-code": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
-        "Python 3.10+",
-        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+        "Plugin Agent CLI (pa) on PATH"
       ],
       "mcp": {
         "mcp": {
           "type": "stdio",
-          "command": "python3",
-          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+          "command": "pa",
+          "args": ["mcp-author"]
         }
       }
     },
     "cursor": {
       "capabilities": ["skills", "mcp-stdio"],
       "prerequisites": [
-        "Python 3.10+",
-        "A trusted plugin-agent checkout or standalone plugin repository configured via PLUGIN_AGENT_WORKSPACE or --workspace"
+        "Plugin Agent CLI (pa) on PATH"
       ],
       "mcp": {
         "mcp": {
           "type": "stdio",
-          "command": "python3",
-          "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+          "command": "pa",
+          "args": ["mcp-author"]
         }
       }
     }

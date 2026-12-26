@@ -1,28 +1,27 @@
 # Plugin Agent
 
-One canonical source for every plugin. Meta Builder generates Antigravity, Codex local, ChatGPT web, OpenCode, Claude Code, and Cursor packages from sources under [plugins/](plugins/).
+One canonical source for every plugin. The Rust CLI `pa` generates Antigravity, Codex local, ChatGPT web, OpenCode, Claude Code, and Cursor packages from sources under [plugins/](plugins/).
 
 | Plugin | Antigravity | Codex local | ChatGPT web | OpenCode | Claude Code | Cursor |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Plugin Agent Authoring](plugins/plugin-agent/) | Authoring + MCP | Authoring + MCP | — | Authoring + MCP | Authoring + MCP | Authoring + MCP |
-| [Meta Builder](plugins/meta-builder/) | Local builder | Local builder | — | Local builder | Local builder | — |
 | [Colab](plugins/colab/) | CLI | CLI | Google MCP + OAuth | CLI | CLI | — |
 | [OpenPLC & Factory I/O](plugins/openplc-factoryio/) | Native integration | Simulator inspection | — | Simulator inspection | Simulator inspection | — |
 | [GitHub](plugins/github/) | Remote MCP + `gh` CLI | Remote MCP + `gh` CLI | — | Remote MCP + `gh` CLI | — | — |
 | [ArtCraft](#artcraft-in-antigravity) | WordCraft, DeckCraft, PDFCraft, GridCraft, FigCraft | FigCraft | FigCraft (portable skill) | — | — | — |
 
-Run commands from the checkout root with Python 3.10+.
+From the checkout root, install the CLI with `cargo install --locked --path crates/pa-cli`. Ensure that `pa` is on the host application’s PATH. For development, use the local build in [CONTRIBUTING.md](CONTRIBUTING.md#3-verification-before-opening-a-pr).
 
 ```bash
-python3 tools/plugin_builder.py catalog
-python3 tools/plugin_builder.py init example-plugin --app-name "Example App" --display-name "Example Plugin" --target antigravity --target codex-local --target cursor
-python3 tools/plugin_builder.py add-target example-plugin --target opencode
-python3 tools/plugin_builder.py validate-contract --all
-python3 tools/plugin_builder.py check example-plugin --target antigravity
-python3 tools/plugin_builder.py build meta-builder --target codex-local
-python3 tools/plugin_builder.py build-all --output-root dist/preview --replace
-python3 tools/plugin_builder.py check colab --target chatgpt-web
-python3 tools/plugin_builder.py catalog --verify
+pa catalog
+pa init example-plugin --app-name "Example App" --display-name "Example Plugin" --target antigravity --target codex-local --target cursor
+pa add-target example-plugin --target opencode
+pa validate-contract --all
+pa check example-plugin --target antigravity
+pa build plugin-agent --target codex-local
+pa build-all --output-root dist/preview --replace
+pa check colab --target chatgpt-web
+pa catalog --verify
 ```
 
 The JSON catalog reports capabilities, prerequisites, and installation steps for every source. `--verify` appends validator results. Live installation and authentication checks are performed in the target client.
@@ -52,7 +51,19 @@ Generated packages are written to `dist/plugins/<target>/<plugin>/` (gitignored)
 
 For Antigravity profiles using a `pg-` ID prefix, pass `--plugin-id pg-colab` to `tools/install_antigravity.py`. Use `--action list` to inspect IDs and display names, `--action update` to refresh from the checkout, and `--action uninstall` to remove the selected ID.
 
-For installed Meta Builder / Plugin Agent authoring MCP servers, point to a trusted checkout with `--workspace` or `PLUGIN_AGENT_WORKSPACE` (absolute path), or store a single-line path in `${XDG_CONFIG_HOME:-$HOME/.config}/plugin-agent/workspace`.
+The authoring package launches `pa mcp-author` directly. Its four skills and 13 MCP tools use the embedded registry. Standalone authoring requires no checkout, Python runtime or `PLUGIN_AGENT_WORKSPACE` setting. The server runs in the host working directory by default. Set `--workspace <directory>` to choose another root. Use absolute source paths when the host starts in the package directory.
+
+```sh
+pa init example --target cursor --output-dir ./standalone --lang rust --risk-tier 1
+pa add-target ./standalone/example --target claude-code
+pa validate-contract ./standalone/example
+pa check ./standalone/example --target cursor
+pa build ./standalone/example --target cursor
+```
+
+Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. The `--lang` option records a language preference. Language-specific templates are tracked in #153.
+
+The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The workspace audit helper remains under `.agents/`. Python command wrappers are deprecated for one transition milestone. The legacy renderer remains available as a parity reference for tests.
 
 ## ArtCraft in Antigravity
 
@@ -69,7 +80,7 @@ Pick the standalone package matching the document type you are editing. All pack
 Example Antigravity installation from the repo root:
 
 ```bash
-python3 tools/plugin_builder.py build artcraft-wordcraft --target antigravity
+pa build artcraft-wordcraft --target antigravity
 agy plugin install ./dist/plugins/antigravity/artcraft-wordcraft
 ```
 
@@ -79,19 +90,21 @@ Tested CLI versions: WordCraft 0.21.0, DeckCraft 0.20.0, PDFCraft 0.23.2, GridCr
 
 ## Compatibility & Platform Builders
 
-The [platform registry](spec/platforms/README.md) defines package and project layouts, capability levels, MCP conventions, and native validators. Cargo embeds the local adapters from these profiles. The Python builder reads them from the checkout when generating packages.
+The [platform registry](spec/platforms/README.md) defines package and project layouts, capability levels, MCP conventions, and native validators. Cargo embeds the local adapters from these profiles. Use `pa spec list` and `pa spec validate [file]` to inspect them. The MCP server supports protocol 2025-03-26 over stdio.
 
-Meta Builder provides `init` for canonical shared sources and `scaffold-native` for existing platform-native templates (discoverable via `list_platform_builders`):
+`pa check` stages a local package and runs built-in checks. In a trusted checkout, use `pa check <id> --target <target> --native --timeout 60` to run the registered host validator. Native checks, scaffolding, and audits require the corresponding workspace and Python 3.11+. Enable these operations over MCP only with `pa mcp-author --workspace <trusted-checkout> --trusted-native`. The flag allows the server to execute checkout scripts. Keep it off for third-party projects.
+
+`pa` provides `init` for canonical shared sources and `scaffold-native` for existing platform-native templates (discoverable via `list_platform_builders`):
 
 ```bash
-python3 tools/plugin_builder.py scaffold-native example-sidecar --app-name "Example App" --display-name "Panel" --target antigravity --template ui-sidecar-plugin
+pa scaffold-native example-sidecar --app-name "Example App" --display-name "Panel" --target antigravity --template ui-sidecar-plugin
 ```
 
 Zotero Cite and Orchestra are registered with native Antigravity profiles under [antigravity/zotero-cite/](antigravity/zotero-cite/) and [antigravity/orchestra-platform/](antigravity/orchestra-platform/).
 
 ```bash
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --list --json
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
+pa audit-builders --list --json
+pa audit-builders --strict
 python3 -m unittest discover -s tests -v
 ```
 
