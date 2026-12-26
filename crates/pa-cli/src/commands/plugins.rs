@@ -1,4 +1,8 @@
 use clap::Subcommand;
+use pa_adapters::plugins::plan::{
+    command_line,
+    lifecycle::{self, Operation},
+};
 use pa_adapters::plugins::{Offer, Support, capabilities, discover};
 use pa_core::PlatformTarget;
 use std::process::ExitCode;
@@ -7,6 +11,16 @@ use std::process::ExitCode;
 pub enum Plugins {
     /// Show adapter support without running any host commands.
     Capabilities,
+    /// Enable a managed user plugin.
+    Enable(Global),
+    /// Disable a managed user plugin.
+    Disable(Global),
+    /// Update from the recorded marketplace.
+    Update(Global),
+    /// Uninstall one managed user registration.
+    Remove(Global),
+    /// Reverse the last supported managed change.
+    Rollback(Global),
     /// Query one native CLI in the current profile and directory.
     List {
         #[arg(long)]
@@ -28,6 +42,11 @@ fn summary(p: &Offer) -> String {
 
 pub fn run(action: Plugins, json: bool) -> Result<ExitCode, String> {
     match action {
+        Plugins::Enable(args) => return manage(args, Operation::Enable, json),
+        Plugins::Disable(args) => return manage(args, Operation::Disable, json),
+        Plugins::Update(args) => return manage(args, Operation::Update, json),
+        Plugins::Remove(args) => return manage(args, Operation::Remove, json),
+        Plugins::Rollback(args) => return manage(args, Operation::Rollback, json),
         Plugins::Capabilities => {
             let rows = PlatformTarget::ALL.map(capabilities);
             if json {
@@ -101,12 +120,12 @@ pub fn run(action: Plugins, json: bool) -> Result<ExitCode, String> {
 }
 
 #[derive(Debug, clap::Args)]
-pub struct Install {
+pub struct Global {
     /// Stable package ID without the marketplace suffix.
     plugin: String,
     #[arg(long)]
     target: PlatformTarget,
-    /// Only explicit global installs are supported. Project sync uses pa inject.
+    /// Explicit global scope is required. Project sync uses pa inject.
     #[arg(long,value_parser=["global"])]
     scope: String,
     /// Preview the operation and its confirmation ID.
@@ -115,6 +134,12 @@ pub struct Install {
     /// Apply the exact operation reviewed with --dry-run.
     #[arg(long, value_name = "PLAN_ID")]
     apply: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct Install {
+    #[command(flatten)]
+    global: Global,
     /// Record ownership of one matching user registration without enabling it.
     #[arg(long)]
     adopt: bool,
@@ -133,8 +158,14 @@ pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
         (None, Some(path)) => Source::Package(path),
         _ => return Err("select one source".into()),
     };
-    if let Some(approval) = args.apply {
-        let plan = plan::apply(args.target, &args.plugin, source, args.adopt, &approval)?;
+    if let Some(approval) = args.global.apply {
+        let plan = plan::apply(
+            args.global.target,
+            &args.global.plugin,
+            source,
+            args.adopt,
+            &approval,
+        )?;
         if json {
             println!(
                 "{}",
@@ -153,7 +184,7 @@ pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let plan = plan::review(args.target, &args.plugin, source, args.adopt)?;
+    let plan = plan::review(args.global.target, &args.global.plugin, source, args.adopt)?;
     let approval = (plan.status != Status::Blocked)
         .then(|| plan.plan_id())
         .transpose()?;
@@ -196,4 +227,57 @@ pub fn install(args: Install, json: bool) -> Result<ExitCode, String> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn manage(args: Global, op: Operation, json: bool) -> Result<ExitCode, String> {
+    let plan = match &args.apply {
+        Some(approval) => lifecycle::apply(args.target, &args.plugin, op, approval)?,
+        None => lifecycle::preview(args.target, &args.plugin, op)?,
+    };
+    if json {
+        let mut value = serde_json::json!(plan);
+        if args.dry_run {
+            value["status"] = "preview".into();
+            value["plan_id"] = plan.plan_id()?.into();
+        } else {
+            value["status"] = "verified".into();
+        }
+        println!("{value}");
+    } else if args.dry_run {
+        println!("Global Platform • {} • {} • {op:?}", plan.target, plan.id);
+        println!(
+            "Profile: {}\nSource: {}\nPackage: {}",
+            plan.profile.display(),
+            plan.source,
+            plan.package.display()
+        );
+        for (label, state) in [
+            ("Before", &plan.change.before),
+            ("After", &plan.change.after),
+        ] {
+            let status = match state.enabled {
+                Some(true) => "enabled",
+                Some(false) => "disabled",
+                None => "absent",
+            };
+            println!("{label}: {status} • {} • {}", state.version, state.revision);
+        }
+        for notice in &plan.permissions {
+            println!("  {notice}")
+        }
+        for args in &plan.commands {
+            println!("Proposed command: {}", command_line(args))
+        }
+        println!(
+            "To confirm, replace --dry-run with --apply {}",
+            plan.plan_id()?
+        );
+        println!("No changes applied.");
+    } else {
+        println!(
+            "Verified {op:?} for {} in the {} user profile.",
+            plan.id, plan.target
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }

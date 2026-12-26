@@ -1,7 +1,7 @@
 //! Rebuild plans from native inventory and local packages before committing.
 mod install;
 pub(super) use install::mark_managed;
-pub use install::{Action, apply};
+pub use install::{Action, apply, lifecycle};
 mod package;
 #[cfg(test)]
 mod tests;
@@ -180,22 +180,7 @@ fn same_plugin(selector: &str, id: &str) -> bool {
 impl Plan {
     /// Shell-quoted text for human review. Consumers use the structured argv.
     pub fn command_lines(&self) -> impl Iterator<Item = String> + '_ {
-        self.commands.iter().map(|args| {
-            args.iter()
-                .map(|arg| {
-                    if arg
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-@_./".contains(&c))
-                        && !arg.is_empty()
-                    {
-                        arg.clone()
-                    } else {
-                        format!("'{}'", arg.replace(char::from(39), "'\\''"))
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        self.commands.iter().map(|args| command_line(args))
     }
 
     fn resolve(
@@ -332,4 +317,21 @@ impl Plan {
             args.into_iter().map(String::from).collect(),
         ))
     }
+}
+
+pub fn command_line(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-@_./".contains(&c))
+                && !arg.is_empty()
+            {
+                arg.clone()
+            } else {
+                format!("'{}'", arg.replace(char::from(39), "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

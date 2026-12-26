@@ -188,3 +188,24 @@ fn linked_payload_cannot_be_partially_reviewed() {
     std::os::unix::fs::symlink("plugin.json", package.join("link")).unwrap();
     assert!(package::inspect(Antigravity, &package, "sample").is_err());
 }
+
+#[test]
+fn claude_cache_marker_is_not_a_general_package_exclusion() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fixture(dir.path(), ClaudeCode);
+    let version = package::inspect(ClaudeCode, &root, "sample")
+        .unwrap()
+        .revision;
+    let marker = root.join(".orphaned_at");
+    fs::write(&marker, "1234567890123").unwrap();
+    assert_eq!(package::cache_revision(ClaudeCode, &root).unwrap(), version);
+    assert_ne!(package::cache_revision(Codex, &root).unwrap(), version);
+    assert_ne!(
+        package::inspect(ClaudeCode, &root, "sample")
+            .unwrap()
+            .revision,
+        version
+    );
+    fs::write(&marker, "unexpected data").unwrap();
+    assert_ne!(package::cache_revision(ClaudeCode, &root).unwrap(), version);
+}

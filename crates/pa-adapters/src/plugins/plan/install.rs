@@ -16,7 +16,7 @@ pub enum Action {
     AlreadyManaged,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Identity {
     host: String,
     profile: PathBuf,
@@ -29,6 +29,8 @@ struct Identity {
 
 #[derive(Serialize, Deserialize)]
 struct Receipt {
+    #[serde(default)]
+    history: lifecycle::History,
     identity: Identity,
     action: Action,
     previous_enabled: Option<bool>,
@@ -114,7 +116,7 @@ impl Identity {
             || (host == ClaudeCode && row.scope.as_deref() != Some("user"))
             || row.scope.as_deref().is_some_and(|s| s != "user")
             || row.duplicate
-            || package::inspect(host, &cache, &self.id)?.revision != self.revision
+            || package::cache_revision(host, &cache)? != self.revision
         {
             return Err(DRIFT.into());
         }
@@ -134,6 +136,8 @@ pub(in crate::plugins) fn mark_managed(host: PlatformTarget, inventory: &mut Inv
         };
         let identity = receipt.identity;
         row.managed = receipt.verified
+            && receipt.history.pending.is_none()
+            && receipt.enabled.is_some()
             && identity.host == host.as_str()
             && identity.profile == profile
             && identity.id == id
@@ -171,7 +175,20 @@ impl Plan {
         adopt: bool,
     ) -> Result<(), String> {
         let setup = host == ClaudeCode && matches!(source, Source::Package(_));
-        let receipt = read(&record(&self.profile, host, &self.id, setup)?)?;
+        let mut receipt = read(&record(&self.profile, host, &self.id, setup)?)?;
+        if let Some(change) = receipt.as_ref().and_then(|r| r.history.pending.as_ref()) {
+            return Err(format!(
+                "unfinished {:?} operation. Repeat its lifecycle preview",
+                change.operation
+            ));
+        }
+        // Native removal can leave a version cache (notably Claude Code).
+        // It is reusable only for the previously verified, identical payload.
+        let removed = !setup
+            && receipt
+                .as_ref()
+                .is_some_and(|r| r.verified && r.enabled.is_none());
+        let previous = if removed { receipt.take() } else { None };
         inventory
             .installed
             .retain(|r| same_plugin(&r.plugin.id, &self.id));
@@ -243,6 +260,12 @@ impl Plan {
             );
         }
         if !setup && identity.cache(host)?.try_exists().map_err(|_| STATE)? {
+            if host == ClaudeCode
+                && previous.is_some_and(|r| r.identity == identity)
+                && package::cache_revision(host, &identity.cache(host)?)? == identity.revision
+            {
+                return Ok(());
+            }
             return Err(
                 "unregistered native cache already exists. Resolve it in the host first".into(),
             );
@@ -251,6 +274,7 @@ impl Plan {
     }
 }
 
+pub mod lifecycle;
 mod marketplace;
 
 fn verify(host: PlatformTarget, plan: &Plan, receipt: &mut Receipt) -> Result<(), String> {
@@ -322,6 +346,7 @@ pub fn apply(
             identity: plan.identity()?,
             action: plan.action,
             previous_enabled: plan.previous_enabled,
+            history: lifecycle::History::default(),
             verified: false,
             enabled: None,
         }
@@ -391,6 +416,7 @@ mod tests {
             identity: initial.identity().unwrap(),
             action: initial.action,
             previous_enabled: None,
+            history: lifecycle::History::default(),
             verified: false,
             enabled: None,
         };

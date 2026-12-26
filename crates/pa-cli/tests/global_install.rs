@@ -17,6 +17,7 @@ set -eu
 cache="$HOME/.gemini/config/plugins/sample"
 case "$2" in
 list)
+  if test -e "$HOME/revoked"; then echo sensitive-output >&2; exit 9; fi
   if test -f "$HOME/installed"; then
     printf '[{"name":"sample","enabled":%s,"version":"1","source":"antigravity","path":"%s"}]' "$(cat "$HOME/installed")" "$cache"
   else echo '[]'; fi ;;
@@ -27,6 +28,15 @@ install)
   mkdir -p "$cache"
   cp "$3/plugin.json" "$cache/"
   echo true > "$HOME/installed"
+  test ! -e "$HOME/interrupt" || exit 12 ;;
+enable|disable|uninstall)
+  echo "$2" >> "$HOME/calls"
+  test ! -e "$HOME/skip" || exit 0
+  case "$2" in
+    enable) echo true > "$HOME/installed" ;;
+    disable) echo false > "$HOME/installed" ;;
+    uninstall) mv "$HOME/installed" "$HOME/removed"; mv "$cache" "$HOME/old-cache" ;;
+  esac
   test ! -e "$HOME/interrupt" || exit 12 ;;
 *) exit 99 ;;
 esac
@@ -44,21 +54,21 @@ esac
 const RECORD: &str = ".gemini/config/plugin-agent/records/antigravity/installs/sample.json";
 
 fn run(home: &Path, extra: &[&str], success: bool) -> Value {
+    execute(
+        home,
+        &["install", "sample", "--package", "sample"],
+        extra,
+        success,
+    )
+}
+
+fn execute(home: &Path, args: &[&str], extra: &[&str], success: bool) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_pa"))
         .current_dir(home)
         .env("HOME", home)
         .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
-        .args([
-            "install",
-            "sample",
-            "--target",
-            "antigravity",
-            "--scope",
-            "global",
-            "--package",
-            "sample",
-            "--json",
-        ])
+        .args(args)
+        .args(["--target", "antigravity", "--scope", "global", "--json"])
         .args(extra)
         .output()
         .unwrap();
@@ -162,4 +172,104 @@ fn cannot_follow_a_redirected_journal() {
     run(home, &["--apply", &hash], false);
     assert!(!home.join("calls").exists());
     assert!(!home.join("unrelated").exists());
+}
+
+fn installed() -> tempfile::TempDir {
+    let dir = profile();
+    let home = dir.path();
+    run(home, &["--apply", &preview(home)], true);
+    dir
+}
+
+fn manage(home: &Path, op: &str, approval: Option<&str>, success: bool) -> Value {
+    let args = ["plugins", op, "sample"];
+    match approval {
+        Some(hash) => execute(home, &args, &["--apply", hash], success),
+        None => execute(home, &args, &["--dry-run"], success),
+    }
+}
+
+fn apply_change(home: &Path, op: &str) {
+    let plan = manage(home, op, None, true);
+    let result = manage(home, op, Some(plan["plan_id"].as_str().unwrap()), true);
+    assert_eq!(result["status"], "verified");
+    assert_eq!(result["change"], plan["change"]);
+}
+
+#[test]
+fn lifecycle_revalidates_ownership_access_and_the_exact_operation() {
+    let dir = installed();
+    let home = dir.path();
+    let request = manage(home, "disable", None, true);
+    let token = request["plan_id"].as_str();
+    manage(home, "remove", token, false);
+    fs::write(home.join("revoked"), "").unwrap();
+    manage(home, "disable", token, false);
+    fs::rename(home.join("revoked"), home.join("restored")).unwrap();
+    fs::write(
+        home.join(".gemini/config/plugins/sample/changed"),
+        "changed",
+    )
+    .unwrap();
+    manage(home, "disable", token, false);
+    fs::rename(home.join(RECORD), home.join("outside")).unwrap();
+    manage(home, "remove", None, false);
+    assert_eq!(fs::read_to_string(home.join("calls")).unwrap(), "install\n");
+}
+
+#[test]
+fn remove_can_be_reversed_only_from_the_reviewed_source() {
+    let dir = installed();
+    let home = dir.path();
+    apply_change(home, "disable");
+    apply_change(home, "rollback");
+    manage(home, "rollback", None, false);
+    apply_change(home, "remove");
+    fs::rename(home.join("sample"), home.join("missing")).unwrap();
+    manage(home, "rollback", None, false);
+    fs::rename(home.join("missing"), home.join("sample")).unwrap();
+    let plan = manage(home, "rollback", None, true);
+    fs::write(home.join("sample/extra"), "changed").unwrap();
+    manage(home, "rollback", plan["plan_id"].as_str(), false);
+    fs::rename(home.join("sample/extra"), home.join("outside")).unwrap();
+    apply_change(home, "rollback");
+    assert_eq!(
+        fs::read_to_string(home.join("calls")).unwrap(),
+        "install\ndisable\nenable\nuninstall\ninstall\n"
+    );
+}
+
+#[test]
+fn interrupted_disable_can_finish_without_repeating_the_command() {
+    let dir = installed();
+    let home = dir.path();
+    let request = manage(home, "disable", None, true);
+    fs::write(home.join("interrupt"), "").unwrap();
+    manage(home, "disable", request["plan_id"].as_str(), false);
+    manage(home, "remove", None, false);
+    run(home, &["--dry-run"], false);
+    let pending = manage(home, "disable", None, true);
+    assert_eq!(pending["commands"], serde_json::json!([]));
+    assert_eq!(pending["pending"], true);
+    apply_change(home, "disable");
+    assert_eq!(
+        fs::read_to_string(home.join("calls")).unwrap(),
+        "install\ndisable\n"
+    );
+}
+
+#[test]
+fn false_success_requires_fresh_approval_before_a_retry() {
+    let dir = installed();
+    let home = dir.path();
+    let request = manage(home, "disable", None, true);
+    fs::write(home.join("skip"), "").unwrap();
+    manage(home, "disable", request["plan_id"].as_str(), false);
+    fs::rename(home.join("skip"), home.join("restored")).unwrap();
+    manage(home, "disable", request["plan_id"].as_str(), false);
+    apply_change(home, "disable");
+    assert_eq!(
+        fs::read_to_string(home.join("calls")).unwrap(),
+        "install\ndisable\ndisable\n"
+    );
 }

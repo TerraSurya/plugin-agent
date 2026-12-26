@@ -19,7 +19,10 @@ fn capabilities_need_no_host_cli() {
     let codex = rows.iter().find(|r| r["target"] == "codex").unwrap();
     assert_eq!(codex["inventory"], "supported");
     assert_eq!(codex["install"], "supported");
-    assert_eq!(codex["rollback"], "unsupported");
+    assert_eq!(codex["rollback"], "supported");
+    assert_eq!(codex["remove"], "supported");
+    assert_eq!(codex["enable"], "unsupported");
+    assert_eq!(codex["update"], "unsupported");
 }
 
 #[test]
@@ -56,5 +59,30 @@ fn install_requires_explicit_global_mode_and_one_source() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(2));
+    }
+}
+
+#[test]
+fn unsupported_lifecycle_operations_fail_before_host_discovery() {
+    for (host, operation) in [
+        ("codex", "disable"),
+        ("codex", "enable"),
+        ("codex", "update"),
+        ("antigravity", "update"),
+        ("opencode", "remove"),
+        ("cursor", "rollback"),
+    ] {
+        let result = plugins(&[
+            operation,
+            "sample",
+            "--target",
+            host,
+            "--scope",
+            "global",
+            "--dry-run",
+        ]);
+        assert!(!result.status.success());
+        let message: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert!(message["error"].as_str().unwrap().contains("unsupported"));
     }
 }
