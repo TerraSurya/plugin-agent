@@ -21,6 +21,10 @@ pub enum Plugins {
     Remove(Global),
     /// Reverse the last supported managed change.
     Rollback(Global),
+    /// Safely abort or reconcile a stuck pending or unverified plugin receipt.
+    Reconcile(Global),
+    /// Unregister and delete a managed Claude Code local marketplace (pa-<id>) after removal.
+    UnregisterMarketplace(Global),
     /// Query one native CLI in the current profile and directory.
     List {
         #[arg(long)]
@@ -47,6 +51,8 @@ pub fn run(action: Plugins, json: bool) -> Result<ExitCode, String> {
         Plugins::Update(args) => return manage(args, Operation::Update, json),
         Plugins::Remove(args) => return manage(args, Operation::Remove, json),
         Plugins::Rollback(args) => return manage(args, Operation::Rollback, json),
+        Plugins::Reconcile(args) => return reconcile(args, json),
+        Plugins::UnregisterMarketplace(args) => return unregister_marketplace(args, json),
         Plugins::Capabilities => {
             let rows = PlatformTarget::ALL.map(capabilities);
             if json {
@@ -277,6 +283,94 @@ fn manage(args: Global, op: Operation, json: bool) -> Result<ExitCode, String> {
         println!(
             "Verified {op:?} for {} in the {} user profile.",
             plan.id, plan.target
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn reconcile(args: Global, json: bool) -> Result<ExitCode, String> {
+    let plan = match &args.apply {
+        Some(approval) => lifecycle::reconcile_apply(args.target, &args.plugin, approval)?,
+        None => lifecycle::reconcile_preview(args.target, &args.plugin)?,
+    };
+    if json {
+        let mut value = serde_json::json!(plan);
+        if args.dry_run {
+            value["status"] = "preview".into();
+            value["plan_id"] = plan.plan_id()?.into();
+        } else {
+            value["status"] = "reconciled".into();
+        }
+        println!("{value}");
+    } else if args.dry_run {
+        println!(
+            "Global Platform • {} • {} • Reconcile ({:?})",
+            plan.target, plan.id, plan.resolution
+        );
+        println!(
+            "Profile: {}\nSource: {}\nPackage: {}",
+            plan.profile.display(),
+            plan.source,
+            plan.package.display()
+        );
+        for note in &plan.notes {
+            println!("  {note}");
+        }
+        println!(
+            "To confirm, replace --dry-run with --apply {}",
+            plan.plan_id()?
+        );
+        println!("No changes applied.");
+    } else {
+        println!(
+            "Reconciled {} ({:?}) in the {} user profile.",
+            plan.id, plan.resolution, plan.target
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn unregister_marketplace(args: Global, json: bool) -> Result<ExitCode, String> {
+    let plan = match &args.apply {
+        Some(approval) => {
+            lifecycle::unregister_marketplace_apply(args.target, &args.plugin, approval)?
+        }
+        None => lifecycle::unregister_marketplace_preview(args.target, &args.plugin)?,
+    };
+    if json {
+        let mut value = serde_json::json!(plan);
+        if args.dry_run {
+            value["status"] = "preview".into();
+            value["plan_id"] = plan.plan_id()?.into();
+        } else {
+            value["status"] = "unregistered".into();
+        }
+        println!("{value}");
+    } else if args.dry_run {
+        println!(
+            "Global Platform • {} • {} • Unregister Marketplace ({})",
+            plan.target, plan.id, plan.source
+        );
+        println!(
+            "Profile: {}\nDestination: {}",
+            plan.profile.display(),
+            plan.destination.display()
+        );
+        for note in &plan.notes {
+            println!("  {note}");
+        }
+        for args in &plan.commands {
+            println!("Proposed command: {}", command_line(args));
+        }
+        println!(
+            "To confirm, replace --dry-run with --apply {}",
+            plan.plan_id()?
+        );
+        println!("No changes applied.");
+    } else {
+        println!(
+            "Unregistered local marketplace {} for {} in the {} user profile.",
+            plan.source, plan.id, plan.target
         );
     }
     Ok(ExitCode::SUCCESS)

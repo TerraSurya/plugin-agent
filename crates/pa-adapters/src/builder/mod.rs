@@ -146,17 +146,38 @@ pub fn safe_in_root(root: &Path, candidate: &Path) -> Result<PathBuf> {
     }
     Ok(resolved)
 }
+#[cfg(target_os = "linux")]
+pub(crate) struct Lock(#[expect(dead_code)] fs::File);
+#[cfg(target_os = "linux")]
+impl Lock {
+    pub(crate) fn acquire(dir: &Path) -> Result<Self> {
+        use rustix::fs::{FlockOperation, flock};
+        let file = fs::File::open(dir)
+            .map_err(|e| format!("cannot open lock directory {}: {e}", dir.display()))?;
+        flock(&file, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|e| format!("cannot acquire lock on {}: {e}", dir.display()))?;
+        Ok(Self(file))
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(crate) struct Lock(PathBuf);
+#[cfg(not(target_os = "linux"))]
 impl Lock {
     pub(crate) fn acquire(dir: &Path) -> Result<Self> {
         let lock = dir.join(".plugin-build.lock");
-        fs::create_dir(&lock).map_err(|e| format!("cannot acquire {}: {e}", lock.display()))?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .map_err(|e| format!("cannot acquire {}: {e}", lock.display()))?;
         Ok(Self(lock))
     }
 }
+#[cfg(not(target_os = "linux"))]
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
+        let _ = fs::remove_file(&self.0);
     }
 }
 pub fn descriptor(root: &Path, reference: &str) -> Result<PathBuf> {
@@ -216,5 +237,14 @@ mod confinement_tests {
             assert!(safe_in_root(&ws, Path::new("escape-link")).is_err());
             assert!(descriptor_in_root(&ws, "escape-link").is_err());
         }
+    }
+
+    #[test]
+    fn build_lock_is_exclusive_and_released_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = Lock::acquire(dir.path()).unwrap();
+        assert!(Lock::acquire(dir.path()).is_err());
+        drop(guard);
+        assert!(Lock::acquire(dir.path()).is_ok());
     }
 }

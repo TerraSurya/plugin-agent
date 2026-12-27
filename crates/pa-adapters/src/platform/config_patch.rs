@@ -367,6 +367,19 @@ pub fn combine_hook_patches(
                 .collect::<AdapterResult<Vec<_>>>()?;
 
             let first = group[indices[0]];
+            if indices.iter().any(|&i| group[i].mode != first.mode) {
+                let ids = indices
+                    .iter()
+                    .map(|&i| group[i].component_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(AdapterError::Unavailable {
+                    id: target_rel_path.clone(),
+                    reason: format!(
+                        "hooks targeting the same event key must share the same InjectionMode (conflicting components: {ids})"
+                    ),
+                });
+            }
             let component_id = indices
                 .iter()
                 .map(|&i| group[i].component_id.as_str())

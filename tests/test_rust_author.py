@@ -178,11 +178,21 @@ class RustAuthor(unittest.TestCase):
         args = ("build", "demo", "--target", "codex-local")
         package = Path(self.pa(*args)["path"])
         self.pa(*args, fails=True)
-        lock = package.parent / ".plugin-build.lock"
-        lock.mkdir()
-        self.assertIn("lock", self.pa(*args, "--replace", fails=True))
-        self.assertTrue(lock.exists())
-        lock.rmdir()
+        if sys.platform == "linux":
+            import fcntl
+
+            fd = os.open(package.parent, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertIn("lock", self.pa(*args, "--replace", fails=True))
+            finally:
+                os.close(fd)
+        else:
+            lock = package.parent / ".plugin-build.lock"
+            lock.mkdir()
+            self.assertIn("lock", self.pa(*args, "--replace", fails=True))
+            self.assertTrue(lock.exists())
+            lock.rmdir()
         old = snapshot(package)
         source = self.root / "plugins/demo/skills/demo/SKILL.md"
         source.write_text(source.read_text() + "\nUpdated\n")

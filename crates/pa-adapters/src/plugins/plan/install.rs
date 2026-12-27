@@ -236,6 +236,23 @@ impl Plan {
             return Err("adoption requires one matching user registration".into());
         }
         if let Some(old) = &receipt {
+            if setup
+                && old.verified
+                && old.action == Action::RegisterMarketplace
+                && markets
+                    .iter()
+                    .any(|m| m["name"] == format!("pa-{}", self.id))
+            {
+                let has_installed_install = record(&self.profile, host, &self.id, false)
+                    .and_then(|p| read(&p))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|r| r.enabled.is_some());
+                if !has_installed_install {
+                    self.refresh_setup(host, source, markets)?;
+                    return Ok(());
+                }
+            }
             if old.verified || old.action == Action::Adopt {
                 return Err(DRIFT.into());
             }
