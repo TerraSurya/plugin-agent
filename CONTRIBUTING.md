@@ -66,8 +66,6 @@ pa spec validate
 pa validate-contract --all
 pa audit-builders --strict
 pa catalog --verify
-python3 tools/plugin_builder.py catalog --verify
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 STAGING="$(mktemp -d)/plugin-packages"
 pa build-all --output-root "$STAGING"
 python3 tools/check-core-packages.py "$STAGING"

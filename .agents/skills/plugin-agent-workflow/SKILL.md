@@ -175,10 +175,8 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      pa validate-contract --all
      pa audit-builders --strict
      pa catalog --verify
-     python3 tools/plugin_builder.py catalog --verify
      pa build-all --output-root "$(mktemp -d)/plugin-packages"
      python3 tools/check-core-packages.py "<plugin-packages-dir>"
-     python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
    - **Native plugins when touched:**
      - [Zotero Cite](https://github.com/TerraSurya/zotero-cite#check-and-install) — In its checkout, run `python3 -m unittest discover -s tests -v` and strictly validate the exported plugin.
