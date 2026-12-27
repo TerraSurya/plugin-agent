@@ -102,7 +102,6 @@ pub struct Cockpit {
     pub expanded_breakdown: Option<BreakdownCategory>,
 
     // Create Project Modal Draft
-    pub create_tab: CreateProjectTab,
     pub draft_folder_input: String,
     pub draft_folders: Vec<String>,
 
@@ -111,6 +110,7 @@ pub struct Cockpit {
 
     // Settings
     pub settings_search: String,
+    pub theme_mode: config::AppTheme,
     pub default_mode: InjectionMode,
     pub default_strategy: InjectionStrategy,
     pub default_platform: PlatformTarget,
@@ -173,6 +173,7 @@ impl Cockpit {
             default_budget_limit,
             validate_skill_on_save,
             allow_sidebar_file_edits,
+            theme_mode,
             standalone_skills,
         ) = if let Some(cfg) = loaded {
             let sources = if cfg.sources.is_empty() {
@@ -211,6 +212,7 @@ impl Cockpit {
                 default_budget_limit,
                 cfg.validate_skill_on_save,
                 cfg.allow_sidebar_file_edits,
+                cfg.theme_mode,
                 cfg.standalone_skills,
             )
         } else {
@@ -230,9 +232,11 @@ impl Cockpit {
                 DEFAULT_CONTEXT_LIMIT,
                 true,
                 true,
+                config::AppTheme::Dark,
                 Vec::new(),
             )
         };
+        crate::theme::set_theme(theme_mode);
 
         let source_path = first_local_source_path(&sources);
         let initial_project_budget = projects
@@ -302,11 +306,11 @@ impl Cockpit {
             projects,
             active_project_idx,
             expanded_breakdown: Some(BreakdownCategory::Rules),
-            create_tab: CreateProjectTab::LocalMachine,
             draft_folder_input: String::new(),
             draft_folders: Vec::new(),
             member_input: String::new(),
             settings_search: String::new(),
+            theme_mode,
             default_mode,
             default_strategy,
             default_platform,
@@ -373,6 +377,7 @@ impl Cockpit {
             default_budget_limit,
             validate_skill_on_save: self.validate_skill_on_save,
             allow_sidebar_file_edits: self.allow_sidebar_file_edits,
+            theme_mode: self.theme_mode,
             standalone_skills: self.standalone_skills.clone(),
         }
     }

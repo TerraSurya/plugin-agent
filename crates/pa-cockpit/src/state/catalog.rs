@@ -15,8 +15,8 @@ use crate::config::{SourceConfig, StandaloneSkillRecord};
 use super::Cockpit;
 use super::project::ProjectEntry;
 use super::types::{
-    CreateProjectTab, DEFAULT_CONTEXT_LIMIT, DependencyRecommendation, GroupStagePreview,
-    InspectedTarget, OverlayModal,
+    DEFAULT_CONTEXT_LIMIT, DependencyRecommendation, GroupStagePreview, InspectedTarget,
+    OverlayModal,
 };
 
 /// Builds a canonical composite selection key (`"<source_id>::<comp_id>"`).
@@ -541,7 +541,6 @@ impl Cockpit {
     pub(super) fn handle_request_toggle_component(&mut self, id: String) {
         if self.projects.is_empty() {
             self.set_status("Create a project before injecting components.", true);
-            self.create_tab = CreateProjectTab::LocalMachine;
             self.draft_folders.clear();
             self.draft_folder_input.clear();
             self.overlay = OverlayModal::CreateProject;

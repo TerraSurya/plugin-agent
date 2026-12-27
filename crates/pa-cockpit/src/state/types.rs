@@ -38,13 +38,6 @@ pub enum SettingsSection {
     Project(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CreateProjectTab {
-    #[default]
-    LocalMachine,
-    Remote,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakdownCategory {
     Rules,
@@ -290,7 +283,6 @@ pub enum Message {
     FocusSearch,
     OpenSettings(SettingsSection),
     OpenCreateProject,
-    SelectCreateTab(CreateProjectTab),
     DraftFolderInputChanged(String),
     PickDraftFolderNative,
     DraftFolderPicked(Option<String>),
@@ -397,6 +389,7 @@ pub enum Message {
 
     // Global Settings & Per-Project Settings
     SettingsSearchChanged(String),
+    SetThemeMode(crate::config::AppTheme),
     SetDefaultMode(InjectionMode),
     SetDefaultPlatform(PlatformTarget),
     ToggleRightSidebarDefault,

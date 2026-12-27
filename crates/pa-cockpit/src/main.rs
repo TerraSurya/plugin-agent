@@ -45,8 +45,11 @@ fn title(_app: &Cockpit) -> String {
     String::from("Plugin Agent Cockpit")
 }
 
-fn app_theme(_app: &Cockpit) -> Theme {
-    Theme::Dark
+fn app_theme(app: &Cockpit) -> Theme {
+    match app.theme_mode {
+        config::AppTheme::Dark => Theme::Dark,
+        config::AppTheme::Light => Theme::Light,
+    }
 }
 
 fn subscription(_app: &Cockpit) -> Subscription<Message> {

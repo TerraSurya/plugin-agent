@@ -15,9 +15,9 @@ pub(super) fn injection_mode_pill<'a>(
     let (lbl, (bg, fg)) = match mode {
         InjectionMode::TeamCommitted => (
             if long_team { "Team-Committed" } else { "Team" },
-            theme::PILL_TEAM,
+            theme::palette().pill_team,
         ),
-        InjectionMode::LocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
+        InjectionMode::LocalOverlay => ("Local Overlay", theme::palette().pill_local),
     };
     pill(lbl, bg, fg, None)
 }
@@ -27,22 +27,27 @@ pub(super) fn ownership_pill<'a>(
     long_native: bool,
 ) -> Element<'a, Message> {
     let (lbl, (bg, fg)) = match ownership {
-        ComponentOwnership::ManagedTeam => ("Team", theme::PILL_TEAM),
-        ComponentOwnership::ManagedLocalOverlay => ("Local Overlay", theme::PILL_LOCAL),
+        ComponentOwnership::ManagedTeam => ("Team", theme::palette().pill_team),
+        ComponentOwnership::ManagedLocalOverlay => ("Local Overlay", theme::palette().pill_local),
         ComponentOwnership::NativeUnmanaged => (
             if long_native {
                 "Native · Unmanaged"
             } else {
                 "Native"
             },
-            (theme::TRACK_BG, theme::FG_SOFT),
+            (theme::palette().track_bg, theme::palette().fg_soft),
         ),
     };
     pill(lbl, bg, fg, None)
 }
 
 pub(super) fn unsupported_pill<'a>() -> Element<'a, Message> {
-    pill("Unsupported", theme::PILL_WARN.0, theme::PILL_WARN.1, None)
+    pill(
+        "Unsupported",
+        theme::palette().pill_warn.0,
+        theme::palette().pill_warn.1,
+        None,
+    )
 }
 
 pub(super) fn sync_state_pill<'a>(state: ComponentSyncState) -> Option<Element<'a, Message>> {
@@ -50,17 +55,20 @@ pub(super) fn sync_state_pill<'a>(state: ComponentSyncState) -> Option<Element<'
         ComponentSyncState::NotSelected => None,
         ComponentSyncState::Staged => Some(pill(
             "Staged",
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None,
         )),
-        ComponentSyncState::Synced => {
-            Some(pill("Synced", theme::PILL_TEAM.0, theme::PILL_TEAM.1, None))
-        }
+        ComponentSyncState::Synced => Some(pill(
+            "Synced",
+            theme::palette().pill_team.0,
+            theme::palette().pill_team.1,
+            None,
+        )),
         ComponentSyncState::Conflict => Some(pill(
             "Conflict",
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         )),
     }
@@ -68,18 +76,23 @@ pub(super) fn sync_state_pill<'a>(state: ComponentSyncState) -> Option<Element<'
 
 pub(super) fn risk_tier_pill<'a>(risk_tier: RiskTier) -> Element<'a, Message> {
     match risk_tier {
-        RiskTier::Tier0Declarative => pill("Tier 0 · Text", theme::TRACK_BG, theme::FG_MUTED, None),
+        RiskTier::Tier0Declarative => pill(
+            "Tier 0 · Text",
+            theme::palette().track_bg,
+            theme::palette().fg_muted,
+            None,
+        ),
         RiskTier::Tier1Executable => pill(
             "Tier 1 · Script",
-            theme::PILL_WARN.0,
-            theme::TIER1_AMBER,
-            Some(theme::TIER1_AMBER),
+            theme::palette().pill_warn.0,
+            theme::palette().tier1_amber,
+            Some(theme::palette().tier1_amber),
         ),
         RiskTier::Tier2Runtime => pill(
             "Tier 2 · Runtime",
-            theme::PILL_DANGER.0,
-            theme::TIER2_RED,
-            Some(theme::TIER2_RED),
+            theme::palette().pill_danger.0,
+            theme::palette().tier2_red,
+            Some(theme::palette().tier2_red),
         ),
     }
 }
@@ -107,11 +120,11 @@ pub(super) fn filter_chip<'a>(
     active: bool,
     msg: Message,
 ) -> Element<'a, Message> {
-    button(
-        text(label.into())
-            .size(11)
-            .color(if active { theme::FG } else { theme::FG_MUTED }),
-    )
+    button(text(label.into()).size(11).color(if active {
+        theme::palette().fg
+    } else {
+        theme::palette().fg_muted
+    }))
     .padding([4, 9])
     .style(theme::segmented_item_button(active))
     .on_press(msg)
@@ -120,12 +133,30 @@ pub(super) fn filter_chip<'a>(
 
 pub(super) fn component_tile_spec(kind: ComponentKind) -> (&'static str, Color, Color) {
     match kind {
-        ComponentKind::Skill => ("SKL", theme::PILL_TEAM.0, theme::PILL_TEAM.1),
-        ComponentKind::Rule => ("RUL", theme::PILL_GLOBAL.0, theme::PILL_GLOBAL.1),
-        ComponentKind::Agent => ("AGT", theme::PILL_GLOBAL.0, theme::PILL_GLOBAL.1),
-        ComponentKind::McpServer => ("MCP", theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1),
-        ComponentKind::Hook | ComponentKind::Command => {
-            ("HK", theme::PILL_WARN.0, theme::PILL_WARN.1)
-        }
+        ComponentKind::Skill => (
+            "SKL",
+            theme::palette().pill_team.0,
+            theme::palette().pill_team.1,
+        ),
+        ComponentKind::Rule => (
+            "RUL",
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
+        ),
+        ComponentKind::Agent => (
+            "AGT",
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
+        ),
+        ComponentKind::McpServer => (
+            "MCP",
+            theme::palette().pill_plugin.0,
+            theme::palette().pill_plugin.1,
+        ),
+        ComponentKind::Hook | ComponentKind::Command => (
+            "HK",
+            theme::palette().pill_warn.0,
+            theme::palette().pill_warn.1,
+        ),
     }
 }

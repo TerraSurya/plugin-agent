@@ -23,7 +23,7 @@ pub(super) fn diff_sync_view<'a>(
     let Some(project) = app.active_project() else {
         return text("Select a project first.")
             .size(13)
-            .color(theme::FG_MUTED)
+            .color(theme::palette().fg_muted)
             .into();
     };
 
@@ -38,12 +38,12 @@ pub(super) fn diff_sync_view<'a>(
         ]
         .spacing(10);
         let warning = column![
-            text("Sync paused").size(22).color(theme::FG),
-            text(format!("Missing selection · {key}")).size(15).color(theme::FG),
+            text("Sync paused").size(22).color(theme::palette().fg),
+            text(format!("Missing selection · {key}")).size(15).color(theme::palette().fg),
             text("Refresh the original source in Settings. If the component moved, stage its replacement in Plugins, then unstage the missing selection here.").size(14),
             text("Unstaging without a replacement can remove managed files on the next sync. Preview changes before applying.")
                 .size(13)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             actions,
         ]
         .spacing(14);
@@ -105,7 +105,7 @@ pub(super) fn diff_sync_view<'a>(
                 container(
                     text("Click Preview Dry-Run to inspect atomic changes before writing to disk.")
                         .size(12)
-                        .color(theme::FG_MUTED),
+                        .color(theme::palette().fg_muted),
                 )
                 .padding([14, 16]),
             )
@@ -130,13 +130,15 @@ pub(super) fn diff_sync_view<'a>(
     let mut page = column![
         row![
             column![
-                text("Diff & Sync Preview").size(22).color(theme::FG),
+                text("Diff & Sync Preview")
+                    .size(22)
+                    .color(theme::palette().fg),
                 text(format!(
                     "{} · atomic write to manifest.toml & lock.json",
                     project.name
                 ))
                 .size(12)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -169,11 +171,15 @@ pub(super) fn diff_sync_view<'a>(
             column![
                 text("MANAGED .git/info/exclude (LOCAL OVERLAY)")
                     .size(10)
-                    .color(theme::FG_SUBTLE),
-                container(text(exclude_preview).size(11).color(theme::FG_MUTED))
-                    .padding(12)
-                    .width(Length::Fill)
-                    .style(theme::code_box_style),
+                    .color(theme::palette().fg_subtle),
+                container(
+                    text(exclude_preview)
+                        .size(11)
+                        .color(theme::palette().fg_muted)
+                )
+                .padding(12)
+                .width(Length::Fill)
+                .style(theme::code_box_style),
             ]
             .spacing(6),
         )
@@ -193,7 +199,7 @@ pub(super) fn diff_target_card<'a>(
             container(
                 text("Everything is in sync — zero pending file writes.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
             )
             .padding([12, 16]),
         );
@@ -204,20 +210,24 @@ pub(super) fn diff_target_card<'a>(
             }
             let (badge, (bg, fg)) = match ch.action {
                 SyncActionKind::Create | SyncActionKind::Update if !report.dry_run => {
-                    ("WRITTEN", theme::PILL_TEAM)
+                    ("WRITTEN", theme::palette().pill_team)
                 }
-                SyncActionKind::Remove if !report.dry_run => ("REMOVED", theme::PILL_TEAM),
-                SyncActionKind::Create | SyncActionKind::Update => ("WRITE", theme::PILL_GLOBAL),
-                SyncActionKind::Remove => ("REMOVE", theme::PILL_WARN),
-                SyncActionKind::ConflictLocalModified => ("CONFLICT", theme::PILL_DANGER),
-                SyncActionKind::Unchanged => ("CLEAN", theme::PILL_TEAM),
+                SyncActionKind::Remove if !report.dry_run => {
+                    ("REMOVED", theme::palette().pill_team)
+                }
+                SyncActionKind::Create | SyncActionKind::Update => {
+                    ("WRITE", theme::palette().pill_global)
+                }
+                SyncActionKind::Remove => ("REMOVE", theme::palette().pill_warn),
+                SyncActionKind::ConflictLocalModified => ("CONFLICT", theme::palette().pill_danger),
+                SyncActionKind::Unchanged => ("CLEAN", theme::palette().pill_team),
             };
             rows = rows.push(
                 container(
                     row![
                         text(ch.relative_path.clone())
                             .size(12)
-                            .color(theme::FG)
+                            .color(theme::palette().fg)
                             .width(Length::Fill),
                         pill(badge, bg, fg, None),
                     ]
@@ -231,8 +241,16 @@ pub(super) fn diff_target_card<'a>(
 
     column![
         row![
-            text(heading).size(13).color(theme::FG).width(Length::Fill),
-            pill(scope_lbl, theme::TRACK_BG, theme::FG_MUTED, None),
+            text(heading)
+                .size(13)
+                .color(theme::palette().fg)
+                .width(Length::Fill),
+            pill(
+                scope_lbl,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
+                None
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center),

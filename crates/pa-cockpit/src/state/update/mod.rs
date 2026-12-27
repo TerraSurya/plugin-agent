@@ -54,7 +54,6 @@ impl Cockpit {
             | Message::FocusSearch
             | Message::OpenSettings(..)
             | Message::OpenCreateProject
-            | Message::SelectCreateTab(..)
             | Message::DraftFolderInputChanged(..)
             | Message::PickDraftFolderNative
             | Message::DraftFolderPicked(..)
@@ -138,6 +137,7 @@ impl Cockpit {
             | Message::ApplySync => self.handle_project_msg(msg),
 
             Message::SettingsSearchChanged(..)
+            | Message::SetThemeMode(..)
             | Message::SetDefaultMode(..)
             | Message::ToggleTier1Prompt
             | Message::ToggleIncludeTier3

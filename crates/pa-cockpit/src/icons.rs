@@ -40,8 +40,6 @@ pub const ROLLBACK: &[u8] = include_bytes!("../../../docs/design/assets/icons/ro
 pub const RULE_SHIELD: &[u8] = include_bytes!("../../../docs/design/assets/icons/rule-shield.svg");
 pub const HOOK_BOLT: &[u8] = include_bytes!("../../../docs/design/assets/icons/hook-bolt.svg");
 pub const TRASH: &[u8] = include_bytes!("../../../docs/design/assets/icons/trash.svg");
-pub const MONITOR: &[u8] = include_bytes!("../../../docs/design/assets/icons/monitor.svg");
-pub const CLOUD: &[u8] = include_bytes!("../../../docs/design/assets/icons/cloud.svg");
 pub const WARNING_TRIANGLE: &[u8] =
     include_bytes!("../../../docs/design/assets/icons/warning-triangle.svg");
 

@@ -23,10 +23,10 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
     let Some(active) = app.active_project() else {
         return container(
             row![
-                icons::icon(icons::FOLDER, 16.0, theme::FG_MUTED),
+                icons::icon(icons::FOLDER, 16.0, theme::palette().fg_muted),
                 text("No projects registered yet — create one to stage and sync components from this catalog.")
                     .size(12)
-                    .color(theme::FG_MUTED)
+                    .color(theme::palette().fg_muted)
                     .width(Length::Fill),
                 button(text("+ New Project").size(12))
                     .padding([6, 12])
@@ -44,18 +44,18 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
 
     let (staged_count, conflict_count) = app.cached_project_staged_and_conflict_counts(active);
     let (mode_lbl, (mode_bg, mode_fg)) = match active.injection_mode {
-        InjectionMode::TeamCommitted => ("Team", theme::PILL_TEAM),
-        InjectionMode::LocalOverlay => ("Local", theme::PILL_LOCAL),
+        InjectionMode::TeamCommitted => ("Team", theme::palette().pill_team),
+        InjectionMode::LocalOverlay => ("Local", theme::palette().pill_local),
     };
 
     let mut top_row = row![
-        icons::icon(icons::FOLDER_PRIMARY, 14.0, theme::FG),
-        text("Target:").size(12).color(theme::FG_MUTED),
-        text(&active.name).size(13).color(theme::FG),
+        icons::icon(icons::FOLDER_PRIMARY, 14.0, theme::palette().fg),
+        text("Target:").size(12).color(theme::palette().fg_muted),
+        text(&active.name).size(13).color(theme::palette().fg),
         pill(
             active.target_platform.as_str(),
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None,
         ),
         pill(mode_lbl, mode_bg, mode_fg, None),
@@ -66,23 +66,23 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
     if conflict_count > 0 {
         top_row = top_row.push(pill(
             format!("{conflict_count} conflict"),
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         ));
     }
     if staged_count > 0 {
         top_row = top_row.push(pill(
             format!("{staged_count} staged"),
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None,
         ));
     } else if !active.selected_ids.is_empty() && conflict_count == 0 {
         top_row = top_row.push(pill(
             "All synced",
-            theme::PILL_TEAM.0,
-            theme::PILL_TEAM.1,
+            theme::palette().pill_team.0,
+            theme::palette().pill_team.1,
             None,
         ));
     }
@@ -104,16 +104,20 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
 
     let mut col = column![top_row].spacing(8);
     if app.projects.len() > 1 {
-        let mut switcher = row![text("Switch project:").size(11).color(theme::FG_SUBTLE)]
-            .spacing(6)
-            .align_y(Alignment::Center);
+        let mut switcher = row![
+            text("Switch project:")
+                .size(11)
+                .color(theme::palette().fg_subtle)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
         for (idx, p) in app.projects.iter().enumerate() {
             let is_active = idx == app.active_project_idx;
             switcher = switcher.push(
                 button(text(&p.name).size(11).color(if is_active {
-                    theme::FG
+                    theme::palette().fg
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 }))
                 .padding([3, 9])
                 .style(theme::segmented_item_button(is_active))
@@ -132,7 +136,7 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
 
 pub(super) fn plugins_header<'a>(active: MainView) -> Element<'a, Message> {
     row![
-        text("Plugins").size(22).color(theme::FG),
+        text("Plugins").size(22).color(theme::palette().fg),
         Space::new().width(Length::Fill),
         segmented_switcher(vec![
             (
@@ -162,9 +166,9 @@ pub(super) fn search_row<'a>(
     filter_active: bool,
 ) -> Element<'a, Message> {
     let icon_color = if filter_active {
-        theme::LINK_BLUE
+        theme::palette().link_blue
     } else {
-        theme::FG_MUTED
+        theme::palette().fg_muted
     };
     row![
         text_input(placeholder, query)
@@ -219,9 +223,9 @@ pub(super) fn catalog_search_block<'a>(
             };
             chip_row = chip_row.push(
                 button(text(label).size(12).color(if active {
-                    theme::FG
+                    theme::palette().fg
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 }))
                 .padding([5, 12])
                 .style(theme::segmented_item_button(active))
@@ -233,9 +237,9 @@ pub(super) fn catalog_search_block<'a>(
         let all_src_active = app.source_filter.is_none();
         source_chip_row = source_chip_row.push(
             button(text("All Sources").size(12).color(if all_src_active {
-                theme::FG
+                theme::palette().fg
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             }))
             .padding([5, 12])
             .style(theme::segmented_item_button(all_src_active))
@@ -245,9 +249,9 @@ pub(super) fn catalog_search_block<'a>(
             let active = app.source_filter.as_deref() == Some(src.id.as_str());
             source_chip_row = source_chip_row.push(
                 button(text(&src.id).size(12).color(if active {
-                    theme::FG
+                    theme::palette().fg
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 }))
                 .padding([5, 12])
                 .style(theme::segmented_item_button(active))
@@ -259,9 +263,9 @@ pub(super) fn catalog_search_block<'a>(
         let all_plat_active = app.platform_filter.is_none();
         platform_chip_row = platform_chip_row.push(
             button(text("All Platforms").size(12).color(if all_plat_active {
-                theme::FG
+                theme::palette().fg
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             }))
             .padding([5, 12])
             .style(theme::segmented_item_button(all_plat_active))
@@ -271,9 +275,9 @@ pub(super) fn catalog_search_block<'a>(
             let active = app.platform_filter == Some(target);
             platform_chip_row = platform_chip_row.push(
                 button(text(target.as_str()).size(12).color(if active {
-                    theme::FG
+                    theme::palette().fg
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 }))
                 .padding([5, 12])
                 .style(theme::segmented_item_button(active))
@@ -343,13 +347,13 @@ pub(super) fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         column![
             text("Workspace & Upstream Catalog")
                 .size(15)
-                .color(theme::FG),
+                .color(theme::palette().fg),
             text(format!(
                 "{total_indexed} item(s) indexed across {source_count} source(s) · showing {}",
                 items.len()
             ))
             .size(12)
-            .color(theme::FG_MUTED),
+            .color(theme::palette().fg_muted),
         ]
         .spacing(2),
     ]
@@ -359,13 +363,13 @@ pub(super) fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         content = content.push(
             container(
                 column![
-                    icons::icon(icons::FOLDER, 22.0, theme::FG_SUBTLE),
+                    icons::icon(icons::FOLDER, 22.0, theme::palette().fg_subtle),
                     text("No components match this source or filter")
                         .size(14)
-                        .color(theme::FG),
+                        .color(theme::palette().fg),
                     text("Try reloading or changing the source path in Settings → Git & Cache.")
                         .size(12)
-                        .color(theme::FG_MUTED),
+                        .color(theme::palette().fg_muted),
                 ]
                 .spacing(8)
                 .align_x(Alignment::Center),
@@ -385,7 +389,7 @@ pub(super) fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
                 format!("+  See {remaining} more")
             };
             content = content.push(
-                button(text(lbl).size(12).color(theme::FG_MUTED))
+                button(text(lbl).size(12).color(theme::palette().fg_muted))
                     .padding([4, 6])
                     .style(theme::ghost_button)
                     .on_press(Message::ToggleExpandCatalog),
@@ -427,37 +431,44 @@ pub(super) fn multi_component_plugins_section<'a>(
                 icons::CHEVRON_DOWN,
                 13.0,
                 if expanded {
-                    theme::FG
+                    theme::palette().fg
                 } else {
-                    theme::FG_SUBTLE
+                    theme::palette().fg_subtle
                 }
             ),
-            text(plugin_id.to_string()).size(13).color(theme::FG),
+            text(plugin_id.to_string())
+                .size(13)
+                .color(theme::palette().fg),
             pill(
                 src_id.to_string(),
-                theme::PILL_PLUGIN.0,
-                theme::PILL_PLUGIN.1,
+                theme::palette().pill_plugin.0,
+                theme::palette().pill_plugin.1,
                 None
             ),
             pill(
                 format!("{} components · ~{group_tokens} tok", items.len()),
-                theme::TRACK_BG,
-                theme::FG_MUTED,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
                 None,
             ),
             Space::new().width(Length::Fill),
-            button(text("Stage Group").size(10).color(theme::FG_SOFT))
+            button(text("Stage Group").size(10).color(theme::palette().fg_soft))
                 .padding([3, 8])
                 .style(theme::secondary_button)
                 .on_press(Message::RequestStageGroup(group_key.clone())),
             text(if expanded { "Collapse" } else { "Cherry-Pick" })
                 .size(11)
-                .color(theme::LINK_BLUE),
+                .color(theme::palette().link_blue),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
         if let Some(license) = items.iter().find_map(|c| c.license.as_deref()) {
-            hdr_row = hdr_row.push(pill(license, theme::TRACK_BG, theme::FG_SUBTLE, None));
+            hdr_row = hdr_row.push(pill(
+                license,
+                theme::palette().track_bg,
+                theme::palette().fg_subtle,
+                None,
+            ));
         }
 
         card = card.push(
@@ -480,11 +491,11 @@ pub(super) fn multi_component_plugins_section<'a>(
                 let mut item_row = row![
                     pill(
                         component_kind_label(comp.kind),
-                        theme::TRACK_BG,
-                        theme::FG_SOFT,
+                        theme::palette().track_bg,
+                        theme::palette().fg_soft,
                         None,
                     ),
-                    text(&comp.id).size(12).color(theme::FG),
+                    text(&comp.id).size(12).color(theme::palette().fg),
                     Space::new().width(Length::Fill),
                 ]
                 .spacing(6)
@@ -492,13 +503,13 @@ pub(super) fn multi_component_plugins_section<'a>(
                 for plat in &comp.supported_platforms {
                     item_row = item_row.push(pill(
                         plat.as_str(),
-                        theme::PILL_GLOBAL.0,
-                        theme::PILL_GLOBAL.1,
+                        theme::palette().pill_global.0,
+                        theme::palette().pill_global.1,
                         None,
                     ));
                 }
                 item_row = item_row.push(
-                    button(text("Pin").size(10).color(theme::FG_SOFT))
+                    button(text("Pin").size(10).color(theme::palette().fg_soft))
                         .padding([3, 7])
                         .style(theme::secondary_button)
                         .on_press(Message::SaveStandaloneSkill {
@@ -507,7 +518,7 @@ pub(super) fn multi_component_plugins_section<'a>(
                         }),
                 );
                 item_row = item_row.push(
-                    button(text("Detach").size(10).color(theme::FG_SOFT))
+                    button(text("Detach").size(10).color(theme::palette().fg_soft))
                         .padding([3, 7])
                         .style(theme::secondary_button)
                         .on_press(Message::SaveStandaloneSkill {
@@ -548,7 +559,7 @@ pub(super) fn multi_component_plugins_section<'a>(
     column![
         text("Grouped Packs & Sub-Plugins (Cherry-Pick)")
             .size(14)
-            .color(theme::FG),
+            .color(theme::palette().fg),
         container(card)
             .width(Length::Fill)
             .style(theme::grouped_card_style),
@@ -564,16 +575,16 @@ pub(super) fn standalone_skills_section<'a>(app: &'a Cockpit) -> Element<'a, Mes
             rows = rows.push(thin_divider());
         }
         let (badge_lbl, (bg, fg)) = if rec.origin.is_detached() {
-            ("Detached Local", theme::PILL_WARN)
+            ("Detached Local", theme::palette().pill_warn)
         } else {
-            ("Pinned Upstream", theme::PILL_TEAM)
+            ("Pinned Upstream", theme::palette().pill_team)
         };
         let mut r = row![
-            text(&rec.id).size(12).color(theme::FG),
+            text(&rec.id).size(12).color(theme::palette().fg),
             pill(
                 &rec.source_id,
-                theme::PILL_PLUGIN.0,
-                theme::PILL_PLUGIN.1,
+                theme::palette().pill_plugin.0,
+                theme::palette().pill_plugin.1,
                 None
             ),
             pill(badge_lbl, bg, fg, None),
@@ -622,11 +633,13 @@ pub(super) fn standalone_skills_section<'a>(app: &'a Cockpit) -> Element<'a, Mes
 
     column![
         row![
-            text("Saved Standalone Skills").size(14).color(theme::FG),
+            text("Saved Standalone Skills")
+                .size(14)
+                .color(theme::palette().fg),
             pill(
                 app.standalone_skills.len().to_string(),
-                theme::TRACK_BG,
-                theme::FG_MUTED,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
                 None,
             ),
         ]
@@ -660,27 +673,27 @@ pub(super) fn catalog_item_cell<'a>(
     let blocked = (unsupported.is_some() || no_project) && !selected;
     let (code, t_bg, t_fg) = if unsupported.is_some() && !selected {
         let (c, _, _) = component_tile_spec(comp.kind);
-        (c, theme::TRACK_BG, theme::FG_SUBTLE)
+        (c, theme::palette().track_bg, theme::palette().fg_subtle)
     } else {
         component_tile_spec(comp.kind)
     };
     let title_color = if unsupported.is_some() && !selected {
-        theme::FG_SUBTLE
+        theme::palette().fg_subtle
     } else {
-        theme::FG
+        theme::palette().fg
     };
     let desc_color = if unsupported.is_some() && !selected {
         Color {
             a: 0.6,
-            ..theme::FG_SUBTLE
+            ..theme::palette().fg_subtle
         }
     } else {
-        theme::FG_MUTED
+        theme::palette().fg_muted
     };
     let (src_bg, src_fg) = if unsupported.is_some() && !selected {
-        (theme::TRACK_BG, theme::FG_SUBTLE)
+        (theme::palette().track_bg, theme::palette().fg_subtle)
     } else {
-        theme::PILL_PLUGIN
+        theme::palette().pill_plugin
     };
 
     let mut title_row = row![
@@ -707,21 +720,25 @@ pub(super) fn catalog_item_cell<'a>(
         };
         title_row = title_row.push(pill(
             plat_lbl,
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None,
         ));
     }
     match comp.risk_tier {
         RiskTier::Tier1Executable => {
-            title_row =
-                title_row.push(pill("Tier 1", theme::PILL_WARN.0, theme::PILL_WARN.1, None));
+            title_row = title_row.push(pill(
+                "Tier 1",
+                theme::palette().pill_warn.0,
+                theme::palette().pill_warn.1,
+                None,
+            ));
         }
         RiskTier::Tier2Runtime => {
             title_row = title_row.push(pill(
                 "Tier 2",
-                theme::PILL_DANGER.0,
-                theme::PILL_DANGER.1,
+                theme::palette().pill_danger.0,
+                theme::palette().pill_danger.1,
                 None,
             ));
         }
@@ -765,9 +782,9 @@ pub(super) fn catalog_item_cell<'a>(
                 action_icon,
                 16.0,
                 if blocked {
-                    theme::BORDER_STRONG
+                    theme::palette().border_strong
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 },
                 if blocked {
                     None

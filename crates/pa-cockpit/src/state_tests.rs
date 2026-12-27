@@ -10,9 +10,9 @@ use pa_core::{
 
 use crate::config::{SourceConfig, expand_tilde, load_config};
 use crate::state::{
-    BreakdownCategory, Cockpit, ComponentSyncState, CreateProjectTab, InspectedTarget,
-    InventoryOriginFilter, InventoryPlatformFilter, MainView, Message, OverlayModal,
-    SettingsSection, folder_attribution_label, is_component_selected, make_selection_key,
+    BreakdownCategory, Cockpit, ComponentSyncState, InspectedTarget, InventoryOriginFilter,
+    InventoryPlatformFilter, MainView, Message, OverlayModal, SettingsSection,
+    folder_attribution_label, is_component_selected, make_selection_key,
 };
 
 struct TempConfigGuard {
@@ -115,6 +115,31 @@ fn persists_and_reloads_cockpit_config() {
 }
 
 #[test]
+fn persists_theme_mode_and_switches_palette_tokens() {
+    let cfg = TempConfigGuard::new("theme-mode");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    assert_eq!(app.theme_mode, crate::config::AppTheme::Dark);
+    let dark = crate::theme::palette();
+    assert!(dark.canvas.r < dark.fg.r);
+
+    let _ = app.update(Message::SetThemeMode(crate::config::AppTheme::Light));
+    assert_eq!(app.theme_mode, crate::config::AppTheme::Light);
+    assert!(crate::theme::is_light_mode());
+    let light = crate::theme::palette();
+    assert!(light.canvas.r > light.fg.r);
+
+    let saved = load_config(&cfg.path).expect("saved config");
+    assert_eq!(saved.theme_mode, crate::config::AppTheme::Light);
+
+    let reloaded = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    assert_eq!(reloaded.theme_mode, crate::config::AppTheme::Light);
+    assert_eq!(crate::theme::palette().canvas, crate::theme::LIGHT.canvas);
+
+    // Restore default Dark mode so other tests observe consistent baseline state.
+    crate::theme::set_theme(crate::config::AppTheme::Dark);
+}
+
+#[test]
 fn switches_views_and_manages_pinned_projects() {
     let cfg = TempConfigGuard::new("views-and-pins");
     let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
@@ -181,7 +206,6 @@ fn creates_project_via_modal_and_computes_stacked_context_cost() {
 
     let _ = app.update(Message::OpenCreateProject);
     assert_eq!(app.overlay, OverlayModal::CreateProject);
-    assert_eq!(app.create_tab, CreateProjectTab::LocalMachine);
 
     let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-v21-demo".into()));
     let _ = app.update(Message::AddDraftFolderFromInput);
@@ -1170,11 +1194,17 @@ fn viewport_resize_toast_dismiss_and_async_folder_picked() {
     );
 
     let before_cache = crate::icons::cache_len_for_test();
-    let _: iced::Element<'_, Message> =
-        crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+    let _: iced::Element<'_, Message> = crate::icons::icon(
+        crate::icons::SETTINGS,
+        14.0,
+        crate::theme::palette().fg_muted,
+    );
     let after_first = crate::icons::cache_len_for_test();
-    let _: iced::Element<'_, Message> =
-        crate::icons::icon(crate::icons::SETTINGS, 14.0, crate::theme::FG_MUTED);
+    let _: iced::Element<'_, Message> = crate::icons::icon(
+        crate::icons::SETTINGS,
+        14.0,
+        crate::theme::palette().fg_muted,
+    );
     let after_second = crate::icons::cache_len_for_test();
     assert!(after_first >= before_cache);
     assert_eq!(after_first, after_second);

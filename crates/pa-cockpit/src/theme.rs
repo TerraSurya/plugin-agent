@@ -1,94 +1,276 @@
-//! Antigravity-aligned v2.1 design tokens (Option A) synced with `docs/design/tokens.json`.
+//! Dual-mode design tokens synced with `docs/design/tokens.json` (`mode1` Dark / `mode2` Light).
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::widget::{button, container, text_editor, text_input};
 use iced::{Background, Border, Color, Theme};
 
-// 4-Level Monochrome Surface Hierarchy
-pub const CHROME: Color = Color::from_rgb(0.067, 0.071, 0.078); // #111214
-pub const CANVAS: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
-pub const CARD: Color = Color::from_rgb(0.031, 0.035, 0.043); // #08090B
-pub const CODE_BG: Color = Color::from_rgb(0.020, 0.024, 0.031); // #050608
-pub const ELEVATED: Color = Color::from_rgb(0.078, 0.082, 0.098); // #141519
-pub const POPOVER_BG: Color = Color::from_rgb(0.094, 0.098, 0.110); // #18191C
-pub const ACTIVE: Color = Color::from_rgb(0.141, 0.149, 0.165); // #24262A
-pub const FOOTER_BTN: Color = Color::from_rgb(0.106, 0.114, 0.129); // #1B1D21
-pub const MODAL_ADD_BTN: Color = Color::from_rgb(0.157, 0.165, 0.184); // #282A2F
-pub const TRACK_BG: Color = Color::from_rgb(0.118, 0.125, 0.145); // #1E2025
-pub const SWITCH_OFF: Color = Color::from_rgb(0.165, 0.173, 0.196); // #2A2C32
+use crate::config::AppTheme;
 
-// Hairline Borders
-pub const BORDER_SUBTLE: Color = Color::from_rgb(0.110, 0.118, 0.133); // #1C1E22
-pub const BORDER: Color = Color::from_rgb(0.149, 0.157, 0.180); // #26282E
-pub const BORDER_STRONG: Color = Color::from_rgb(0.227, 0.239, 0.271); // #3A3D45
-pub const POPOVER_BORDER: Color = Color::from_rgb(0.180, 0.188, 0.212); // #2E3036
+static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
 
-// Ink Hierarchy
-pub const FG: Color = Color::from_rgb(0.957, 0.957, 0.961); // #F4F4F5
-pub const FG_SOFT: Color = Color::from_rgb(0.831, 0.831, 0.847); // #D4D4D8
-pub const FG_MUTED: Color = Color::from_rgb(0.612, 0.639, 0.686); // #9CA3AF
-pub const FG_SUBTLE: Color = Color::from_rgb(0.545, 0.569, 0.620); // #8B919E
+pub fn set_theme(mode: AppTheme) {
+    LIGHT_MODE.store(mode == AppTheme::Light, Ordering::Relaxed);
+}
 
-// Primary Monochrome Action + Subtle Functional Semantic Accents (Option A)
-pub const ACCENT_PRIMARY: Color = Color::from_rgb(0.957, 0.957, 0.961); // #F4F4F5
-pub const ACCENT_PRIMARY_FG: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
-pub const CONTROL_ACTIVE: Color = Color::from_rgb(0.231, 0.510, 0.965); // #3B82F6
-pub const MODE_SELECTED_BG: Color = Color::from_rgb(0.039, 0.071, 0.125); // #0A1220
-pub const LINK_BLUE: Color = Color::from_rgb(0.475, 0.722, 1.0); // #79B8FF
+#[cfg(test)]
+pub fn is_light_mode() -> bool {
+    LIGHT_MODE.load(Ordering::Relaxed)
+}
 
-// Category Progress Bars & Legend Dots
-pub const CAT_RULES: Color = Color::from_rgb(0.306, 0.549, 1.0); // #4E8CFF
-pub const CAT_SKILLS: Color = Color::from_rgb(0.247, 0.725, 0.314); // #3FB950
-pub const CAT_MCP: Color = Color::from_rgb(0.639, 0.443, 0.969); // #A371F7
-pub const CAT_HOOKS: Color = Color::from_rgb(0.961, 0.620, 0.043); // #F59E0B
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    // Core surfaces
+    pub chrome: Color,
+    pub canvas: Color,
+    pub drawer: Color,
+    pub card: Color,
+    pub code_bg: Color,
+    pub elevated: Color,
+    pub popover_bg: Color,
+    pub active: Color,
+    pub footer_btn: Color,
+    pub modal_add_btn: Color,
+    pub modal_add_hover: Color,
+    pub modal_add_border: Color,
+    pub outlined_cta_border: Color,
+    pub segmented_hover: Color,
+    pub track_bg: Color,
+    pub switch_off: Color,
 
-// Safety & Diff Accents
-pub const TIER1_AMBER: Color = Color::from_rgb(0.961, 0.620, 0.043); // #F59E0B
-pub const TIER2_RED: Color = Color::from_rgb(0.937, 0.267, 0.267); // #EF4444
-pub const DANGER_FG: Color = Color::from_rgb(0.988, 0.647, 0.647); // #FCA5A5
-pub const DANGER_BG: Color = Color::from_rgb(0.165, 0.071, 0.082); // #2A1215
-pub const WARN_BG: Color = Color::from_rgb(0.118, 0.086, 0.043); // #1E160B
+    // Borders
+    pub border_subtle: Color,
+    pub border: Color,
+    pub border_strong: Color,
+    pub popover_border: Color,
 
-// Tinted Pill Pairs (bg, fg)
-pub const PILL_GLOBAL: (Color, Color) = (
-    Color::from_rgb(0.090, 0.129, 0.188),
-    Color::from_rgb(0.475, 0.722, 1.0),
-);
-pub const PILL_PLUGIN: (Color, Color) = (
-    Color::from_rgb(0.141, 0.098, 0.204),
-    Color::from_rgb(0.769, 0.631, 1.0),
-);
-pub const PILL_TEAM: (Color, Color) = (
-    Color::from_rgb(0.082, 0.141, 0.098),
-    Color::from_rgb(0.431, 0.906, 0.627),
-);
-pub const PILL_LOCAL: (Color, Color) = (
-    Color::from_rgb(0.118, 0.125, 0.145),
-    Color::from_rgb(0.831, 0.831, 0.847),
-);
-pub const PILL_WARN: (Color, Color) = (Color::from_rgb(0.165, 0.122, 0.071), TIER1_AMBER);
-pub const PILL_DANGER: (Color, Color) = (DANGER_BG, DANGER_FG);
+    // Text
+    pub fg: Color,
+    pub fg_soft: Color,
+    pub fg_muted: Color,
+    pub fg_subtle: Color,
 
-pub const BACKDROP: Color = Color {
-    r: 0.0,
-    g: 0.0,
-    b: 0.0,
-    a: 0.72,
+    // Interactive accents
+    pub accent_primary: Color,
+    pub accent_primary_fg: Color,
+    pub accent_primary_hover: Color,
+    pub accent_primary_press: Color,
+    pub control_active: Color,
+    pub mode_selected_bg: Color,
+    pub link_blue: Color,
+
+    // Category accents
+    pub cat_rules: Color,
+    pub cat_skills: Color,
+    pub cat_mcp: Color,
+    pub cat_hooks: Color,
+
+    // Safety & diff accents
+    pub tier1_amber: Color,
+    pub tier2_red: Color,
+    pub danger_fg: Color,
+    pub danger_bg: Color,
+    pub danger_hover: Color,
+    pub warn_bg: Color,
+
+    // Tinted pill pairs (bg, fg)
+    pub pill_global: (Color, Color),
+    pub pill_plugin: (Color, Color),
+    pub pill_team: (Color, Color),
+    pub pill_local: (Color, Color),
+    pub pill_warn: (Color, Color),
+    pub pill_danger: (Color, Color),
+
+    pub backdrop: Color,
+}
+
+pub const DARK: Palette = Palette {
+    chrome: Color::from_rgb(0.067, 0.071, 0.078),  // #111214
+    canvas: Color::from_rgb(0.0, 0.0, 0.0),        // #000000
+    drawer: Color::from_rgb(0.039, 0.043, 0.055),  // #0A0B0E
+    card: Color::from_rgb(0.031, 0.035, 0.043),    // #08090B
+    code_bg: Color::from_rgb(0.020, 0.024, 0.031), // #050608
+    elevated: Color::from_rgb(0.078, 0.082, 0.098), // #141519
+    popover_bg: Color::from_rgb(0.094, 0.098, 0.110), // #18191C
+    active: Color::from_rgb(0.141, 0.149, 0.165),  // #24262A
+    footer_btn: Color::from_rgb(0.106, 0.114, 0.129), // #1B1D21
+    modal_add_btn: Color::from_rgb(0.157, 0.165, 0.184), // #282A2F
+    modal_add_hover: Color::from_rgb(0.20, 0.21, 0.24),
+    modal_add_border: Color::from_rgb(0.204, 0.216, 0.243), // #34373E
+    outlined_cta_border: Color::from_rgb(0.165, 0.173, 0.188), // #2A2C30
+    segmented_hover: Color::from_rgb(0.10, 0.11, 0.125),
+    track_bg: Color::from_rgb(0.118, 0.125, 0.145), // #1E2025
+    switch_off: Color::from_rgb(0.165, 0.173, 0.196), // #2A2C32
+
+    border_subtle: Color::from_rgb(0.110, 0.118, 0.133), // #1C1E22
+    border: Color::from_rgb(0.149, 0.157, 0.180),        // #26282E
+    border_strong: Color::from_rgb(0.227, 0.239, 0.271), // #3A3D45
+    popover_border: Color::from_rgb(0.180, 0.188, 0.212), // #2E3036
+
+    fg: Color::from_rgb(0.957, 0.957, 0.961),      // #F4F4F5
+    fg_soft: Color::from_rgb(0.831, 0.831, 0.847), // #D4D4D8
+    fg_muted: Color::from_rgb(0.612, 0.639, 0.686), // #9CA3AF
+    fg_subtle: Color::from_rgb(0.545, 0.569, 0.620), // #8B919E
+
+    accent_primary: Color::from_rgb(0.957, 0.957, 0.961), // #F4F4F5
+    accent_primary_fg: Color::from_rgb(0.0, 0.0, 0.0),    // #000000
+    accent_primary_hover: Color::from_rgb(0.86, 0.86, 0.88),
+    accent_primary_press: Color::from_rgb(0.76, 0.76, 0.79),
+    control_active: Color::from_rgb(0.231, 0.510, 0.965), // #3B82F6
+    mode_selected_bg: Color::from_rgb(0.039, 0.071, 0.125), // #0A1220
+    link_blue: Color::from_rgb(0.475, 0.722, 1.0),        // #79B8FF
+
+    cat_rules: Color::from_rgb(0.306, 0.549, 1.0), // #4E8CFF
+    cat_skills: Color::from_rgb(0.247, 0.725, 0.314), // #3FB950
+    cat_mcp: Color::from_rgb(0.639, 0.443, 0.969), // #A371F7
+    cat_hooks: Color::from_rgb(0.961, 0.620, 0.043), // #F59E0B
+
+    tier1_amber: Color::from_rgb(0.961, 0.620, 0.043), // #F59E0B
+    tier2_red: Color::from_rgb(0.937, 0.267, 0.267),   // #EF4444
+    danger_fg: Color::from_rgb(0.988, 0.647, 0.647),   // #FCA5A5
+    danger_bg: Color::from_rgb(0.165, 0.071, 0.082),   // #2A1215
+    danger_hover: Color::from_rgb(0.25, 0.09, 0.10),
+    warn_bg: Color::from_rgb(0.118, 0.086, 0.043), // #1E160B
+
+    pill_global: (
+        Color::from_rgb(0.090, 0.129, 0.188),
+        Color::from_rgb(0.475, 0.722, 1.0),
+    ),
+    pill_plugin: (
+        Color::from_rgb(0.141, 0.098, 0.204),
+        Color::from_rgb(0.769, 0.631, 1.0),
+    ),
+    pill_team: (
+        Color::from_rgb(0.082, 0.141, 0.098),
+        Color::from_rgb(0.431, 0.906, 0.627),
+    ),
+    pill_local: (
+        Color::from_rgb(0.118, 0.125, 0.145),
+        Color::from_rgb(0.831, 0.831, 0.847),
+    ),
+    pill_warn: (
+        Color::from_rgb(0.165, 0.122, 0.071),
+        Color::from_rgb(0.961, 0.620, 0.043),
+    ),
+    pill_danger: (
+        Color::from_rgb(0.165, 0.071, 0.082),
+        Color::from_rgb(0.988, 0.647, 0.647),
+    ),
+
+    backdrop: Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.72,
+    },
 };
 
+pub const LIGHT: Palette = Palette {
+    chrome: Color::from_rgb(0.953, 0.957, 0.965),  // #F3F4F6
+    canvas: Color::from_rgb(1.0, 1.0, 1.0),        // #FFFFFF
+    drawer: Color::from_rgb(0.976, 0.980, 0.984),  // #F9FAFB
+    card: Color::from_rgb(0.980, 0.980, 0.984),    // #FAFAFB
+    code_bg: Color::from_rgb(0.953, 0.957, 0.965), // #F3F4F6
+    elevated: Color::from_rgb(0.957, 0.957, 0.961), // #F4F4F5
+    popover_bg: Color::from_rgb(1.0, 1.0, 1.0),    // #FFFFFF
+    active: Color::from_rgb(0.894, 0.894, 0.906),  // #E4E4E7
+    footer_btn: Color::from_rgb(0.933, 0.937, 0.945), // #EEEFF1
+    modal_add_btn: Color::from_rgb(0.945, 0.949, 0.957), // #F1F2F4
+    modal_add_hover: Color::from_rgb(0.894, 0.898, 0.910),
+    modal_add_border: Color::from_rgb(0.796, 0.808, 0.827), // #CBD0D3
+    outlined_cta_border: Color::from_rgb(0.831, 0.831, 0.847), // #D4D4D8
+    segmented_hover: Color::from_rgb(0.918, 0.922, 0.933),
+    track_bg: Color::from_rgb(0.898, 0.906, 0.922), // #E5E7EB
+    switch_off: Color::from_rgb(0.820, 0.835, 0.859), // #D1D5DB
+
+    border_subtle: Color::from_rgb(0.898, 0.906, 0.922), // #E5E7EB
+    border: Color::from_rgb(0.831, 0.831, 0.847),        // #D4D4D8
+    border_strong: Color::from_rgb(0.631, 0.631, 0.667), // #A1A1AA
+    popover_border: Color::from_rgb(0.831, 0.831, 0.847), // #D4D4D8
+
+    fg: Color::from_rgb(0.067, 0.071, 0.078), // #111214
+    fg_soft: Color::from_rgb(0.216, 0.255, 81.0 / 255.0), // #374151
+    fg_muted: Color::from_rgb(0.322, 0.322, 0.357), // #52525B
+    fg_subtle: Color::from_rgb(0.392, 0.455, 0.545), // #64748B
+
+    accent_primary: Color::from_rgb(0.067, 0.071, 0.078), // #111214
+    accent_primary_fg: Color::from_rgb(1.0, 1.0, 1.0),    // #FFFFFF
+    accent_primary_hover: Color::from_rgb(0.18, 0.19, 0.21),
+    accent_primary_press: Color::from_rgb(0.26, 0.27, 0.30),
+    control_active: Color::from_rgb(0.145, 0.388, 0.922), // #2563EB
+    mode_selected_bg: Color::from_rgb(0.937, 0.965, 1.0), // #EFF6FF
+    link_blue: Color::from_rgb(0.114, 0.306, 0.847),      // #1D4ED8
+
+    cat_rules: Color::from_rgb(0.145, 0.388, 0.922), // #2563EB
+    cat_skills: Color::from_rgb(0.086, 0.639, 0.290), // #16A34A
+    cat_mcp: Color::from_rgb(0.486, 0.227, 0.929),   // #7C3AED
+    cat_hooks: Color::from_rgb(0.851, 0.467, 0.024), // #D97706
+
+    tier1_amber: Color::from_rgb(0.706, 0.325, 0.035), // #B45309
+    tier2_red: Color::from_rgb(0.725, 0.110, 0.110),   // #B91C1C
+    danger_fg: Color::from_rgb(0.600, 0.106, 0.106),   // #991B1B
+    danger_bg: Color::from_rgb(0.996, 0.949, 0.949),   // #FEF2F2
+    danger_hover: Color::from_rgb(0.996, 0.886, 0.886),
+    warn_bg: Color::from_rgb(1.0, 0.984, 0.922), // #FFFBEB
+
+    pill_global: (
+        Color::from_rgb(0.859, 0.918, 0.996),
+        Color::from_rgb(0.114, 0.306, 0.847),
+    ),
+    pill_plugin: (
+        Color::from_rgb(0.929, 0.914, 0.996),
+        Color::from_rgb(0.427, 0.157, 0.851),
+    ),
+    pill_team: (
+        Color::from_rgb(0.863, 0.988, 0.906),
+        Color::from_rgb(0.082, 0.502, 0.239),
+    ),
+    pill_local: (
+        Color::from_rgb(0.953, 0.957, 0.965),
+        Color::from_rgb(0.216, 0.255, 81.0 / 255.0),
+    ),
+    pill_warn: (
+        Color::from_rgb(0.996, 0.953, 0.780),
+        Color::from_rgb(0.706, 0.325, 0.035),
+    ),
+    pill_danger: (
+        Color::from_rgb(0.996, 0.949, 0.949),
+        Color::from_rgb(0.600, 0.106, 0.106),
+    ),
+
+    backdrop: Color {
+        r: 0.067,
+        g: 0.071,
+        b: 0.078,
+        a: 0.36,
+    },
+};
+
+#[inline]
+pub fn palette() -> &'static Palette {
+    if LIGHT_MODE.load(Ordering::Relaxed) {
+        &LIGHT
+    } else {
+        &DARK
+    }
+}
+
 pub fn chrome_bg(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CHROME)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.chrome)),
+        text_color: Some(p.fg),
         ..Default::default()
     }
 }
 
 pub fn inset_canvas_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CANVAS)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.canvas)),
+        text_color: Some(p.fg),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: p.border_subtle,
             width: 1.0,
             radius: 14.0.into(),
         },
@@ -97,11 +279,12 @@ pub fn inset_canvas_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn drawer_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.039, 0.043, 0.055))),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.drawer)),
+        text_color: Some(p.fg),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: p.border_subtle,
             width: 1.0,
             radius: 14.0.into(),
         },
@@ -110,11 +293,12 @@ pub fn drawer_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn grouped_card_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CARD)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.card)),
+        text_color: Some(p.fg),
         border: Border {
-            color: BORDER,
+            color: p.border,
             width: 1.0,
             radius: 10.0.into(),
         },
@@ -123,11 +307,12 @@ pub fn grouped_card_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn code_box_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CODE_BG)),
-        text_color: Some(FG_SOFT),
+        background: Some(Background::Color(p.code_bg)),
+        text_color: Some(p.fg_soft),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: p.border_subtle,
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -136,11 +321,12 @@ pub fn code_box_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn popover_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(POPOVER_BG)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.popover_bg)),
+        text_color: Some(p.fg),
         border: Border {
-            color: POPOVER_BORDER,
+            color: p.popover_border,
             width: 1.0,
             radius: 10.0.into(),
         },
@@ -149,36 +335,43 @@ pub fn popover_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn modal_style(border_color: Color) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        background: Some(Background::Color(ELEVATED)),
-        text_color: Some(FG),
-        border: Border {
-            color: border_color,
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        ..Default::default()
+    move |_theme| {
+        let p = palette();
+        container::Style {
+            background: Some(Background::Color(p.elevated)),
+            text_color: Some(p.fg),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 14.0.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
 pub fn warn_banner_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        background: Some(Background::Color(WARN_BG)),
-        border: Border {
-            color: TIER1_AMBER,
-            width: 1.0,
-            radius: radius.into(),
-        },
-        ..Default::default()
+    move |_theme| {
+        let p = palette();
+        container::Style {
+            background: Some(Background::Color(p.warn_bg)),
+            border: Border {
+                color: p.tier1_amber,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
 pub fn settings_shell_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CANVAS)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.canvas)),
+        text_color: Some(p.fg),
         border: Border {
-            color: BORDER_STRONG,
+            color: p.border_strong,
             width: 1.0,
             radius: 14.0.into(),
         },
@@ -187,11 +380,12 @@ pub fn settings_shell_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn settings_left_nav_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(CHROME)),
-        text_color: Some(FG),
+        background: Some(Background::Color(p.chrome)),
+        text_color: Some(p.fg),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: p.border_subtle,
             width: 1.0,
             radius: 14.0.into(),
         },
@@ -200,8 +394,9 @@ pub fn settings_left_nav_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn backdrop_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(BACKDROP)),
+        background: Some(Background::Color(p.backdrop)),
         ..Default::default()
     }
 }
@@ -236,10 +431,11 @@ pub fn tile_style(bg: Color) -> impl Fn(&Theme) -> container::Style {
 }
 
 pub fn segmented_track_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(ELEVATED)),
+        background: Some(Background::Color(p.elevated)),
         border: Border {
-            color: BORDER,
+            color: p.border,
             width: 1.0,
             radius: 999.0.into(),
         },
@@ -248,8 +444,9 @@ pub fn segmented_track_style(_theme: &Theme) -> container::Style {
 }
 
 pub fn bar_track_style(_theme: &Theme) -> container::Style {
+    let p = palette();
     container::Style {
-        background: Some(Background::Color(TRACK_BG)),
+        background: Some(Background::Color(p.track_bg)),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -272,14 +469,15 @@ pub fn bar_seg_style(color: Color, rounded: bool) -> impl Fn(&Theme) -> containe
 }
 
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb(0.86, 0.86, 0.88),
-        button::Status::Pressed => Color::from_rgb(0.76, 0.76, 0.79),
-        _ => ACCENT_PRIMARY,
+        button::Status::Hovered => p.accent_primary_hover,
+        button::Status::Pressed => p.accent_primary_press,
+        _ => p.accent_primary,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: ACCENT_PRIMARY_FG,
+        text_color: p.accent_primary_fg,
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -290,10 +488,11 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let (bg, text_color, border_color) = match status {
-        button::Status::Hovered | button::Status::Pressed => (ACTIVE, FG, BORDER),
-        button::Status::Disabled => (CARD, FG_SUBTLE, BORDER_SUBTLE),
-        _ => (FOOTER_BTN, FG, BORDER),
+        button::Status::Hovered | button::Status::Pressed => (p.active, p.fg, p.border),
+        button::Status::Disabled => (p.card, p.fg_subtle, p.border_subtle),
+        _ => (p.footer_btn, p.fg, p.border),
     };
     button::Style {
         background: Some(Background::Color(bg)),
@@ -308,15 +507,16 @@ pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style
 }
 
 pub fn outlined_cta_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => ACTIVE,
+        button::Status::Hovered | button::Status::Pressed => p.active,
         _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG_SOFT,
+        text_color: p.fg_soft,
         border: Border {
-            color: Color::from_rgb(0.165, 0.173, 0.188), // #2A2C30
+            color: p.outlined_cta_border,
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -325,13 +525,14 @@ pub fn outlined_cta_button(_theme: &Theme, status: button::Status) -> button::St
 }
 
 pub fn full_add_folder_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => ACTIVE,
-        _ => FOOTER_BTN,
+        button::Status::Hovered | button::Status::Pressed => p.active,
+        _ => p.footer_btn,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG,
+        text_color: p.fg,
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -342,15 +543,16 @@ pub fn full_add_folder_button(_theme: &Theme, status: button::Status) -> button:
 }
 
 pub fn modal_add_folder_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => Color::from_rgb(0.20, 0.21, 0.24),
-        _ => MODAL_ADD_BTN,
+        button::Status::Hovered | button::Status::Pressed => p.modal_add_hover,
+        _ => p.modal_add_btn,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG,
+        text_color: p.fg,
         border: Border {
-            color: Color::from_rgb(0.204, 0.216, 0.243), // #34373E
+            color: p.modal_add_border,
             width: 1.0,
             radius: 10.0.into(),
         },
@@ -359,15 +561,16 @@ pub fn modal_add_folder_button(_theme: &Theme, status: button::Status) -> button
 }
 
 pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => Color::from_rgb(0.25, 0.09, 0.10),
-        _ => DANGER_BG,
+        button::Status::Hovered | button::Status::Pressed => p.danger_hover,
+        _ => p.danger_bg,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: DANGER_FG,
+        text_color: p.danger_fg,
         border: Border {
-            color: TIER2_RED,
+            color: p.tier2_red,
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -376,10 +579,11 @@ pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let (bg, text_color) = match status {
-        button::Status::Hovered | button::Status::Pressed => (ACTIVE, FG_MUTED),
-        button::Status::Disabled => (Color::TRANSPARENT, BORDER_STRONG),
-        _ => (Color::TRANSPARENT, FG_MUTED),
+        button::Status::Hovered | button::Status::Pressed => (p.active, p.fg_muted),
+        button::Status::Disabled => (Color::TRANSPARENT, p.border_strong),
+        _ => (Color::TRANSPARENT, p.fg_muted),
     };
     button::Style {
         background: Some(Background::Color(bg)),
@@ -394,13 +598,14 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn ghost_danger_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette();
     let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => DANGER_BG,
+        button::Status::Hovered | button::Status::Pressed => p.danger_bg,
         _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: DANGER_FG,
+        text_color: p.danger_fg,
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -412,16 +617,17 @@ pub fn ghost_danger_button(_theme: &Theme, status: button::Status) -> button::St
 
 pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        let p = palette();
         let bg = if active {
-            ACTIVE
+            p.active
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            ELEVATED
+            p.elevated
         } else {
             Color::TRANSPARENT
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color: if active { FG } else { FG_MUTED },
+            text_color: if active { p.fg } else { p.fg_muted },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -434,16 +640,17 @@ pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> butto
 
 pub fn segmented_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        let p = palette();
         let bg = if active {
-            ACTIVE
+            p.active
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgb(0.10, 0.11, 0.125)
+            p.segmented_hover
         } else {
             Color::TRANSPARENT
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color: if active { FG } else { FG_MUTED },
+            text_color: if active { p.fg } else { p.fg_muted },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -456,18 +663,19 @@ pub fn segmented_item_button(active: bool) -> impl Fn(&Theme, button::Status) ->
 
 pub fn mode_card_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        let p = palette();
         let bg = if selected {
-            MODE_SELECTED_BG
+            p.mode_selected_bg
         } else if matches!(status, button::Status::Hovered) {
-            ELEVATED
+            p.elevated
         } else {
-            CARD
+            p.card
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color: FG,
+            text_color: p.fg,
             border: Border {
-                color: if selected { CONTROL_ACTIVE } else { BORDER },
+                color: if selected { p.control_active } else { p.border },
                 width: if selected { 1.5 } else { 1.0 },
                 radius: 10.0.into(),
             },
@@ -478,16 +686,17 @@ pub fn mode_card_button(selected: bool) -> impl Fn(&Theme, button::Status) -> bu
 
 pub fn borderless_row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        let p = palette();
         let bg = if selected {
-            ELEVATED
+            p.elevated
         } else if matches!(status, button::Status::Hovered) {
-            CARD
+            p.card
         } else {
             Color::TRANSPARENT
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color: FG,
+            text_color: p.fg,
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -499,57 +708,60 @@ pub fn borderless_row_button(selected: bool) -> impl Fn(&Theme, button::Status) 
 }
 
 pub fn search_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let p = palette();
     let border_color = match status {
-        text_input::Status::Focused { .. } => BORDER_STRONG,
-        _ => BORDER,
+        text_input::Status::Focused { .. } => p.border_strong,
+        _ => p.border,
     };
     text_input::Style {
-        background: Background::Color(ELEVATED),
+        background: Background::Color(p.elevated),
         border: Border {
             color: border_color,
             width: 1.0,
             radius: 999.0.into(),
         },
-        icon: FG_SUBTLE,
-        placeholder: FG_SUBTLE,
-        value: FG,
-        selection: ACTIVE,
+        icon: p.fg_subtle,
+        placeholder: p.fg_subtle,
+        value: p.fg,
+        selection: p.active,
     }
 }
 
 pub fn plain_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let p = palette();
     let border_color = match status {
-        text_input::Status::Focused { .. } => BORDER_STRONG,
-        _ => BORDER,
+        text_input::Status::Focused { .. } => p.border_strong,
+        _ => p.border,
     };
     text_input::Style {
-        background: Background::Color(CODE_BG),
+        background: Background::Color(p.code_bg),
         border: Border {
             color: border_color,
             width: 1.0,
             radius: 8.0.into(),
         },
-        icon: FG_SUBTLE,
-        placeholder: FG_SUBTLE,
-        value: FG,
-        selection: ACTIVE,
+        icon: p.fg_subtle,
+        placeholder: p.fg_subtle,
+        value: p.fg,
+        selection: p.active,
     }
 }
 
 pub fn text_editor_style(_theme: &Theme, status: text_editor::Status) -> text_editor::Style {
+    let p = palette();
     let border_color = match status {
-        text_editor::Status::Focused { .. } => BORDER_STRONG,
-        _ => BORDER_SUBTLE,
+        text_editor::Status::Focused { .. } => p.border_strong,
+        _ => p.border_subtle,
     };
     text_editor::Style {
-        background: Background::Color(CODE_BG),
+        background: Background::Color(p.code_bg),
         border: Border {
             color: border_color,
             width: 1.0,
             radius: 8.0.into(),
         },
-        placeholder: FG_SUBTLE,
-        value: FG_SOFT,
-        selection: ACTIVE,
+        placeholder: p.fg_subtle,
+        value: p.fg_soft,
+        selection: p.active,
     }
 }

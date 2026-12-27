@@ -96,6 +96,14 @@ fn default_schema_version() -> u32 {
     CONFIG_SCHEMA_VERSION
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CockpitConfig {
     #[serde(default = "default_schema_version")]
@@ -130,6 +138,8 @@ pub struct CockpitConfig {
     pub validate_skill_on_save: bool,
     #[serde(default = "default_true")]
     pub allow_sidebar_file_edits: bool,
+    #[serde(default)]
+    pub theme_mode: AppTheme,
     #[serde(default)]
     pub standalone_skills: Vec<StandaloneSkillRecord>,
 }

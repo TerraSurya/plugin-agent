@@ -35,9 +35,9 @@ pub fn source_tile<'a, M: 'a>(
 
 pub fn toggle_switch<'a, M: Clone + 'a>(enabled: bool, on_toggle: M) -> Element<'a, M> {
     let track_bg = if enabled {
-        theme::CONTROL_ACTIVE
+        theme::palette().control_active
     } else {
-        theme::SWITCH_OFF
+        theme::palette().switch_off
     };
     let thumb = container(Space::new())
         .width(Length::Fixed(14.0))
@@ -78,11 +78,11 @@ pub fn segmented_switcher_maybe<'a, M: Clone + 'a>(
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
-            button(
-                text(label)
-                    .size(12)
-                    .color(if active { theme::FG } else { theme::FG_MUTED }),
-            )
+            button(text(label).size(12).color(if active {
+                theme::palette().fg
+            } else {
+                theme::palette().fg_muted
+            }))
             .padding([5, 12])
             .style(theme::segmented_item_button(active))
             .on_press_maybe(msg),
@@ -100,11 +100,11 @@ pub fn compact_segmented_switcher<'a, M: Clone + 'a>(
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
-            button(
-                text(label)
-                    .size(10)
-                    .color(if active { theme::FG } else { theme::FG_MUTED }),
-            )
+            button(text(label).size(10).color(if active {
+                theme::palette().fg
+            } else {
+                theme::palette().fg_muted
+            }))
             .padding([4, 6])
             .style(theme::segmented_item_button(active))
             .on_press(msg),
@@ -124,15 +124,15 @@ pub fn selectable_mode_card<'a, M: Clone + 'a>(
     on_press: M,
 ) -> Element<'a, M> {
     let ic_color = if selected {
-        theme::CONTROL_ACTIVE
+        theme::palette().control_active
     } else {
-        theme::FG_MUTED
+        theme::palette().fg_muted
     };
     button(
         column![
             icons::icon(icon_bytes, 16.0, ic_color),
-            text(title).size(13).color(theme::FG),
-            text(desc).size(11).color(theme::FG_MUTED),
+            text(title).size(13).color(theme::palette().fg),
+            text(desc).size(11).color(theme::palette().fg_muted),
         ]
         .spacing(6),
     )
@@ -206,7 +206,7 @@ pub fn dot_label<'a, M: 'a>(color: Color, label: impl Into<String>) -> Element<'
             .width(Length::Fixed(7.0))
             .height(Length::Fixed(7.0))
             .style(theme::bar_seg_style(color, true)),
-        text(label.into()).size(12).color(theme::FG_MUTED),
+        text(label.into()).size(12).color(theme::palette().fg_muted),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -224,7 +224,7 @@ pub fn with_tooltip<'a, M: 'a>(
     }
     tooltip(
         content,
-        container(text(tip_text).size(11).color(theme::FG_SOFT))
+        container(text(tip_text).size(11).color(theme::palette().fg_soft))
             .padding([5, 8])
             .style(theme::popover_style),
         position,

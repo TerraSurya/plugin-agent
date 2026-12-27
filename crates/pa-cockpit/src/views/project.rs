@@ -20,8 +20,10 @@ use super::shell::{icon_btn, thin_divider, truncate};
 pub(super) fn no_project_selected_view<'a>() -> Element<'a, Message> {
     container(
         column![
-            icons::icon(icons::FOLDER, 24.0, theme::FG_SUBTLE),
-            text("No project selected").size(15).color(theme::FG),
+            icons::icon(icons::FOLDER, 24.0, theme::palette().fg_subtle),
+            text("No project selected")
+                .size(15)
+                .color(theme::palette().fg),
             button(text("+ New Project").size(12))
                 .padding([8, 14])
                 .style(theme::primary_button)
@@ -86,18 +88,18 @@ pub(super) fn project_header<'a>(
     row![
         column![
             row![
-                text(&project.name).size(22).color(theme::FG),
+                text(&project.name).size(22).color(theme::palette().fg),
                 icon_btn(
                     icons::EDIT_PENCIL,
                     14.0,
-                    theme::FG_SUBTLE,
+                    theme::palette().fg_subtle,
                     Message::OpenSettings(SettingsSection::Project(app.active_project_idx)),
                     "Project settings",
                 ),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            text(subtitle).size(12).color(theme::FG_MUTED),
+            text(subtitle).size(12).color(theme::palette().fg_muted),
         ]
         .spacing(2)
         .width(Length::Fill),
@@ -153,12 +155,17 @@ pub(super) fn project_workspace_view<'a>(
     folder_rows = folder_rows.push(
         container(
             row![
-                icons::icon(icons::FOLDER_PRIMARY, 15.0, theme::FG),
+                icons::icon(icons::FOLDER_PRIMARY, 15.0, theme::palette().fg),
                 text(format!("{}/", project.primary_folder.trim_end_matches('/')))
                     .size(13)
-                    .color(theme::FG)
+                    .color(theme::palette().fg)
                     .width(Length::Fill),
-                pill("Primary", theme::PILL_GLOBAL.0, theme::PILL_GLOBAL.1, None),
+                pill(
+                    "Primary",
+                    theme::palette().pill_global.0,
+                    theme::palette().pill_global.1,
+                    None
+                ),
                 mode_pill,
             ]
             .spacing(10)
@@ -189,16 +196,21 @@ pub(super) fn project_workspace_view<'a>(
         folder_rows = folder_rows.push(
             container(
                 row![
-                    icons::icon(icons::FOLDER, 15.0, theme::FG_MUTED),
+                    icons::icon(icons::FOLDER, 15.0, theme::palette().fg_muted),
                     text(format!("{}/", m.trim_end_matches('/')))
                         .size(13)
-                        .color(theme::FG)
+                        .color(theme::palette().fg)
                         .width(Length::Fill),
-                    pill(badge_text, theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, None),
+                    pill(
+                        badge_text,
+                        theme::palette().pill_local.0,
+                        theme::palette().pill_local.1,
+                        None
+                    ),
                     icon_btn(
                         icons::CLOSE,
                         13.0,
-                        theme::FG_SUBTLE,
+                        theme::palette().fg_subtle,
                         Message::RemoveMemberFolder(i),
                         "Remove member folder",
                     ),
@@ -213,8 +225,8 @@ pub(super) fn project_workspace_view<'a>(
     folder_rows = folder_rows.push(
         button(
             row![
-                icons::icon(icons::PLUS, 14.0, theme::FG),
-                text("Add Folder").size(12).color(theme::FG),
+                icons::icon(icons::PLUS, 14.0, theme::palette().fg),
+                text("Add Folder").size(12).color(theme::palette().fg),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -225,7 +237,7 @@ pub(super) fn project_workspace_view<'a>(
         .on_press(Message::PickAddMemberFolderNative),
     );
     let folders_section = column![
-        text("Folders").size(14).color(theme::FG),
+        text("Folders").size(14).color(theme::palette().fg),
         container(folder_rows)
             .width(Length::Fill)
             .style(theme::grouped_card_style),
@@ -244,7 +256,7 @@ pub(super) fn project_workspace_view<'a>(
     legend = legend.push(breakdown_row(
         app,
         BreakdownCategory::Rules,
-        theme::CAT_RULES,
+        theme::palette().cat_rules,
         "Rules",
         breakdown.rules_tokens,
         limit,
@@ -253,7 +265,7 @@ pub(super) fn project_workspace_view<'a>(
     legend = legend.push(breakdown_row(
         app,
         BreakdownCategory::Skills,
-        theme::CAT_SKILLS,
+        theme::palette().cat_skills,
         "Skills",
         breakdown.skills_tokens,
         limit,
@@ -262,7 +274,7 @@ pub(super) fn project_workspace_view<'a>(
     legend = legend.push(breakdown_row(
         app,
         BreakdownCategory::McpTools,
-        theme::CAT_MCP,
+        theme::palette().cat_mcp,
         "MCP Tools",
         breakdown.mcp_tokens,
         limit,
@@ -271,7 +283,7 @@ pub(super) fn project_workspace_view<'a>(
     legend = legend.push(breakdown_row(
         app,
         BreakdownCategory::Hooks,
-        theme::CAT_HOOKS,
+        theme::palette().cat_hooks,
         "Hooks & Commands",
         breakdown.hooks_tokens,
         limit,
@@ -281,30 +293,30 @@ pub(super) fn project_workspace_view<'a>(
     let mut cost_body = column![
         text("Estimated token footprint when these rules, skills, MCP tools, and hooks are loaded by your target AI agent. Click Show breakdowns to inspect heavy items before syncing (not live AI usage).")
             .size(12)
-            .color(theme::FG_MUTED),
+            .color(theme::palette().fg_muted),
         column![
             row![
-                text("Rules (Always-on · Tier 1)").size(12).color(theme::FG),
+                text("Rules (Always-on · Tier 1)").size(12).color(theme::palette().fg),
                 Space::new().width(Length::Fill),
                 text(format!("{} / {} tokens ({:.1}%)", breakdown.rules_tokens, project.budget_limit, rules_ratio * 100.0))
                     .size(11)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
             ],
-            progress_bar(rules_ratio, theme::CAT_RULES),
+            progress_bar(rules_ratio, theme::palette().cat_rules),
         ]
         .spacing(6),
         column![
             row![
-                text("Other Customizations (Stacked · Tier 2 On-Trigger)").size(12).color(theme::FG),
+                text("Other Customizations (Stacked · Tier 2 On-Trigger)").size(12).color(theme::palette().fg),
                 Space::new().width(Length::Fill),
                 text(format!("{} / {} tokens ({:.1}%)", other_total, project.budget_limit, (other_total as f32 / limit) * 100.0))
                     .size(11)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
             ],
             stacked_progress_bar(&[
-                (skills_ratio, theme::CAT_SKILLS),
-                (mcp_ratio, theme::CAT_MCP),
-                (hooks_ratio, theme::CAT_HOOKS),
+                (skills_ratio, theme::palette().cat_skills),
+                (mcp_ratio, theme::palette().cat_mcp),
+                (hooks_ratio, theme::palette().cat_hooks),
             ]),
         ]
         .spacing(6),
@@ -318,15 +330,15 @@ pub(super) fn project_workspace_view<'a>(
         let strategy_pill = if is_gateway {
             pill(
                 "MCP Gateway",
-                theme::PILL_LOCAL.0,
-                theme::PILL_LOCAL.1,
+                theme::palette().pill_local.0,
+                theme::palette().pill_local.1,
                 None,
             )
         } else {
             pill(
                 "Managed Copy",
-                theme::PILL_PLUGIN.0,
-                theme::PILL_PLUGIN.1,
+                theme::palette().pill_plugin.0,
+                theme::palette().pill_plugin.1,
                 None,
             )
         };
@@ -348,12 +360,14 @@ pub(super) fn project_workspace_view<'a>(
                 row![
                     column![
                         row![
-                            text("Copy vs. MCP Gateway").size(12).color(theme::FG),
+                            text("Copy vs. MCP Gateway")
+                                .size(12)
+                                .color(theme::palette().fg),
                             strategy_pill,
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        text(detail).size(11).color(theme::FG_MUTED),
+                        text(detail).size(11).color(theme::palette().fg_muted),
                     ]
                     .spacing(3)
                     .width(Length::Fill),
@@ -402,7 +416,7 @@ pub(super) fn project_workspace_view<'a>(
                     format!("• RouterSkillCandidate: {skill_count} always-on skills")
                 }
             };
-            warn_col = warn_col.push(text(msg).size(11).color(theme::TIER1_AMBER));
+            warn_col = warn_col.push(text(msg).size(11).color(theme::palette().tier1_amber));
         }
         cost_body = cost_body.push(
             container(warn_col)
@@ -413,7 +427,9 @@ pub(super) fn project_workspace_view<'a>(
     }
 
     let cost_section = column![
-        text("Estimated Context Cost").size(14).color(theme::FG),
+        text("Estimated Context Cost")
+            .size(14)
+            .color(theme::palette().fg),
         container(cost_body)
             .padding(16)
             .width(Length::Fill)
@@ -429,7 +445,7 @@ pub(super) fn project_workspace_view<'a>(
                 row![
                     text("No skills injected yet — browse Plugins to add items.")
                         .size(12)
-                        .color(theme::FG_MUTED),
+                        .color(theme::palette().fg_muted),
                     Space::new().width(Length::Fill),
                     button(text("Browse Catalog").size(11))
                         .padding([5, 10])
@@ -459,9 +475,14 @@ pub(super) fn project_workspace_view<'a>(
             let unsupported =
                 comp.and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
             let mut item_row = row![
-                text(display_id).size(13).color(theme::FG),
+                text(display_id).size(13).color(theme::palette().fg),
                 injection_mode_pill(project.injection_mode, false),
-                pill(source_lbl, theme::PILL_PLUGIN.0, theme::PILL_PLUGIN.1, None),
+                pill(
+                    source_lbl,
+                    theme::palette().pill_plugin.0,
+                    theme::palette().pill_plugin.1,
+                    None
+                ),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
@@ -476,7 +497,7 @@ pub(super) fn project_workspace_view<'a>(
                 .push(icon_btn(
                     icons::COPY,
                     13.0,
-                    theme::FG_SUBTLE,
+                    theme::palette().fg_subtle,
                     Message::CopyComponentId(id.clone()),
                     "Copy component ID",
                 ));
@@ -484,7 +505,9 @@ pub(super) fn project_workspace_view<'a>(
                 button(
                     column![
                         item_row,
-                        text(truncate(desc, 88)).size(12).color(theme::FG_MUTED),
+                        text(truncate(desc, 88))
+                            .size(12)
+                            .color(theme::palette().fg_muted),
                     ]
                     .spacing(4),
                 )
@@ -498,11 +521,11 @@ pub(super) fn project_workspace_view<'a>(
 
     let skills_section = column![
         row![
-            text("Skills").size(14).color(theme::FG),
+            text("Skills").size(14).color(theme::palette().fg),
             pill(
                 project.selected_ids.len().to_string(),
-                theme::TRACK_BG,
-                theme::FG_MUTED,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
                 None
             ),
         ]
@@ -552,7 +575,7 @@ pub(super) fn breakdown_row<'a>(
     let head = row![
         dot_label(color, format!("{label} ({tokens} tokens)  {pct:.1}%")),
         Space::new().width(Length::Fill),
-        button(text(action_txt).size(12).color(theme::LINK_BLUE))
+        button(text(action_txt).size(12).color(theme::palette().link_blue))
             .padding([1, 4])
             .style(theme::ghost_button)
             .on_press(Message::ToggleBreakdown(cat)),
@@ -566,9 +589,11 @@ pub(super) fn breakdown_row<'a>(
     let mut rows = column![].spacing(4);
     for (name, tok) in items {
         rows = rows.push(row![
-            text(name).size(11).color(theme::FG),
+            text(name).size(11).color(theme::palette().fg),
             Space::new().width(Length::Fill),
-            text(format!("{tok} tok")).size(11).color(theme::FG_SUBTLE),
+            text(format!("{tok} tok"))
+                .size(11)
+                .color(theme::palette().fg_subtle),
         ]);
     }
     column![

@@ -65,8 +65,16 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
         .collect(),
     );
     let selector = row![
-        column![text("Scope").size(12).color(theme::FG_MUTED), scopes].spacing(6),
-        column![text("Platform").size(12).color(theme::FG_MUTED), targets].spacing(6)
+        column![
+            text("Scope").size(12).color(theme::palette().fg_muted),
+            scopes
+        ]
+        .spacing(6),
+        column![
+            text("Platform").size(12).color(theme::palette().fg_muted),
+            targets
+        ]
+        .spacing(6)
     ]
     .spacing(24)
     .wrap();
@@ -82,7 +90,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
         } else {
             "Keep staged components local to this workspace with Git exclusions."
         };
-        page = page.push(text(hint).size(14).color(theme::FG_SOFT));
+        page = page.push(text(hint).size(14).color(theme::palette().fg_soft));
         let Some(project) = app.active_project() else {
             return page
                 .push(text("Select a workspace in the sidebar or create a project.").size(14))
@@ -97,7 +105,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             text(&project.name).size(18),
             text(&project.primary_folder)
                 .size(13)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             text(format!(
                 "{} staged  •  Current target: {}  •  {}",
                 project.selected_ids.len(),
@@ -115,7 +123,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             body = body
                 .push(
                     text(format!("Sync paused · Missing selection · {key}"))
-                        .color(theme::TIER1_AMBER),
+                        .color(theme::palette().tier1_amber),
                 )
                 .push(
                     button("Review missing source")
@@ -137,7 +145,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             .spacing(10)
             .wrap();
             body = body
-                .push(text(hint).size(13).color(theme::FG_MUTED))
+                .push(text(hint).size(13).color(theme::palette().fg_muted))
                 .push(options);
         }
         return page
@@ -163,11 +171,11 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
                 .spacing(10);
         for (i, entry) in list.installed.iter().enumerate() {
             let (bg, fg) = if entry.duplicate {
-                theme::PILL_WARN
+                theme::palette().pill_warn
             } else if entry.managed {
-                theme::PILL_TEAM
+                theme::palette().pill_team
             } else {
-                theme::PILL_LOCAL
+                theme::palette().pill_local
             };
             let label = if entry.duplicate {
                 "Duplicate"
@@ -187,7 +195,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
                             entry.scope.as_deref().unwrap_or("Scope not reported")
                         ))
                         .size(12)
-                        .color(theme::FG_MUTED)
+                        .color(theme::palette().fg_muted)
                     ]
                     .spacing(4)
                     .width(Length::Fill),
@@ -216,9 +224,11 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
 fn problem(reason: &str) -> Element<'_, Message> {
     let help = "Inspect registrations and resolve any conflicts. Preview the same operation to recover an interrupted change.";
     let body = column![
-        text("Action paused").size(16).color(theme::DANGER_FG),
+        text("Action paused")
+            .size(16)
+            .color(theme::palette().danger_fg),
         text(reason).size(14),
-        text(help).size(13).color(theme::FG_MUTED),
+        text(help).size(13).color(theme::palette().fg_muted),
     ]
     .spacing(8);
     container(body)
@@ -254,9 +264,9 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
     let operations = row(intents.into_iter().map(|intent| {
         let selected = intent == form.intent;
         button(text(intent.label()).size(13).color(if selected {
-            theme::FG
+            theme::palette().fg
         } else {
-            theme::FG_MUTED
+            theme::palette().fg_muted
         }))
         .style(theme::segmented_item_button(selected))
         .padding([6, 12])
@@ -286,7 +296,7 @@ Intent::Reconcile=>"Inspect the live profile and safely abort or clear a stuck p
 Intent::Install=>"Applies across projects for this user. Preview a change before confirming it.",
 })
             .size(13)
-            .color(theme::FG_MUTED),
+            .color(theme::palette().fg_muted),
         operations,
     ]
     .spacing(12);
@@ -416,11 +426,11 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
     };
     let blocked = matches!(review, Review::Installation(p) if p.status == Status::Blocked);
     let (badge, (bg, fg)) = if blocked {
-        ("Blocked", theme::PILL_DANGER)
+        ("Blocked", theme::palette().pill_danger)
     } else if form.verified {
-        ("Verified", theme::PILL_TEAM)
+        ("Verified", theme::palette().pill_team)
     } else {
-        ("Preview", theme::PILL_GLOBAL)
+        ("Preview", theme::palette().pill_global)
     };
     let mut body = column![
         row![
@@ -431,13 +441,13 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
         .align_y(Alignment::Center),
         text(format!("{source}     {summary}"))
             .size(14)
-            .color(theme::FG_SOFT),
+            .color(theme::palette().fg_soft),
         text(format!("Profile    {}", profile.display())).size(13),
     ]
     .spacing(8);
     if let Review::Installation(p) = review {
         for reason in &p.conflicts {
-            body = body.push(text(reason).size(14).color(theme::DANGER_FG));
+            body = body.push(text(reason).size(14).color(theme::palette().danger_fg));
         }
         if form.verified && p.action == plan::Action::RegisterMarketplace {
             body = body
@@ -459,7 +469,7 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
             text(format!("Previous    {}", change.change.before.revision))
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
         );
     }
     if let Some(hash) = revision {
@@ -467,7 +477,7 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
             text(hash)
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
         );
     }
     if !form.verified {
@@ -484,7 +494,7 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
             );
         }
         for note in notes {
-            body = body.push(text(note).size(13).color(theme::FG_SOFT));
+            body = body.push(text(note).size(13).color(theme::palette().fg_soft));
         }
         if let Some(token) = form.approval() {
             let confirmation = match label {

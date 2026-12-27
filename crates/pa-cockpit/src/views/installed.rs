@@ -41,8 +41,8 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
     if app.sources.is_empty() {
         let bundle_row = row![bundle_tile(
             "SRC",
-            theme::PILL_LOCAL.0,
-            theme::PILL_LOCAL.1,
+            theme::palette().pill_local.0,
+            theme::palette().pill_local.1,
             "No sources configured",
             "Add a local directory or Git repo in Settings → Git & Cache",
             "Setup",
@@ -65,16 +65,16 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
                         };
                         (
                             "GIT",
-                            theme::PILL_GLOBAL.0,
-                            theme::PILL_GLOBAL.1,
+                            theme::palette().pill_global.0,
+                            theme::palette().pill_global.1,
                             badge,
                             Message::FetchGitSource(src.id.clone()),
                         )
                     }
                     _ => (
                         "LCL",
-                        theme::PILL_LOCAL.0,
-                        theme::PILL_LOCAL.1,
+                        theme::palette().pill_local.0,
+                        theme::palette().pill_local.1,
                         "Local",
                         Message::ReloadSource,
                     ),
@@ -127,7 +127,7 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
             &skills,
         ),
         rule::horizontal(1).style(|_| rule::Style {
-            color: theme::BORDER_SUBTLE,
+            color: theme::palette().border_subtle,
             radius: 0.0.into(),
             fill_mode: rule::FillMode::Full,
             snap: true,
@@ -180,19 +180,26 @@ pub(super) fn bundle_tile<'a>(
             source_tile(code, bg, fg, 36.0),
             column![
                 row![
-                    text(title).size(13).color(theme::FG),
-                    pill(badge, theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, None),
+                    text(title).size(13).color(theme::palette().fg),
+                    pill(
+                        badge,
+                        theme::palette().pill_local.0,
+                        theme::palette().pill_local.1,
+                        None
+                    ),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                text(desc.to_string()).size(12).color(theme::FG_MUTED),
+                text(desc.to_string())
+                    .size(12)
+                    .color(theme::palette().fg_muted),
             ]
             .spacing(2)
             .width(Length::Fill),
             icon_btn(
                 action_icon,
                 14.0,
-                theme::FG_MUTED,
+                theme::palette().fg_muted,
                 on_action,
                 "Refresh or configure source",
             ),
@@ -217,15 +224,20 @@ pub(super) fn accordion_section<'a>(
 ) -> Element<'a, Message> {
     let hdr = button(
         row![
-            text(title).size(14).color(theme::FG),
-            pill(count.to_string(), theme::TRACK_BG, theme::FG_MUTED, None),
+            text(title).size(14).color(theme::palette().fg),
+            pill(
+                count.to_string(),
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
+                None
+            ),
             icons::icon(
                 icons::CHEVRON_DOWN,
                 13.0,
                 if open {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 } else {
-                    theme::FG_SUBTLE
+                    theme::palette().fg_subtle
                 }
             ),
         ]
@@ -253,25 +265,25 @@ pub(super) fn accordion_section<'a>(
         let no_project = active_project.is_none();
         let blocked = (unsupported.is_some() || no_project) && !selected;
         let (src_bg, src_fg) = if unsupported.is_some() && !selected {
-            (theme::TRACK_BG, theme::FG_SUBTLE)
+            (theme::palette().track_bg, theme::palette().fg_subtle)
         } else {
-            theme::PILL_PLUGIN
+            theme::palette().pill_plugin
         };
         let desc_color = if unsupported.is_some() && !selected {
             Color {
                 a: 0.6,
-                ..theme::FG_SUBTLE
+                ..theme::palette().fg_subtle
             }
         } else {
-            theme::FG_MUTED
+            theme::palette().fg_muted
         };
         let mut row_content = row![
             text(format!("/{}", comp.id))
                 .size(12)
                 .color(if unsupported.is_some() && !selected {
-                    theme::FG_SUBTLE
+                    theme::palette().fg_subtle
                 } else {
-                    theme::FG
+                    theme::palette().fg
                 })
                 .width(Length::Fixed(180.0)),
             pill(&comp.source_id, src_bg, src_fg, None),
@@ -281,13 +293,17 @@ pub(super) fn accordion_section<'a>(
         if let Some(status_badge) = sync_state_pill(sync_state) {
             row_content = row_content.push(status_badge);
         } else if unsupported.is_some() {
-            row_content =
-                row_content.push(pill("Blocked", theme::TRACK_BG, theme::FG_SUBTLE, None));
+            row_content = row_content.push(pill(
+                "Blocked",
+                theme::palette().track_bg,
+                theme::palette().fg_subtle,
+                None,
+            ));
         } else {
             row_content = row_content.push(pill(
                 "Available",
-                theme::PILL_LOCAL.0,
-                theme::PILL_LOCAL.1,
+                theme::palette().pill_local.0,
+                theme::palette().pill_local.1,
                 None,
             ));
         }
@@ -320,9 +336,9 @@ pub(super) fn accordion_section<'a>(
                 if selected { icons::CLOSE } else { icons::PLUS },
                 14.0,
                 if blocked {
-                    theme::BORDER_STRONG
+                    theme::palette().border_strong
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 },
                 if blocked {
                     None
