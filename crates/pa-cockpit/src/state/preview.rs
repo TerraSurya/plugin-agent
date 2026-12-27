@@ -148,12 +148,12 @@ impl Cockpit {
             let tok = match comp.kind {
                 ComponentKind::Skill => match estimate_skill_dir_tokens(&full_path) {
                     Ok(rep) => {
-                        let active = rep.estimate.total_tokens
-                            + if self.include_tier3 {
-                                rep.estimate.tier3_references_tokens
-                            } else {
-                                0
-                            };
+                        let t3_extra = if self.include_tier3 {
+                            rep.estimate.tier3_references_tokens
+                        } else {
+                            0
+                        };
+                        let active = rep.estimate.total_tokens + t3_extra;
                         if !rep.paths.is_empty() {
                             scope_items.push((key.clone(), rep.paths));
                         }
@@ -162,6 +162,7 @@ impl Cockpit {
                             gateway_skill_count += 1;
                             continue;
                         }
+                        extra_tier2_tokens += t3_extra;
                         estimates.push(rep.estimate);
                         active
                     }

@@ -1884,9 +1884,10 @@ fn issue_126_namespaced_slug_sync_state_and_stage_deps_remaining() {
     let remaining = app
         .pending_dep_recommendations
         .as_ref()
-        .expect("tail-dep should remain queued after pausing at Tier 1 gate");
-    assert_eq!(remaining.missing_deps.len(), 1);
-    assert_eq!(remaining.missing_deps[0].1, "tail-dep");
+        .expect("tier1-dep and tail-dep should remain queued after pausing at Tier 1 gate");
+    assert_eq!(remaining.missing_deps.len(), 2);
+    assert_eq!(remaining.missing_deps[0].1, "tier1-dep");
+    assert_eq!(remaining.missing_deps[1].1, "tail-dep");
 }
 
 #[test]

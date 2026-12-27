@@ -256,7 +256,12 @@ impl Cockpit {
         }
 
         if let Some(rel) = expected_rel.as_deref()
-            && project.cached_disk_conflicts.contains(rel)
+            && (project.cached_disk_conflicts.contains(rel)
+                || project
+                    .sync_state_cache
+                    .disk_conflicts
+                    .iter()
+                    .any(|(_, p)| p == rel))
         {
             return ComponentSyncState::Conflict;
         }
@@ -266,8 +271,33 @@ impl Cockpit {
                 .cached_disk_conflicts
                 .iter()
                 .any(|c| match_config_key(rel, key_prefix.as_str(), c))
+                || project
+                    .sync_state_cache
+                    .disk_conflicts
+                    .iter()
+                    .any(|(_, c)| match_config_key(rel, key_prefix.as_str(), c))
             {
                 return ComponentSyncState::Conflict;
+            }
+        }
+
+        if is_gateway_skill {
+            let Some(src_root) = self.source_roots.get(source_id) else {
+                return ComponentSyncState::Staged;
+            };
+            let root_key = src_root.to_string_lossy();
+            let canon_key = std::fs::canonicalize(src_root)
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned());
+            let root_synced = project
+                .sync_state_cache
+                .synced_gateway_roots
+                .contains(root_key.as_ref())
+                || canon_key
+                    .as_deref()
+                    .is_some_and(|c| project.sync_state_cache.synced_gateway_roots.contains(c));
+            if !root_synced {
+                return ComponentSyncState::Staged;
             }
         }
 

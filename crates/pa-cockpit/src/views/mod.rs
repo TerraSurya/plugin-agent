@@ -13,6 +13,8 @@ mod project;
 mod settings;
 mod settings_sections;
 mod shell;
+#[cfg(test)]
+pub(crate) use shell::truncate;
 
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};

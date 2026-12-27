@@ -643,7 +643,7 @@ pub(super) fn thin_divider<'a>() -> Element<'a, Message> {
         .into()
 }
 
-pub(super) fn truncate(s: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(s: &str, max_chars: usize) -> String {
     let char_count = s.chars().count();
     if char_count <= max_chars {
         return s.to_string();
@@ -651,7 +651,7 @@ pub(super) fn truncate(s: &str, max_chars: usize) -> String {
     let slice: String = s.chars().take(max_chars).collect();
     let trimmed = slice
         .rfind(' ')
-        .filter(|&idx| idx > max_chars / 2)
+        .filter(|&idx| slice[..idx].chars().count() > max_chars / 2)
         .map(|idx| &slice[..idx])
         .unwrap_or(slice.as_str())
         .trim_end_matches([',', '.', ';', ':', '-', ' ']);
