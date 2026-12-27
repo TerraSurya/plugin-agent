@@ -136,13 +136,30 @@ pub(super) fn serve(root: &Path, trusted: bool) -> Result<()> {
         io::stdin().lock(),
         io::stdout().lock(),
         |method, params| match method {
-            "initialize" => Ok(
-                json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"plugin-agent","version":env!("CARGO_PKG_VERSION")}}),
-            ),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools":tools})),
+            "initialize" => {
+                if params.is_some_and(|p| !p.is_object()) {
+                    return Err((-32602, "initialize params must be an object".into()));
+                }
+                Ok(
+                    json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"plugin-agent","version":env!("CARGO_PKG_VERSION")}}),
+                )
+            }
+            "ping" => {
+                if params.is_some_and(|p| !p.is_object()) {
+                    return Err((-32602, "ping params must be an object".into()));
+                }
+                Ok(json!({}))
+            }
+            "tools/list" => {
+                if params.is_some_and(|p| !p.is_object()) {
+                    return Err((-32602, "tools/list params must be an object".into()));
+                }
+                Ok(json!({"tools":tools}))
+            }
             "tools/call" => {
-                let p = params.ok_or((-32602, "missing parameters".into()))?;
+                let p = params
+                    .filter(|v| v.is_object())
+                    .ok_or((-32602, "missing or invalid parameters object".into()))?;
                 let index = tools
                     .iter()
                     .position(|t| t["name"] == p["name"])
@@ -181,6 +198,18 @@ mod tests {
         let check_tool = tools().into_iter().find(|t| t["name"] == "check").unwrap();
         assert_eq!(check_tool["annotations"]["readOnlyHint"], false);
         assert_eq!(check_tool["annotations"]["destructiveHint"], false);
+
+        // Verify scalar JSON-RPC params are rejected before tool dispatch.
+        assert!(call(&root, false, "unknown_tool", &json!({})).is_err());
+        assert!(
+            call(
+                &root,
+                false,
+                "validate_contract",
+                &json!({"all": true, "target": "demo"})
+            )
+            .is_err()
+        );
 
         for (name, args) in [
             (

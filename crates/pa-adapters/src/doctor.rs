@@ -3,8 +3,60 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_SUBPROCESS_OUTPUT: u64 = 16 * 1024 * 1024;
+
+pub(crate) fn run_command_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut out = tempfile::tempfile().map_err(|e| format!("tempfile failed: {e}"))?;
+    let mut err = tempfile::tempfile().map_err(|e| format!("tempfile failed: {e}"))?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(out.try_clone().map_err(|e| e.to_string())?)
+        .stderr(err.try_clone().map_err(|e| e.to_string())?)
+        .spawn()
+        .map_err(|e| format!("spawn failed: {e}"))?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if out.metadata().map_err(|e| e.to_string())?.len() > MAX_SUBPROCESS_OUTPUT
+            || err.metadata().map_err(|e| e.to_string())?.len() > MAX_SUBPROCESS_OUTPUT
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("command exceeded output size limit".into());
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("command exceeded {}s timeout", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let read_all = |f: &mut fs::File| -> Result<Vec<u8>, String> {
+        use std::io::Seek;
+        f.rewind().map_err(|e| e.to_string())?;
+        let mut buf = Vec::new();
+        f.take(MAX_SUBPROCESS_OUTPUT)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        Ok(buf)
+    };
+    Ok(Output {
+        status,
+        stdout: read_all(&mut out)?,
+        stderr: read_all(&mut err)?,
+    })
+}
 
 use pa_core::ProviderKind;
 use serde::{Deserialize, Serialize};
@@ -296,15 +348,22 @@ fn collect_mcp_requirements(
                 && KNOWN_LAUNCHERS.contains(&cmd)
             {
                 runners.insert(cmd.to_string());
+            } else if let Some(cmd_arr) = server.get("command").and_then(Value::as_array)
+                && let Some(first) = cmd_arr.first().and_then(Value::as_str)
+                && KNOWN_LAUNCHERS.contains(&first)
+            {
+                runners.insert(first.to_string());
             }
             if let Some(headers) = server.get("headers").and_then(Value::as_object) {
                 for v in headers.values().filter_map(Value::as_str) {
                     extract_template_vars(v, env_vars);
                 }
             }
-            if let Some(env_map) = server.get("env").and_then(Value::as_object) {
-                for v in env_map.values().filter_map(Value::as_str) {
-                    extract_template_vars(v, env_vars);
+            for map_key in ["env", "environment"] {
+                if let Some(env_map) = server.get(map_key).and_then(Value::as_object) {
+                    for v in env_map.values().filter_map(Value::as_str) {
+                        extract_template_vars(v, env_vars);
+                    }
                 }
             }
             if let Some(vars) = server.get("variables").and_then(Value::as_array) {
@@ -414,6 +473,20 @@ fn validate_git_ref_arg(s: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn unpin_npm_package_name(spec: &str) -> &str {
+    if let Some(rest) = spec.strip_prefix('@') {
+        if let Some(idx) = rest.find('@') {
+            &spec[..idx + 1]
+        } else {
+            spec
+        }
+    } else if let Some(idx) = spec.find('@') {
+        &spec[..idx]
+    } else {
+        spec
+    }
+}
+
 pub(crate) fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, String> {
     match u.provider {
         ProviderKind::Git => {
@@ -426,11 +499,11 @@ pub(crate) fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, St
                     r
                 }
             };
-            let out = Command::new("git")
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .stdin(std::process::Stdio::null())
-                .args(["ls-remote", "--", &u.url, query_ref])
-                .output()
+            let mut cmd = Command::new("git");
+            cmd.env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_ALLOW_PROTOCOL", "http:https:ssh:git:file")
+                .args(["ls-remote", "--", &u.url, query_ref]);
+            let out = run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT)
                 .map_err(|e| format!("failed to run git ls-remote: {e}"))?;
             if !out.status.success() {
                 return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -445,10 +518,10 @@ pub(crate) fn probe_upstream_latest(u: &PluginUpstreamMeta) -> Result<String, St
         }
         ProviderKind::Npm => {
             validate_package_spec(&u.url).map_err(|e| e.to_string())?;
-            let out = Command::new("npm")
-                .stdin(std::process::Stdio::null())
-                .args(["view", "--", &u.url, "version"])
-                .output()
+            let pkg = unpin_npm_package_name(&u.url);
+            let mut cmd = Command::new("npm");
+            cmd.args(["view", "--", pkg, "version"]);
+            let out = run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT)
                 .map_err(|e| format!("npm unavailable: {e}"))?;
             if !out.status.success() {
                 return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -538,5 +611,36 @@ mod tests {
         assert_eq!(refs, vec!["aaaaaaa", "bbbbbbb", "1111111", "2222222"]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_opencode_v2_command_arrays_and_environment_maps_and_unpins_npm() {
+        let manifest: Value = serde_json::json!({
+            "targets": {
+                "opencode": {
+                    "mcp": {
+                        "demo": {
+                            "type": "local",
+                            "command": ["npx", "-y", "demo-mcp"],
+                            "environment": {
+                                "API_KEY": "${DEMO_API_KEY}",
+                                "TOKEN": "{env:DEMO_TOKEN}"
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let mut runners = BTreeSet::new();
+        let mut env_vars = BTreeSet::new();
+        collect_mcp_requirements(&manifest, &mut runners, &mut env_vars);
+        assert!(runners.contains("npx"));
+        assert!(env_vars.contains("DEMO_API_KEY"));
+        assert!(env_vars.contains("DEMO_TOKEN"));
+
+        assert_eq!(unpin_npm_package_name("prettier@3.2.5"), "prettier");
+        assert_eq!(unpin_npm_package_name("@scope/pkg@1.0.0"), "@scope/pkg");
+        assert_eq!(unpin_npm_package_name("@scope/pkg"), "@scope/pkg");
+        assert_eq!(unpin_npm_package_name("prettier"), "prettier");
     }
 }

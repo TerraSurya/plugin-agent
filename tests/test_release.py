@@ -228,7 +228,11 @@ class ReleaseTests(unittest.TestCase):
         for target, member in (("codex-local", marketplace), ("opencode", launcher)):
             with tarfile.open(destination / f"plugin-agent-{target}.tar.gz") as archive:
                 item = archive.getmember(member.relative_to(staging).as_posix())
-                self.assertEqual(item.mode, os.stat(member).st_mode & 0o777)
+                raw_mode = os.stat(member).st_mode & 0o777
+                expected_mode = (raw_mode | 0o644) & ~0o022
+                if raw_mode & 0o111:
+                    expected_mode |= 0o111
+                self.assertEqual(item.mode, expected_mode)
                 with archive.extractfile(item) as archived:
                     self.assertEqual(archived.read(), member.read_bytes())
         subprocess.run(["sha256sum", "--check", "SHA256SUMS"], cwd=destination,

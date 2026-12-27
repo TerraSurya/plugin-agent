@@ -74,7 +74,7 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
   - Unsaved edits trigger an inline **Save & Continue** / **Discard Changes** / **Cancel** prompt before switching files, closing the inspector/right sidebar, or switching/deleting projects.
 
 ### Create & Delete (C/D) Scope Boundary
-- **Create (C):** Multi-target plugin scaffolding (`plugin-source.json`, `variants/`, `skills/`, MCP configs) stays in `tools/plugin_builder.py` and the `plugin-agent` authoring plugin to preserve a single validated authoring pipeline; project-local quick creation is deferred as a separate follow-up.
+- **Create (C):** Multi-target plugin scaffolding (`plugin-source.json`, `variants/`, `skills/`, MCP configs) stays in the Rust `pa` CLI (`pa init`, `pa build`) and the `plugin-agent` authoring plugin to preserve a single validated authoring pipeline; project-local quick creation is deferred as a separate follow-up.
 - **Delete (D):** Managed components are removed safely via **Remove** + **Apply Sync** (which honors local modification conflict guards). Unmanaged files on disk are never deleted from the right sidebar so `pa-cockpit` preserves its non-destructive guarantee.
 
 ---

@@ -355,16 +355,16 @@ pub fn resolve_head_sha(repo_dir: &Path) -> AdapterResult<String> {
 }
 
 fn run_git_os(args: &[&OsStr], label: &str) -> AdapterResult<String> {
-    let output = Command::new("git")
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ALLOW_PROTOCOL", "http:https:ssh:git:file")
-        .stdin(std::process::Stdio::null())
-        .args(args)
-        .output()
-        .map_err(|e| AdapterError::GitCommand {
-            command: label.to_string(),
-            stderr: e.to_string(),
-        })?;
+        .args(args);
+    let output =
+        crate::doctor::run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(120))
+            .map_err(|e| AdapterError::GitCommand {
+                command: label.to_string(),
+                stderr: e,
+            })?;
     if !output.status.success() {
         return Err(AdapterError::GitCommand {
             command: label.to_string(),

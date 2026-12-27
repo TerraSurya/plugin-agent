@@ -6,7 +6,7 @@
       "language": "raw",
       "name": "sidebar_rail",
       "template": "sidebar_rail(&self.active_nav, &self.projects, self.active_project.as_deref())",
-      "source": "crates/pa-cockpit/src/components/sidebar.rs",
+      "source": "crates/pa-cockpit/src/views/shell.rs",
       "notes": "Antigravity-style 252px dark-slate (#111214) navigation rail with + New Project CTA, primary nav, collapsible tree sections, and pinned Settings footer."
     },
     {
@@ -14,7 +14,7 @@
       "language": "raw",
       "name": "segmented_switcher",
       "template": "segmented_switcher(&items, active_index, Message::SwitchSubTab)",
-      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "source": "crates/pa-cockpit/src/controls.rs",
       "notes": "Pill segmented control for Catalog | Installed and Overview | Injected | Diff (N)."
     },
     {
@@ -22,7 +22,7 @@
       "language": "raw",
       "name": "toggle_switch",
       "template": "toggle_switch(enabled, Message::ToggleSetting)",
-      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "source": "crates/pa-cockpit/src/controls.rs",
       "notes": "Modern pill switch (#3B82F6 ON / #2A2C32 OFF) replacing v1 [x]/[ ] buttons."
     },
     {
@@ -30,7 +30,7 @@
       "language": "raw",
       "name": "selectable_mode_card",
       "template": "selectable_mode_card(icon, title, desc, selected, on_press)",
-      "source": "crates/pa-cockpit/src/components/controls.rs",
+      "source": "crates/pa-cockpit/src/controls.rs",
       "notes": "2-column selectable mode card for Team-Committed vs Local Overlay defaults."
     },
     {
@@ -38,7 +38,7 @@
       "language": "raw",
       "name": "catalog_grid_item",
       "template": "catalog_grid_item(entry, on_inspect, on_quick_add)",
-      "source": "crates/pa-cockpit/src/views/plugins.rs",
+      "source": "crates/pa-cockpit/src/views/catalog.rs",
       "notes": "Borderless 2-column catalog item: 36x36 rounded tile, title, optional badge, 1-line truncated description, single right action (+ or more)."
     },
     {
@@ -46,7 +46,7 @@
       "language": "raw",
       "name": "dense_skill_row",
       "template": "dense_skill_row(entry, on_inspect, on_menu)",
-      "source": "crates/pa-cockpit/src/views/plugins.rs",
+      "source": "crates/pa-cockpit/src/views/catalog.rs",
       "notes": "1-line dense accordion row under Skills & Rules / Custom Agents / MCP Servers / Hooks."
     },
     {
@@ -70,7 +70,7 @@
       "language": "raw",
       "name": "project_context_menu",
       "template": "project_context_menu(&project, is_pinned)",
-      "source": "crates/pa-cockpit/src/components/sidebar.rs",
+      "source": "crates/pa-cockpit/src/views/shell.rs",
       "notes": "Floating popover (#18191C, r=10) anchored to hovered project row ⋮ icon: Pin/Unpin, Copy Name, Project Settings, Show in File Manager, Delete Project."
     },
     {
@@ -78,7 +78,7 @@
       "language": "raw",
       "name": "create_project_modal",
       "template": "create_project_modal(&self.draft_folders, self.create_tab)",
-      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
       "notes": "Minimal 460px Create Project modal with Local Machine | Remote (Planned · Discussion #58) segmented tabs and full-width + Add Folder native picker."
     },
     {
@@ -86,7 +86,7 @@
       "language": "raw",
       "name": "inspector_drawer",
       "template": "inspector_drawer(selected_item, &graph_preview, &budget)",
-      "source": "crates/pa-cockpit/src/components/inspector.rs",
+      "source": "crates/pa-cockpit/src/views/inspector.rs",
       "notes": "360px contextual right drawer showing 3-tier token cost, transitive dependencies, paths: frontmatter, and SHA pin."
     },
     {
@@ -94,7 +94,7 @@
       "language": "raw",
       "name": "tier1_approval_modal",
       "template": "tier1_approval_modal(&pending_script, Message::ApproveTier1, Message::CancelModal)",
-      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
       "notes": "Explicit approval gate before writing executable scripts or hooks (zero auto-exec)."
     },
     {
@@ -102,7 +102,7 @@
       "language": "raw",
       "name": "tier2_bootstrap_modal",
       "template": "tier2_bootstrap_modal(&runtime_spec, Message::BootstrapTier2, Message::CancelModal)",
-      "source": "crates/pa-cockpit/src/components/modals.rs",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
       "notes": "Explicit approval gate for non-vendored external runtimes with env allowlist and isolated cache dir."
     },
     {

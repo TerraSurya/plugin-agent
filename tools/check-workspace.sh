@@ -9,7 +9,7 @@ for link in CLAUDE.md GEMINI.md; do
   fi
 done
 
-find tools plugins -type f -name '*.sh' -print0 |
+find tools plugins spec platforms -type f -name '*.sh' -print0 |
   while IFS= read -r -d '' script; do
     bash -n "$script"
   done

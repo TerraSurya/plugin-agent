@@ -18,12 +18,12 @@ def require(condition, message):
 
 def revision(root):
     return subprocess.check_output(
-        ["git", "-C", root, "rev-parse", "HEAD"], text=True
+        ["git", "-C", root, "rev-parse", "HEAD"], text=True, timeout=60
     ).strip()
 
 
 def run(pa, *args):
-    return json.loads(subprocess.check_output([pa, "--json", *args]))
+    return json.loads(subprocess.check_output([pa, "--json", *args], timeout=60))
 
 
 def inventory(pa, root, source):
@@ -99,7 +99,7 @@ def main():
     old, catalog = args.previous_root.resolve(), args.catalog.resolve()
     require(revision(old) == BASELINE, "Expected the combined v0.5.0 checkout")
     require(
-        subprocess.check_output([args.previous_pa, "--version"], text=True)
+        subprocess.check_output([args.previous_pa, "--version"], text=True, timeout=60)
         .strip()
         .endswith(" 0.5.0"),
         "Expected the v0.5.0 CLI",

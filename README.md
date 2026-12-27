@@ -94,7 +94,7 @@ pa build ./standalone/example --target cursor
 
 Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. Use `--lang` to generate CLI, JSON hook and MCP starters, or select each independently with `--cli-lang`, `--hook-lang` and `--mcp-lang`. See [Language profiles and opt-in tracks](spec/languages/README.md) for toolchains, Go and Maven inspection, and the `pa track` review workflow.
 
-The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The workspace audit helper remains under `.agents/`. Python command wrappers are deprecated for one transition milestone. The legacy renderer remains available as a parity reference for tests.
+The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The workspace audit helper remains under `.agents/`. Deprecated Python builder wrappers (`tools/plugin_builder.py` and `audit_builders.py`) are scheduled for retirement in `v0.8.0`. The legacy renderer remains available as a parity reference for tests.
 
 ## Compatibility & Platform Builders
 
@@ -151,7 +151,12 @@ cargo run -p pa-cli -- mcp-gateway --root plugins
   - [Discussion #36 — Rust Cockpit, ECC Adapter, Multi-Folder Injector & Token Optimization](https://github.com/TerraSurya/plugin-agent/discussions/36)
   - [Discussion #37 — Third-Party Component Package Manager & Sync Engine](https://github.com/TerraSurya/plugin-agent/discussions/37)
   - [Discussion #47 — `pa-cockpit` v0.1.0 UI/UX Design & FigCraft Artifact](https://github.com/TerraSurya/plugin-agent/discussions/47)
+  - [Discussion #58 — Remote Workspace Support in Create Project](https://github.com/TerraSurya/plugin-agent/discussions/58)
+  - [Discussion #71 — Handling Pre-Existing Project Components Across Primary & Member Folders](https://github.com/TerraSurya/plugin-agent/discussions/71)
+  - [Discussion #91 — Unified Agent Plugin Architecture](https://github.com/TerraSurya/plugin-agent/discussions/91)
   - [Discussion #103 — Monorepo Plugin Split & CI/CD Blueprint](https://github.com/TerraSurya/plugin-agent/discussions/103)
+  - [Discussion #139 — Workflow & Release Gate Decisions](https://github.com/TerraSurya/plugin-agent/discussions/139)
+  - [Discussion #187 — Global Plugin Management](https://github.com/TerraSurya/plugin-agent/discussions/187)
 
 ## License
 

@@ -68,7 +68,9 @@ pa audit-builders --strict
 pa catalog --verify
 python3 tools/plugin_builder.py catalog --verify
 python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
-pa build-all --output-root "$(mktemp -d)/plugin-packages"
+STAGING="$(mktemp -d)/plugin-packages"
+pa build-all --output-root "$STAGING"
+python3 tools/check-core-packages.py "$STAGING"
 ```
 
 The workspace check verifies both root symlinks and runs `bash -n` on each tracked script under `tools/` and `plugins/`. The Python suite checks release archives, workflow pins and workspace crate coverage. For changed plugins also run `pa check <plugin> --target <target> --strict --native --timeout 60` in a trusted checkout.

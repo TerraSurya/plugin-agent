@@ -22,7 +22,7 @@ For ready-to-use starter prompts, see [references/prompt-templates.md](./referen
   - `crates/` — Rust Cargo workspace (`pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`).
   - `plugins/` → `dist/plugins/` — Core authoring package built with `pa build`. Keep application changes in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog) and use `tests/fixtures/catalog/` for self-contained core tests. See [catalog migration](../../../docs/application-catalog.md).
   - `platforms/` — Native builders and workspace configuration. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) own their application sources.
-  - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`). Keep historical notes untouched unless asked.
+  - `docs/` — Active docs indexed in `docs/README.md` (`docs/design/plugin-agent.figcraft`, `docs/releases.md`, `docs/upstream-maintenance.md`, `docs/plugin-devkit.md`, `docs/application-catalog.md`, `docs/plugin-placement.md`, `docs/plugin-inventory.md`, `docs/global-plugin-verification.md`). Keep historical notes untouched unless asked.
   - `.agents/` — Workspace-scoped plugins and skills only. Do not create global symlinks or modify unrelated repos.
 - **Before creating or importing plugins:** Apply the [placement guide](../../../docs/plugin-placement.md) even on the fast path. Record the owner, stable ID and MCP keys, source repository, upstream pin and rights, target hosts and an acceptance test in the issue or local plan. Check for an existing source first. Keep private work local. For a split, verify the owning project first, then pin its revision in the catalog and compare discovery before retiring old paths. Keep linked PRs on one tracking issue.
 - **Root rule symlinks:** Root `AGENTS.md` is canonical; `GEMINI.md` and `CLAUDE.md` symlink to `AGENTS.md`. Do not break them.
@@ -177,6 +177,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      pa catalog --verify
      python3 tools/plugin_builder.py catalog --verify
      pa build-all --output-root "$(mktemp -d)/plugin-packages"
+     python3 tools/check-core-packages.py "<plugin-packages-dir>"
      python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
      ```
    - **Native plugins when touched:**
@@ -232,7 +233,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
   - `Q&A` (`DIC_kwDOWTa3Ms4DOIJ0`) — Technical or usage questions expecting a single accepted answer.
   - `Show and tell` (`DIC_kwDOWTa3Ms4DOIJ2`) — Plugin demos, `pa-cockpit` UI showcases, and experiments.
 - **Discussion Close Reasons (`DiscussionCloseReason`):** `RESOLVED` (locked decisions shipped or fully promoted to Issues), `OUTDATED` (superseded/obsolete), `DUPLICATE` (covered by another Discussion).
-- **Milestones:** Read current Milestones, Charters and blockers in Mode A before choosing work. The approved cumulative `v0.5.0` release (#9, Charter #155) includes #3 `v0.2.0` (#118), #4 `v0.3.0` (#119), #7 `v0.4.0` (#120) and #8 `v0.4.1` (#130). Check live state for subsequent changes.
+- **Milestones:** Read current open Milestones, Charters and blockers in Mode A before choosing work. Historical release milestones are closed on GitHub; check live state before routing or preparing a release.
 
 - **SemVer (`x.y.z`) Policy:** `x` = breaking public contracts or `1.0.0` graduation; `y` = backwards-compatible Feature Milestone; `z` = batched Patch Milestone (never per PR). `Cargo.toml` `[workspace.package] version` is synced once per Milestone release via a Release-Prep PR and checked on tag pushes by `tools/check-release-ref.sh`.
 - **Verified Labels (29 — existing labels only):** `accessibility`, `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `dependencies`, `github_actions`, `javascript`, `architecture`, `agent-ready`, `needs-decision`, `needs-design`, `needs-reproduction`, `needs-verification`, `deferred`, `experimental`, `breaking-change`, `regression`, `technical-debt`, `performance`, `security`, `ui`, `ux`, `rfc`.

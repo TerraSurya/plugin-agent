@@ -10,7 +10,9 @@ fi
 
 staging=$1
 destination=$2
-python3 "$(dirname -- "$0")/check-core-packages.py" "$staging"
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(cd -- "$script_dir/.." && pwd)
+python3 "$script_dir/check-core-packages.py" "$staging"
 targets=("$staging"/*/)
 
 mkdir -p -- "$destination"
@@ -34,7 +36,7 @@ if (($# == 3)); then
   binaries=$3
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' EXIT
-  version=$(python3 tools/linux-notices.py "$work")
+  version=$(python3 "$script_dir/linux-notices.py" "$work")
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
   for bin in pa pa-cockpit; do
     file="$binaries/$bin"
@@ -46,7 +48,7 @@ if (($# == 3)); then
     name="$bin-v$version-linux-x86_64"
     mkdir "$work/$name"
     install -m 755 "$file" "$work/$name/$bin"
-    install -m 644 LICENSE-MIT LICENSE-APACHE "$work/$name/"
+    install -m 644 "$repo_root/LICENSE-MIT" "$repo_root/LICENSE-APACHE" "$work/$name/"
     crate=$bin
     if [[ "$bin" == pa ]]; then crate=pa-cli; fi
     install -m 644 "$work/$crate.txt" "$work/$name/THIRD-PARTY.txt"
