@@ -185,42 +185,6 @@ pub fn reduce_skill_markdown(raw: &str, opts: &ReduceOptions) -> CoreResult<Redu
     })
 }
 
-fn strip_yaml_inline_comment(val: &str) -> &str {
-    let bytes = val.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_double {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_double = false;
-            }
-        } else if in_single {
-            if b == b'\'' {
-                if bytes.get(i + 1) == Some(&b'\'') {
-                    i += 1;
-                } else {
-                    in_single = false;
-                }
-            }
-        } else if b == b'"' {
-            in_double = true;
-        } else if b == b'\'' {
-            in_single = true;
-        } else if b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
-            return val[..i].trim_end();
-        }
-        i += 1;
-    }
-    val.trim_end()
-}
-
 fn maybe_trim_description_line(line: &str, max_chars: usize) -> Option<(String, bool)> {
     // Only touch top-level `description:` scalar lines.
     if line.starts_with(' ') || line.starts_with('\t') {
@@ -233,7 +197,8 @@ fn maybe_trim_description_line(line: &str, max_chars: usize) -> Option<(String, 
 
     let leading_ws_len = val_raw.len() - val_raw.trim_start().len();
     let leading_ws = &val_raw[..leading_ws_len];
-    let val_trimmed = strip_yaml_inline_comment(&val_raw[leading_ws_len..]);
+    let val_trimmed =
+        crate::frontmatter::strip_yaml_inline_comment(&val_raw[leading_ws_len..]).trim_end();
 
     if val_trimmed.is_empty() || matches!(val_trimmed, "|" | ">" | "|-" | ">-" | "|+" | ">+") {
         return None;

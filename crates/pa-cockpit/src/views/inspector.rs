@@ -327,17 +327,7 @@ pub(super) fn dirty_nav_banner<'a>(app: &'a Cockpit) -> Option<Element<'a, Messa
         )
         .padding(10)
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(iced::Background::Color(Color::from_rgb(
-                0.118, 0.086, 0.043,
-            ))),
-            border: iced::Border {
-                color: theme::TIER1_AMBER,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        })
+        .style(theme::warn_banner_style(8.0))
         .into(),
     )
 }
