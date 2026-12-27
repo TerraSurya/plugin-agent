@@ -8,9 +8,23 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "tools"))
+SPEC_DIR = REPO / "spec/platforms"
 
-import plugin_builder as reference
+
+def read_json(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected an object in {path}")
+    return data
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def load_specs():
+    return {p.stem: read_json(p) for p in sorted(SPEC_DIR.glob("*.json")) if p.stem != "schema"}
 
 
 def snapshot(directory):
@@ -45,7 +59,7 @@ class RustAuthor(unittest.TestCase):
         source = self.root / "catalog"
         source.mkdir()
         self.pa("init", "sample", "--target", "opencode", "--license", "MIT", cwd=source)
-        validator = Path(reference.PLATFORM_SPECS["opencode"]["native_validator"])
+        validator = Path(load_specs()["opencode"]["native_validator"])
         trusted = self.root / "trusted builders"
         script = trusted / validator
         script.parent.mkdir(parents=True)
@@ -84,7 +98,7 @@ class RustAuthor(unittest.TestCase):
         self.assertEqual([item["name"] for item in result["plugins"]], ["example"])
 
     def test_native_inventory_uses_profile_paths_and_checks_identity(self):
-        profile = reference.PLATFORM_SPECS["antigravity"]
+        profile = load_specs()["antigravity"]
         for name, app in profile["native_plugins"].items():
             package = self.root / profile["native_workspace"] / app["path"]
             package.mkdir(parents=True)
@@ -95,17 +109,18 @@ class RustAuthor(unittest.TestCase):
             manifest.write_text(json.dumps({"name": name, "displayName": name,
                                             "description": "Native", "version": "1.0.0"}))
             self.assertTrue(self.pa("check", name, "--target", "antigravity")["ok"])
-        self.assertEqual(self.pa("catalog")["plugins"], reference.catalog(self.root)["plugins"])
+        listed = {entry["name"]: entry for entry in self.pa("catalog")["plugins"]}
+        self.assertEqual(set(listed), set(profile["native_plugins"]))
+        for name in profile["native_plugins"]:
+            self.assertIn("nativePath", listed[name])
 
     def test_native_workspace_and_app_paths_cannot_escape_registry(self):
         for key in ("native_workspace", "path"):
-            profile = reference.read_json(REPO / "spec/platforms/antigravity.json")
+            profile = read_json(REPO / "spec/platforms/antigravity.json")
             entry = profile if key == "native_workspace" else next(iter(profile["native_plugins"].values()))
             entry[key] = "../outside"
-            reference.write_json(self.root / "bad.json", profile)
+            write_json(self.root / "bad.json", profile)
             self.pa("spec", "validate", "bad.json", fails=True)
-            with self.assertRaises(ValueError):
-                reference.native_plugins({"antigravity": profile})
 
     def test_external_fixture_builds_all_targets_without_bundling_examples(self):
         source = REPO / "tests/fixtures/catalog"
@@ -126,21 +141,18 @@ class RustAuthor(unittest.TestCase):
                 skill, = Path(package["path"]).rglob("SKILL.md")
                 self.assertEqual("directly in the chat" in skill.read_text(), target == "chatgpt-web")
         self.pa("build", "plugin-agent", "--target", "codex-local", "--output-root", output, cwd=REPO)
-        market = reference.read_json(output / "codex-local/.agents/plugins/marketplace.json")
+        market = read_json(output / "codex-local/.agents/plugins/marketplace.json")
         self.assertCountEqual([p["name"] for p in market["plugins"]], ["plugin-agent", "field-notes"])
         self.assertFalse((REPO / "plugins/field-notes").exists())
 
-    def test_all_generated_packages_match_transition_builder(self):
+    def test_core_build_all_excludes_retired_meta_builder(self):
         rust = self.root / "rust"
-        python = self.root / "reference"
-        self.pa("build-all", "--output-root", rust, cwd=REPO)
-        for plugin in reference.catalog(REPO)["plugins"]:
-            if "nativePath" not in plugin:
-                for target in plugin["targets"]:
-                    reference.build_plugin(REPO, plugin["name"], target, python)
-        self.assertTrue(snapshot(python))
-        self.assertEqual(snapshot(python), snapshot(rust))
+        result = self.pa("build-all", "--output-root", rust, cwd=REPO)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["packages"])
         self.assertFalse((REPO / "plugins/meta-builder").exists())
+        for pkg in result["packages"]:
+            self.assertTrue((Path(pkg["path"]) / ".plugin-build.json").is_file())
 
     def test_standalone_upstreams_and_atomic_edits(self):
         source = self.root / "standalone/demo"
@@ -158,7 +170,7 @@ class RustAuthor(unittest.TestCase):
         self.pa("add-target", file, "--target", "cursor", fails=True)
         self.assertEqual(before, file.read_bytes())
         self.pa("add-target", file, "--target", "codex-local")
-        data = reference.read_json(file)
+        data = read_json(file)
         self.assertEqual(data["components"][0]["platforms"], ["cursor", "codex-local"])
         self.assertEqual(len(data["upstreams"]), 2)
         self.assertEqual(data["lang"], "rust")
@@ -167,10 +179,10 @@ class RustAuthor(unittest.TestCase):
         self.pa("build", ".", "--target", "codex-local", cwd=source)
         self.assertTrue((source / "dist/plugins/codex-local/demo/plugin.json").is_file())
         data["components"][0]["upstream"] = "missing"
-        reference.write_json(file, data)
+        write_json(file, data)
         self.pa("validate-contract", file, fails=True)
         data.pop("components")
-        reference.write_json(file, data)
+        write_json(file, data)
         self.pa("validate-contract", file, fails=True)
 
     def test_publish_lock_marker_and_rollback(self):
@@ -201,7 +213,7 @@ class RustAuthor(unittest.TestCase):
         market.write_text('{"name":"user-owned"}')
         self.pa(*args, "--replace", fails=True)
         self.assertEqual(old, snapshot(package))
-        self.assertEqual(reference.read_json(market)["name"], "user-owned")
+        self.assertEqual(read_json(market)["name"], "user-owned")
         market.write_bytes(original)
         self.pa(*args, "--replace")
         self.assertNotEqual(old, snapshot(package))
@@ -226,24 +238,25 @@ class RustAuthor(unittest.TestCase):
         alias = self.root / "alias"
         alias.symlink_to(source, target_is_directory=True)
         self.pa("add-target", alias, "--target", "opencode", fails=True)
-        self.assertNotIn("opencode", reference.read_json(source / "plugin-source.json")["targets"])
+        self.assertNotIn("opencode", read_json(source / "plugin-source.json")["targets"])
 
     def test_embedded_registry_and_schema_mismatch(self):
-        self.assertEqual([p["id"] for p in self.pa("spec", "list")], list(reference.TARGETS))
+        self.assertEqual({p["id"] for p in self.pa("spec", "list")}, set(load_specs()))
         self.pa("spec", "validate")
-        profile = reference.read_json(REPO / "spec/platforms/codex-local.json")
+        profile = read_json(REPO / "spec/platforms/codex-local.json")
         profile["agent_plugins_schema_version"] = "1.1.0"
-        reference.write_json(self.root / "profile.json", profile)
+        write_json(self.root / "profile.json", profile)
         self.pa("spec", "validate", "profile.json", fails=True)
 
     def test_installed_commands_can_author_without_a_checkout(self):
+        specs = load_specs()
         for target in ("antigravity", "claude-code", "codex-local", "opencode", "cursor"):
             with self.subTest(target=target):
                 profile = self.root / target
                 profile.mkdir()
                 path = Path(self.pa("build", "plugin-agent", "--target", target,
                                     "--output-root", self.root / "packages", cwd=REPO)["path"])
-                config = reference.read_json(path / reference.PLATFORM_SPECS[target]["package"]["mcp"])
+                config = read_json(path / specs[target]["package"]["mcp"])
                 if target == "opencode":
                     command = config["mcp"]["servers"]["mcp"]["command"]
                 else:
@@ -276,29 +289,30 @@ class RustAuthor(unittest.TestCase):
     def test_native_check_timeout_and_audit_inventory(self):
         self.pa("init", "sample", "--target", "opencode")
         args = ("check", "sample", "--target", "opencode")
-        validator = self.root / reference.PLATFORM_SPECS["opencode"]["native_validator"]
+        validator = self.root / load_specs()["opencode"]["native_validator"]
         validator.parent.mkdir(parents=True)
         validator.write_text("import time\ntime.sleep(15)\n")
         self.pa(*args)
         self.assertIn("timeout", self.pa(*args, "--native", "--timeout", "1", fails=True))
-        legacy = subprocess.check_output(
-            [sys.executable, ".agents/plugins/meta-builder/scripts/audit_builders.py", "--list", "--json"],
-            cwd=REPO, text=True, timeout=30,
+        listing = self.pa("audit-builders", "--list", cwd=REPO)
+        self.assertEqual(
+            [b["platform"] for b in listing["builders"]],
+            ["antigravity", "codex", "opencode", "claude-code"],
         )
-        self.assertEqual(self.pa("audit-builders", "--list", cwd=REPO), json.loads(legacy))
+        self.assertTrue(all(b["builderExists"] for b in listing["builders"]))
 
     def test_unsafe_references_and_remote_transports_are_rejected(self):
         self.pa("init", "sample", "--target", "chatgpt-web")
         descriptor = self.root / "plugins/sample/plugin-source.json"
-        data = reference.read_json(descriptor)
+        data = read_json(descriptor)
         for server in ({"type": "stdio", "command": "pa"},
                        {"type": "streamable-http", "url": "http://example.org/"},
                        {"type": "streamable-http", "url": "https://user@example.org/"}):
             data["targets"]["chatgpt-web"]["mcp"] = {"test": server}
-            reference.write_json(descriptor, data)
+            write_json(descriptor, data)
             self.pa("check", "sample", "--target", "chatgpt-web", fails=True)
         data["targets"]["chatgpt-web"].pop("mcp")
-        reference.write_json(descriptor, data)
+        write_json(descriptor, data)
         skill = descriptor.parent / "skills/sample/SKILL.md"
         skill.write_text(skill.read_text() + "\n[test](%2e%2e/absent.txt)\n")
         self.pa("check", "sample", "--target", "chatgpt-web", fails=True)

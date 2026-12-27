@@ -19,7 +19,7 @@ The top-level `$schema` points to the registry schema. For portable packages,
 must agree with `agent_plugins_schema_version` and the MCP schema. Existing
 profiles stay on [1.0.0](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json).
 A 1.1.0 profile also declares the [hooks schema](https://agent-plugins.org/schemas/1.1.0/hooks.schema.json).
-The transition builder checks the version on a supplied `hooks.json`. It does
+The CLI checks the version on a supplied `hooks.json`. It does
 not execute hooks or validate their entire payload. Native hook support is
 independent of the portable schema version.
 
@@ -55,7 +55,6 @@ cargo test --locked -p pa-adapters --test platform_specs
 python3 -m unittest discover -s tests -p test_platform_specs.py -v
 pa catalog --verify
 pa audit-builders --strict
-python3 .agents/plugins/meta-builder/scripts/audit_builders.py --strict
 ```
 
 Rebuild `pa` after changing a profile. The authoring tools and package layouts

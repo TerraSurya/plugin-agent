@@ -9,7 +9,25 @@ import subprocess
 import sys
 import tempfile
 
-from plugin_builder import identifier, read_json, write_json
+SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def identifier(value: str) -> str:
+    if not isinstance(value, str) or len(value) > 64 or not SLUG.fullmatch(value):
+        raise ValueError(f"Invalid plugin, variant or skill identifier: {value!r}")
+    return value
+
+
+def read_json(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected an object in {path}")
+    return data
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _strip_jsonc(raw: str) -> str:
