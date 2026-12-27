@@ -226,8 +226,20 @@ pub struct BudgetSummary {
 }
 
 pub fn summarize_budget(estimates: &[TokenEstimate], budget_limit: Option<usize>) -> BudgetSummary {
-    let tier1: usize = estimates.iter().map(|e| e.tier1_metadata_tokens).sum();
-    let tier2: usize = estimates.iter().map(|e| e.tier2_body_tokens).sum();
+    summarize_budget_with_extras(estimates, budget_limit, 0, 0)
+}
+
+/// Include additional active costs (such as enabled references and non-skill
+/// components) before checking the limit. Router hints still describe skills only.
+pub fn summarize_budget_with_extras(
+    estimates: &[TokenEstimate],
+    budget_limit: Option<usize>,
+    extra_tier1_tokens: usize,
+    extra_tier2_tokens: usize,
+) -> BudgetSummary {
+    let skill_metadata: usize = estimates.iter().map(|e| e.tier1_metadata_tokens).sum();
+    let tier1 = skill_metadata + extra_tier1_tokens;
+    let tier2 = estimates.iter().map(|e| e.tier2_body_tokens).sum::<usize>() + extra_tier2_tokens;
     let tier3: usize = estimates.iter().map(|e| e.tier3_references_tokens).sum();
     let total = tier1 + tier2;
     let over_budget = budget_limit.is_some_and(|limit| total > limit);
@@ -244,7 +256,7 @@ pub fn summarize_budget(estimates: &[TokenEstimate], budget_limit: Option<usize>
     if estimates.len() >= 8 {
         warnings.push(BudgetWarning::RouterSkillCandidate {
             skill_count: estimates.len(),
-            tier1_always_on_tokens: tier1,
+            tier1_always_on_tokens: skill_metadata,
         });
     }
 
@@ -284,6 +296,32 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|w| matches!(w, BudgetWarning::OverBudget { .. }))
+        );
+    }
+
+    #[test]
+    fn additional_costs_count_toward_the_limit_but_not_router_metadata() {
+        let skills = [TokenEstimate {
+            tier1_metadata_tokens: 2,
+            tier2_body_tokens: 3,
+            total_tokens: 5,
+            ..TokenEstimate::default()
+        }; 8];
+        let summary = summarize_budget_with_extras(&skills, Some(50), 7, 5);
+        assert_eq!(summary.tier1_always_on_tokens, 23);
+        assert_eq!(summary.tier2_on_demand_tokens, 29);
+        assert_eq!(
+            summary.warnings,
+            [
+                BudgetWarning::OverBudget {
+                    total_active_tokens: 52,
+                    budget_limit: 50,
+                },
+                BudgetWarning::RouterSkillCandidate {
+                    skill_count: 8,
+                    tier1_always_on_tokens: 16,
+                },
+            ]
         );
     }
 

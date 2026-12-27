@@ -62,5 +62,5 @@ pub use sync::{PlannedFileChange, SyncActionKind, SyncPlan, plan_file_sync, sha2
 pub use tokens::{
     BudgetSummary, BudgetWarning, SKILL_BODY_LINE_WARN_THRESHOLD, SkillTokenReport, TokenEstimate,
     detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_skill_tokens,
-    estimate_text_tokens, summarize_budget,
+    estimate_text_tokens, summarize_budget, summarize_budget_with_extras,
 };
