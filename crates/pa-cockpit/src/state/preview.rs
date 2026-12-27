@@ -8,7 +8,7 @@ use pa_adapters::{
 use pa_core::{
     BudgetSummary, BudgetWarning, ComponentKind, ComponentOwnership, GraphPreview,
     InjectionStrategy, detect_overlapping_scopes, estimate_skill_dir_tokens, estimate_text_tokens,
-    parse_skill_markdown, summarize_budget,
+    parse_skill_markdown, summarize_budget, summarize_budget_with_extras,
 };
 
 use super::Cockpit;
@@ -300,26 +300,12 @@ impl Cockpit {
             }
         }
 
-        let mut summary = summarize_budget(&estimates, Some(project.budget_limit));
-        summary.tier1_always_on_tokens += extra_tier1_tokens;
-        summary.tier2_on_demand_tokens += extra_tier2_tokens;
-        summary.total_active_tokens =
-            summary.tier1_always_on_tokens + summary.tier2_on_demand_tokens;
-        summary.over_budget = summary
-            .budget_limit
-            .is_some_and(|limit| summary.total_active_tokens > limit);
-        if summary.over_budget
-            && let Some(limit) = summary.budget_limit
-            && !summary
-                .warnings
-                .iter()
-                .any(|w| matches!(w, BudgetWarning::OverBudget { .. }))
-        {
-            summary.warnings.push(BudgetWarning::OverBudget {
-                total_active_tokens: summary.total_active_tokens,
-                budget_limit: limit,
-            });
-        }
+        let mut summary = summarize_budget_with_extras(
+            &estimates,
+            Some(project.budget_limit),
+            extra_tier1_tokens,
+            extra_tier2_tokens,
+        );
         summary.warnings.extend(extra_warnings);
         summary
             .warnings

@@ -2387,3 +2387,47 @@ fn issue_224_gateway_requires_the_selected_source_in_each_target() {
     app.refresh_derived_caches();
     assert_badge(&app, Staged);
 }
+
+#[test]
+fn issue_225_budget_warning_matches_the_final_single_skill_total() {
+    use pa_core::{BudgetWarning, estimate_skill_dir_tokens};
+
+    let tmp = TempDir::new("budget");
+    let mut app = badge_fixture(&tmp, InjectionMode::TeamCommitted);
+    let skill = write_skill(&tmp.path().join("source"), "alpha", &"word\n".repeat(410));
+    let report = estimate_skill_dir_tokens(&skill).unwrap();
+    assert!(matches!(
+        report.warnings.as_slice(),
+        [BudgetWarning::OversizedSkillBody { .. }]
+    ));
+    let base = report.estimate.total_tokens;
+    let full = base + report.estimate.tier3_references_tokens;
+    assert!(full > base + 1);
+
+    for limit in [full + 1, full, base + 1, base, base - 1] {
+        app.projects[0].budget_limit = limit;
+        for include_tier3 in [false, true] {
+            app.include_tier3 = include_tier3;
+            let (_, budget, breakdown) = app.compute_preview();
+            let total = if include_tier3 { full } else { base };
+            assert_eq!(breakdown.other_total(), total);
+            assert_eq!(budget.total_active_tokens, total);
+            assert_eq!(budget.over_budget, total > limit);
+
+            let mut expected = report.warnings.clone();
+            if total > limit {
+                expected.insert(
+                    0,
+                    BudgetWarning::OverBudget {
+                        total_active_tokens: total,
+                        budget_limit: limit,
+                    },
+                );
+            }
+            assert_eq!(
+                budget.warnings, expected,
+                "limit={limit}, Tier 3={include_tier3}"
+            );
+        }
+    }
+}
