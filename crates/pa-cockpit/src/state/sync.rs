@@ -14,7 +14,7 @@ use pa_core::{
     UpstreamSpec, apply_multi_target_injection_with_patches, build_project_manifest,
     canonical_value_hash, classify_member_folders, decode_overlay_config_key,
     encode_overlay_config_key, infer_config_format, load_lockfile, merge_config_file,
-    resolve_effective_slug, sha256_hex,
+    resolve_effective_slug,
 };
 
 use crate::config;
@@ -915,27 +915,7 @@ impl Cockpit {
                                 .iter()
                                 .map(String::as_str)
                                 .collect();
-                            let mut next_hashes = BTreeMap::new();
-                            for d in &desired {
-                                if d.mode != InjectionMode::LocalOverlay {
-                                    continue;
-                                }
-                                if skipped_set.contains(d.target_rel_path.as_str()) {
-                                    if let Some(prev_hash) =
-                                        prev_for_target.and_then(|m| m.get(&d.target_rel_path))
-                                    {
-                                        next_hashes
-                                            .insert(d.target_rel_path.clone(), prev_hash.clone());
-                                    }
-                                    continue;
-                                }
-                                let mut scoped = d.clone();
-                                scoped.scope_paths = target_res.effective_scopes.clone();
-                                next_hashes.insert(
-                                    d.target_rel_path.clone(),
-                                    sha256_hex(&scoped.rendered_bytes()),
-                                );
-                            }
+                            let mut next_hashes = target_res.report.overlay_file_hashes(&desired);
                             for patch in &desired_patches {
                                 if patch.mode != InjectionMode::LocalOverlay {
                                     continue;

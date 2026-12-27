@@ -95,7 +95,18 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
 | Mode | Where State Lives | Git Behavior | Best For |
 | --- | --- | --- | --- |
 | **Team-Committed** | `.plugin-agent/manifest.toml` + `.plugin-agent/lock.json` + emitted platform files | Committed to your repository so teammates reproduce the exact pinned SHAs and components. | Shared team standards, project rules, and reproducible CI/agent setups. |
-| **Local Overlay** | Local XDG Cockpit config (`overlay_hashes`) + emitted platform files | Emitted paths are automatically added to `.git/info/exclude` (never pollutes `git status` or `.gitignore`). | Personal workflow skills, local experiments, or repos where you cannot commit agent configs. |
+| **Local Overlay** | Local XDG Cockpit config (`overlay_hashes`) + emitted platform files | Uses `.git/info/exclude` for local files. Git still reports changes to tracked files. Review `git status` after syncing. | Personal workflow skills, local experiments, or repos where you cannot commit agent configs. |
+
+### Protect existing files when using Local Overlay
+
+An identical file already in the project stays unmanaged unless Plugin Agent already manages it. A pre-existing config key without an ownership record raises a conflict even if its value matches. Check each folder separately. The same skill can belong to you in one folder and be managed by Plugin Agent in another.
+
+**Upgrading from v0.7.1 or earlier.** Older overlay records can contain hashes for matching files that Plugin Agent never wrote. A hash alone cannot distinguish these files from managed copies. The upgrade preserves existing records. Before updating, deselecting or pruning a questionable item, close Cockpit and back up the files (including ignored and untracked files) and the relevant state outside the project.
+
+- For Cockpit, inspect the affected project's per-folder `overlay_hashes` in the `cockpit.toml` shown in Settings → General.
+- For `pa inject --overlay`, inspect `info/plugin-agent-overlay.json` under the Git common directory (`git rev-parse --git-common-dir`).
+- Compare each suspect path with project history or your original copy. If you know a file belongs to you, remove only its hash entry from the affected state, preserving the surrounding TOML or JSON. Check the managed block in Git's `info/exclude` for stale exclusions. Leave uncertain records untouched and pause sync until you can establish ownership.
+- Reopen Cockpit and use **Preview Dry-Run**, or repeat the CLI command with `--dry-run`. Verify that no user file is scheduled for update or removal before applying.
 
 ---
 

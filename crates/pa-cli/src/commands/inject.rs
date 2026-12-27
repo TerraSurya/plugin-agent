@@ -13,7 +13,7 @@ use pa_core::{
     ComponentKind, DesiredInjection, InjectionMode, PlatformTarget,
     apply_project_injection_with_patches, atomic_write_bytes, canonical_value_hash,
     decode_overlay_config_key, encode_overlay_config_key, load_lockfile, resolve_git_common_dir,
-    save_lockfile, sha256_hex, sync_git_info_exclude,
+    save_lockfile, sync_git_info_exclude,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -165,20 +165,13 @@ pub fn inject(
         }
         merged
     };
-    for item in &desired {
-        if item.mode != InjectionMode::LocalOverlay {
-            continue;
+    next_overlay.extend(report.overlay_file_hashes(&desired));
+    for path in &report.skipped_conflicts {
+        if let Some(hash) = overlay_for_apply.get(path)
+            && decode_overlay_config_key(path).is_none()
+        {
+            next_overlay.insert(path.clone(), hash.clone());
         }
-        if skipped_set.contains(item.target_rel_path.as_str()) {
-            if let Some(prev_hash) = prev_overlay.get(&item.target_rel_path) {
-                next_overlay.insert(item.target_rel_path.clone(), prev_hash.clone());
-            }
-            continue;
-        }
-        next_overlay.insert(
-            item.target_rel_path.clone(),
-            sha256_hex(&item.rendered_bytes()),
-        );
     }
     for patch in &desired_patches {
         if patch.mode != InjectionMode::LocalOverlay {
