@@ -16,7 +16,7 @@ pub use config_patch::{
 pub use emit::collect_component_emitted_files;
 pub use gateway::{
     GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, MCP_GATEWAY_SERVER_ID,
-    build_mcp_gateway_config_patch, estimate_gateway_savings,
+    build_mcp_gateway_config_patch, estimate_gateway_savings, extract_mcp_gateway_roots,
 };
 pub use targets::{
     ALL_PLATFORM_SPECS, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, CursorAdapter,

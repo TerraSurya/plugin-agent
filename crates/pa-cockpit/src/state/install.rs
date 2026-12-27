@@ -129,13 +129,14 @@ impl Form {
         self.busy = true;
         self.inventory = None;
         let host = self.target;
-        let id = self.plugin.clone();
+        let id = self.plugin.trim().to_owned();
         let intent = self.intent;
         let apply = approval.is_some();
+        let trimmed_source = self.source.trim();
         let source = if self.package {
-            Source::Package(self.source.clone().into())
+            Source::Package(crate::config::expand_tilde(trimmed_source))
         } else {
-            Source::Marketplace(self.source.clone())
+            Source::Marketplace(trimmed_source.to_owned())
         };
         spawn_blocking_task(
             move || match intent {
@@ -166,6 +167,12 @@ impl Form {
                 ))
             },
         )
+    }
+
+    pub(super) fn sync_host_if_idle(&mut self, target: PlatformTarget) {
+        if !self.busy && self.target != target {
+            self.change_host(target);
+        }
     }
 
     fn change_host(&mut self, target: PlatformTarget) {

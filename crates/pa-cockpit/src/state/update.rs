@@ -27,7 +27,21 @@ impl Cockpit {
             Message::DismissStatus => self.status_dismissed = true,
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
-            Message::OpenInstallPreview => self.navigate_to(MainView::InstallPreview),
+            Message::OpenInstallPreview => {
+                if !self.install.busy
+                    && let Some(project) = self.active_project()
+                {
+                    let target = project.target_platform;
+                    if self.install.mode.is_some()
+                        || pa_adapters::plugins::capabilities(target)
+                            .executable
+                            .is_some()
+                    {
+                        self.install.sync_host_if_idle(target);
+                    }
+                }
+                self.navigate_to(MainView::InstallPreview);
+            }
             Message::Install(action) => return self.install.update(action),
             Message::ReviewProjectScope => {
                 if self.view != MainView::InstallPreview || self.install.busy {
@@ -416,8 +430,9 @@ impl Cockpit {
                     src.enabled = !src.enabled;
                 }
                 self.reload_generation = self.reload_generation.wrapping_add(1);
-                self.git_fetch_generations.remove(&source_id);
-                self.in_flight_git_fetches.remove(&source_id);
+                if let Some(generation) = self.git_fetch_generations.get_mut(&source_id) {
+                    *generation = generation.wrapping_add(1);
+                }
                 self.reload_all_sources();
                 self.persist();
             }
@@ -429,8 +444,9 @@ impl Cockpit {
                         self.source_filter = None;
                     }
                     self.reload_generation = self.reload_generation.wrapping_add(1);
-                    self.git_fetch_generations.remove(&source_id);
-                    self.in_flight_git_fetches.remove(&source_id);
+                    if let Some(generation) = self.git_fetch_generations.get_mut(&source_id) {
+                        *generation = generation.wrapping_add(1);
+                    }
                     self.reload_all_sources();
                     self.persist();
                 }
@@ -720,17 +736,25 @@ impl Cockpit {
                 if let Some(p) = self.active_project_mut()
                     && idx < p.member_folders.len()
                 {
+                    let canon_or_lexical = |raw: &str| {
+                        let expanded = config::expand_tilde(raw.trim());
+                        fs::canonicalize(&expanded)
+                            .unwrap_or_else(|_| pa_core::normalize_lexical(&expanded))
+                    };
                     let removed = p.member_folders.remove(idx);
                     let removed_key = config::expand_tilde(removed.trim())
                         .to_string_lossy()
                         .into_owned();
-                    let primary_key = p.primary_path().to_string_lossy().into_owned();
-                    let still_referenced = removed_key == primary_key
-                        || p.member_folders.iter().any(|m| {
-                            config::expand_tilde(m.trim()).to_string_lossy() == removed_key
-                        });
+                    let removed_canon = canon_or_lexical(&removed);
+                    let primary_canon = canon_or_lexical(&p.primary_folder);
+                    let still_referenced = removed_canon == primary_canon
+                        || p.member_folders
+                            .iter()
+                            .any(|m| canon_or_lexical(m) == removed_canon);
                     if !still_referenced {
-                        p.overlay_hashes.remove(&removed_key);
+                        p.overlay_hashes.retain(|k, _| {
+                            k != &removed_key && canon_or_lexical(k) != removed_canon
+                        });
                     }
                     p.last_report = None;
                     p.last_multi_report = None;

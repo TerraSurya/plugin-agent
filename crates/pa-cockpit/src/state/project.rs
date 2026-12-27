@@ -185,6 +185,20 @@ impl ProjectEntry {
         self.cached_disk_conflicts.clear();
         self.sync_state_cache.disk_conflicts.clear();
         self.sync_state_cache.present_disk_paths.clear();
+        self.sync_state_cache.synced_gateway_roots.clear();
+        let mut missing_paths = BTreeSet::new();
+
+        if let Some((rel, format)) = adapter_for(self.target_platform)
+            .config_target_for(&primary_path, ComponentKind::McpServer)
+        {
+            let full = primary_path.join(&rel);
+            if let Ok(raw) =
+                pa_core::read_regular_file_utf8_bounded(&full, pa_core::fs_guard::MAX_SKILL_BYTES)
+            {
+                self.sync_state_cache.synced_gateway_roots =
+                    pa_adapters::extract_mcp_gateway_roots(&raw, format);
+            }
+        }
 
         match self.injection_mode {
             InjectionMode::TeamCommitted => {
@@ -218,13 +232,19 @@ impl ProjectEntry {
                                         self.cached_disk_conflicts.insert(rel_path.clone());
                                     }
                                 }
+                            } else {
+                                missing_paths.insert(rel_path.clone());
                             }
                         }
                         for (rel_path, owned_keys) in &entry.owned_config_keys {
-                            if *is_primary && root.join(rel_path).exists() {
-                                self.sync_state_cache
-                                    .present_disk_paths
-                                    .insert(rel_path.clone());
+                            if root.join(rel_path).exists() {
+                                if *is_primary {
+                                    self.sync_state_cache
+                                        .present_disk_paths
+                                        .insert(rel_path.clone());
+                                }
+                            } else {
+                                missing_paths.insert(rel_path.clone());
                             }
                             let mut local_conflicts = BTreeSet::new();
                             check_owned_config_keys_drift(
@@ -256,10 +276,14 @@ impl ProjectEntry {
                         let decoded =
                             decode_overlay_config_key(raw_key).or_else(|| raw_key.split_once('#'));
                         if let Some((config_rel, key_path)) = decoded {
-                            if *is_primary && root.join(config_rel).exists() {
-                                self.sync_state_cache
-                                    .present_disk_paths
-                                    .insert(config_rel.to_string());
+                            if root.join(config_rel).exists() {
+                                if *is_primary {
+                                    self.sync_state_cache
+                                        .present_disk_paths
+                                        .insert(config_rel.to_string());
+                                }
+                            } else {
+                                missing_paths.insert(config_rel.to_string());
                             }
                             grouped_keys
                                 .entry(config_rel.to_string())
@@ -288,6 +312,8 @@ impl ProjectEntry {
                                         self.cached_disk_conflicts.insert(raw_key.clone());
                                     }
                                 }
+                            } else {
+                                missing_paths.insert(raw_key.clone());
                             }
                         }
                     }
@@ -310,6 +336,9 @@ impl ProjectEntry {
                     }
                 }
             }
+        }
+        for missing in missing_paths {
+            self.sync_state_cache.present_disk_paths.remove(&missing);
         }
     }
 

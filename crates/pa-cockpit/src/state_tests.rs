@@ -1799,3 +1799,125 @@ fn manage_scopes_preserve_project_settings_until_review_and_guard_missing_select
     assert!(app.projects[0].last_multi_report.is_none());
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
 }
+
+#[test]
+fn issue_205_budget_parity_external_drift_gateway_roots_and_utf8_truncate() {
+    use crate::state::{ComponentSyncState, ProjectEntry, install::Action};
+
+    // 1. UTF-8 truncate compares character count, not byte index.
+    let multibyte = "ééééé ééééé ééééé";
+    let truncated = crate::views::truncate(multibyte, 12);
+    assert!(truncated.ends_with("..."));
+    assert!(truncated.chars().count() <= 15);
+    assert_ne!(truncated, "ééééé...");
+
+    // 2. Managed skill Tier-3 references count toward BudgetSummary & over_budget.
+    let cfg = TempConfigGuard::new("issue-205");
+    let base = cfg.path.parent().unwrap();
+    let src_dir = base.join("src-a");
+    let skill_dir = src_dir.join("skills/alpha");
+    fs::create_dir_all(skill_dir.join("references")).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Alpha skill\n---\nShort body.\n",
+    )
+    .unwrap();
+    fs::write(skill_dir.join("references/deep.md"), "word ".repeat(200)).unwrap();
+
+    let project_dir = base.join("proj");
+    let external_dir = base.join("ext");
+    fs::create_dir_all(&project_dir).unwrap();
+    fs::create_dir_all(&external_dir).unwrap();
+
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    app.sources.push(crate::config::SourceConfig {
+        id: "src-a".into(),
+        provider: pa_core::ProviderKind::Local,
+        location: src_dir.to_string_lossy().into_owned(),
+        git_ref: None,
+        pinned_sha: None,
+        enabled: true,
+    });
+    let mut proj = ProjectEntry::new("proj", project_dir.to_string_lossy(), false);
+    proj.target_platform = PlatformTarget::ClaudeCode;
+    proj.member_folders
+        .push(external_dir.to_string_lossy().into_owned());
+    proj.selected_ids.insert("src-a::alpha".into());
+    app.projects.push(proj);
+    app.active_project_idx = 0;
+    app.reload_all_sources();
+
+    app.include_tier3 = false;
+    app.refresh_derived_caches();
+    let without_t3 = app.preview_cache.budget.total_active_tokens;
+
+    app.include_tier3 = true;
+    app.refresh_derived_caches();
+    let with_t3 = app.preview_cache.budget.total_active_tokens;
+    assert!(
+        with_t3 > without_t3,
+        "expected Tier-3 tokens in total_active_tokens"
+    );
+    app.projects[0].budget_limit = without_t3 + 1;
+    app.refresh_derived_caches();
+    assert!(app.preview_cache.budget.over_budget);
+
+    // 3. Manage scope handoff syncs active project target instead of defaulting to Codex.
+    assert_eq!(app.install.target, PlatformTarget::Codex);
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::ClaudeCode);
+    let _ = app.update(Message::Install(Action::Host(PlatformTarget::Antigravity)));
+    assert_eq!(app.projects[0].target_platform, PlatformTarget::ClaudeCode);
+
+    // 4. External member-folder drift is visible even when last_multi_report is None.
+    app.run_injection(false);
+    let ext_skill = external_dir.join(".claude/skills/alpha/SKILL.md");
+    assert!(ext_skill.is_file());
+    fs::write(&ext_skill, "externally modified").unwrap();
+    app.projects[0].last_multi_report = None;
+    app.projects[0].refresh_disk_sync_cache();
+    app.refresh_derived_caches();
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "src-a",
+            "alpha",
+            Some(ComponentKind::Skill)
+        ),
+        ComponentSyncState::Conflict
+    );
+
+    // 5. McpGateway skill from an unsynced source stays Staged.
+    app.projects[0].injection_strategy = pa_core::InjectionStrategy::McpGateway;
+    app.run_injection(false);
+    let src_b = base.join("src-b");
+    let skill_b = src_b.join("skills/beta");
+    fs::create_dir_all(&skill_b).unwrap();
+    fs::write(
+        skill_b.join("SKILL.md"),
+        "---\nname: beta\ndescription: Beta skill\n---\nBeta.\n",
+    )
+    .unwrap();
+    app.sources.push(crate::config::SourceConfig {
+        id: "src-b".into(),
+        provider: pa_core::ProviderKind::Local,
+        location: src_b.to_string_lossy().into_owned(),
+        git_ref: None,
+        pinned_sha: None,
+        enabled: true,
+    });
+    app.reload_all_sources();
+    app.projects[0].selected_ids.insert("src-b::beta".into());
+    app.projects[0].last_multi_report = None;
+    app.projects[0].refresh_disk_sync_cache();
+    app.refresh_derived_caches();
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "src-b",
+            "beta",
+            Some(ComponentKind::Skill)
+        ),
+        ComponentSyncState::Staged
+    );
+}

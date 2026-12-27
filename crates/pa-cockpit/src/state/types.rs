@@ -211,6 +211,7 @@ pub struct SyncStateCache {
     pub component_sync_states: BTreeMap<String, ComponentSyncState>,
     pub disk_conflicts: BTreeSet<(PathBuf, String)>,
     pub present_disk_paths: BTreeSet<String>,
+    pub synced_gateway_roots: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]

@@ -87,7 +87,9 @@ impl Cockpit {
                 src.pinned_sha = Some(sha.clone());
             }
         }
-        self.busy_task = None;
+        if self.in_flight_git_fetches.is_empty() {
+            self.busy_task = None;
+        }
         self.refresh_active_project_inventory();
         if outcome.loaded_sources == 0 {
             self.set_status(

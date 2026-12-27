@@ -651,11 +651,13 @@ impl Cockpit {
                 match resolved.map(|(_, r)| r) {
                     Some(RiskTier::Tier1Executable) if self.prompt_tier1 => {
                         gated_key = Some((dep_key.clone(), RiskTier::Tier1Executable));
+                        remaining_deps.push((dep_key.clone(), dep_id.clone(), *dep_tokens));
                         remaining_deps.extend(iter.cloned());
                         break;
                     }
                     Some(RiskTier::Tier2Runtime) => {
                         gated_key = Some((dep_key.clone(), RiskTier::Tier2Runtime));
+                        remaining_deps.push((dep_key.clone(), dep_id.clone(), *dep_tokens));
                         remaining_deps.extend(iter.cloned());
                         break;
                     }
@@ -668,8 +670,8 @@ impl Cockpit {
                         staged += 1;
                     }
                 }
-                let _ = (dep_id, dep_tokens);
             }
+            self.refresh_active_project_inventory();
             if !remaining_deps.is_empty() {
                 let incremental_tokens: usize = remaining_deps.iter().map(|(_, _, t)| *t).sum();
                 let budget_limit = self
@@ -688,7 +690,6 @@ impl Cockpit {
                         > budget_limit,
                 });
             }
-            self.refresh_active_project_inventory();
             self.persist();
             if let Some((key, RiskTier::Tier1Executable)) = gated_key {
                 self.overlay = OverlayModal::Tier1Approval(key);

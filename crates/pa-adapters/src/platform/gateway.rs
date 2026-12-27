@@ -178,3 +178,82 @@ pub fn build_mcp_gateway_config_patch(
         }],
     })
 }
+
+/// Extracts `--root <path>` arguments from an existing `plugin-agent-gateway`
+/// MCP server entry in JSON or TOML config content.
+pub fn extract_mcp_gateway_roots(
+    raw: &str,
+    format: ConfigFormat,
+) -> std::collections::BTreeSet<String> {
+    let mut roots = std::collections::BTreeSet::new();
+    let collect_json = |args: &[serde_json::Value],
+                        out: &mut std::collections::BTreeSet<String>| {
+        let mut i = 0;
+        while i + 1 < args.len() {
+            if args[i].as_str() == Some("--root")
+                && let Some(val) = args[i + 1].as_str()
+            {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    out.insert(trimmed.to_string());
+                    if let Ok(canon) = std::fs::canonicalize(trimmed) {
+                        out.insert(canon.to_string_lossy().into_owned());
+                    }
+                }
+                i += 2;
+                continue;
+            }
+            i += 1;
+        }
+    };
+    match format {
+        ConfigFormat::Json => {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
+                for container in [
+                    val.get("mcpServers"),
+                    val.get("mcp").and_then(|m| m.get("servers")),
+                ] {
+                    if let Some(entry) = container.and_then(|c| c.get(MCP_GATEWAY_SERVER_ID)) {
+                        if let Some(args) = entry.get("args").and_then(serde_json::Value::as_array)
+                        {
+                            collect_json(args, &mut roots);
+                        }
+                        if let Some(cmd) =
+                            entry.get("command").and_then(serde_json::Value::as_array)
+                        {
+                            collect_json(cmd, &mut roots);
+                        }
+                    }
+                }
+            }
+        }
+        ConfigFormat::Toml => {
+            if let Ok(val) = toml::from_str::<toml::Value>(raw)
+                && let Some(args) = val
+                    .get("mcp_servers")
+                    .and_then(|c| c.get(MCP_GATEWAY_SERVER_ID))
+                    .and_then(|e| e.get("args"))
+                    .and_then(toml::Value::as_array)
+            {
+                let mut i = 0;
+                while i + 1 < args.len() {
+                    if args[i].as_str() == Some("--root")
+                        && let Some(v) = args[i + 1].as_str()
+                    {
+                        let trimmed = v.trim();
+                        if !trimmed.is_empty() {
+                            roots.insert(trimmed.to_string());
+                            if let Ok(canon) = std::fs::canonicalize(trimmed) {
+                                roots.insert(canon.to_string_lossy().into_owned());
+                            }
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    roots
+}
