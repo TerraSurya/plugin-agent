@@ -37,9 +37,18 @@ pub fn component_matches_platform(comp: &DiscoveredComponent, target: PlatformTa
 }
 
 fn copy_dir_recursive_safe(src_dir: &Path, dest_dir: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(dest_dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!(
+            "refusing to write into symlinked destination {}",
+            dest_dir.display()
+        ));
+    }
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let entries = fs::read_dir(src_dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if matches!(name_str.as_ref(), ".git" | "__pycache__" | "node_modules") {
@@ -52,7 +61,11 @@ fn copy_dir_recursive_safe(src_dir: &Path, dest_dir: &Path) -> Result<(), String
         }
         let target = dest_dir.join(&name);
         if child_meta.is_file() {
-            fs::copy(&child, &target).map_err(|e| e.to_string())?;
+            let bytes = pa_core::read_regular_bytes_bounded(
+                &child,
+                pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
+            )?;
+            pa_core::atomic_write_bytes(&target, &bytes).map_err(|e| e.to_string())?;
         } else if child_meta.is_dir() {
             copy_dir_recursive_safe(&child, &target)?;
         }
@@ -60,22 +73,91 @@ fn copy_dir_recursive_safe(src_dir: &Path, dest_dir: &Path) -> Result<(), String
     Ok(())
 }
 
+struct StagingDir(PathBuf);
+impl StagingDir {
+    fn create_in(parent: &Path, label: &str) -> Result<Self, String> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        for attempt in 0..32u32 {
+            let path = parent.join(format!(".{label}-{pid}-{nanos}-{attempt}.staging"));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+        Err(String::from("failed to allocate staging directory"))
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn copy_component_detached(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
     let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
     if meta.file_type().is_symlink() {
         return Err(String::from("refusing to detach symlinked source path"));
     }
-    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    if let Ok(dest_meta) = fs::symlink_metadata(dest_dir)
+        && dest_meta.file_type().is_symlink()
+    {
+        return Err(String::from(
+            "refusing to detach into symlinked destination",
+        ));
+    }
+    let parent = dest_dir
+        .parent()
+        .ok_or_else(|| String::from("destination directory has no parent"))?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+
     if meta.is_file() {
         let name = src
             .file_name()
             .ok_or_else(|| String::from("source file has no filename"))?;
+        fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
         let dest_file = dest_dir.join(name);
-        fs::copy(src, &dest_file).map_err(|e| e.to_string())?;
+        let bytes = pa_core::read_regular_bytes_bounded(
+            src,
+            pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
+        )?;
+        pa_core::atomic_write_bytes(&dest_file, &bytes).map_err(|e| e.to_string())?;
         return Ok(dest_file);
     }
     if meta.is_dir() {
-        copy_dir_recursive_safe(src, dest_dir)?;
+        let staging = StagingDir::create_in(parent, "pa-detach")?;
+        let staged_dir = staging.path().join("next");
+        copy_dir_recursive_safe(src, &staged_dir)?;
+        let backup_dir = staging.path().join("prev");
+        let had_existing = match fs::symlink_metadata(dest_dir) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(String::from("refusing to overwrite symlinked destination"));
+            }
+            Ok(m) if m.is_dir() => true,
+            Ok(_) => {
+                return Err(String::from(
+                    "detach destination exists and is not a directory",
+                ));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err.to_string()),
+        };
+        if had_existing {
+            fs::rename(dest_dir, &backup_dir).map_err(|e| e.to_string())?;
+        }
+        if let Err(err) = fs::rename(&staged_dir, dest_dir) {
+            if had_existing {
+                let _ = fs::rename(&backup_dir, dest_dir);
+            }
+            return Err(err.to_string());
+        }
         let skill_md = dest_dir.join("SKILL.md");
         if skill_md.is_file() {
             return Ok(skill_md);
@@ -630,5 +712,26 @@ impl Cockpit {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod detach_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_component_detached_refuses_symlink_destination() {
+        let base = StagingDir::create_in(&std::env::temp_dir(), "pa-cockpit-detach-test").unwrap();
+        let src = base.path().join("src-skill");
+        let outside = base.path().join("outside");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: s\ndescription: d\n---\n").unwrap();
+
+        let dest = base.path().join("dest");
+        std::os::unix::fs::symlink(&outside, &dest).unwrap();
+        assert!(copy_component_detached(&src, &dest).is_err());
+        assert!(!outside.join("SKILL.md").exists());
     }
 }

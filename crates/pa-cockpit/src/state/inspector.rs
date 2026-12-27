@@ -392,14 +392,13 @@ impl Cockpit {
                 "Symlinked or non-regular files cannot be edited in Cockpit",
             ));
         }
-        if meta.len() > MAX_INSPECTED_FILE_BYTES {
-            return make_unavailable(String::from(
-                "File exceeds 512 KiB preview limit or is binary",
-            ));
-        }
-
-        let bytes = match fs::read(&path) {
+        let bytes = match pa_core::read_regular_bytes_bounded(&path, MAX_INSPECTED_FILE_BYTES) {
             Ok(b) => b,
+            Err(err) if err.contains("byte limit") => {
+                return make_unavailable(String::from(
+                    "File exceeds 512 KiB preview limit or is binary",
+                ));
+            }
             Err(err) => {
                 return make_unavailable(format!("Failed reading file: {err}"));
             }
@@ -481,7 +480,7 @@ impl Cockpit {
             return false;
         }
 
-        match fs::read(&path) {
+        match pa_core::read_regular_bytes_bounded(&path, MAX_INSPECTED_FILE_BYTES) {
             Ok(disk_bytes) => {
                 let disk_hash = sha256_hex(&disk_bytes);
                 if disk_hash != original_hash && !force_overwrite {

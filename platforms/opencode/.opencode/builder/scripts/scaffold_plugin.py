@@ -64,7 +64,9 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 def _validate_target_path(dest: Path) -> None:
     resolved = dest.resolve()
-    if resolved in (PLATFORM_WORKSPACE, PLATFORMS_DIR, REPO_ROOT):
+    if _is_within(resolved, BUILDER_DIR) or resolved in BUILDER_DIR.parents:
+        raise ValueError(f"Refusing to scaffold over builder installation '{BUILDER_DIR}'.")
+    if resolved in (PLATFORM_WORKSPACE, PLATFORMS_DIR, REPO_ROOT) or resolved in REPO_ROOT.parents:
         raise ValueError(f"Refusing to overwrite workspace root '{resolved}'. Target '{PLATFORM_WORKSPACE}/<name>'.")
     for protected in PROTECTED_DIRS:
         if _is_within(resolved, protected):
@@ -84,31 +86,55 @@ def scaffold_plugin(
     if not KEBAB_RE.match(name):
         raise ValueError(f"Invalid plugin name '{name}': must be lowercase kebab-case.")
 
-    template_dir = TEMPLATES_DIR / template
-    if not template_dir.is_dir():
-        available = ", ".join(item["name"] for item in list_templates())
+    available_templates = [item["name"] for item in list_templates()]
+    if template not in available_templates:
+        available = ", ".join(available_templates)
         raise ValueError(f"Unknown template '{template}'. Available templates: {available}")
+    template_dir = (TEMPLATES_DIR / template).resolve()
+    if not template_dir.is_relative_to(TEMPLATES_DIR.resolve()) or not template_dir.is_dir():
+        raise ValueError(f"Invalid template path for '{template}'.")
 
     raw_target = Path(target_dir).expanduser() if target_dir else (PLATFORM_WORKSPACE / name)
+    if raw_target.is_symlink():
+        raise ValueError(f"Refusing to scaffold into a symbolic link: '{raw_target}'.")
     dest = raw_target.resolve()
     _validate_target_path(dest)
 
+    if dest.exists() and not dest.is_dir():
+        raise ValueError(f"Target path '{dest}' is not a directory.")
     if dest.exists() and any(dest.iterdir()) and not force:
         raise ValueError(f"Target directory '{dest}' already exists and is not empty. Pass force=True to overwrite.")
 
     tool_prefix = name.replace("-", "_")
     created_files: list[str] = []
-    dest.mkdir(parents=True, exist_ok=True)
+    rendered_paths: list[tuple[Path, Path]] = []
     for src in sorted(template_dir.rglob("*")):
+        if src.is_symlink():
+            raise ValueError(f"Refusing to copy symlinked template entry: '{src}'.")
         rel = _render(src.relative_to(template_dir).as_posix(), name, tool_prefix)
         out = dest / rel
+        cur = dest
+        for part in Path(rel).parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValueError(f"Refusing to scaffold through a symbolic link: '{cur}'.")
+        if out.is_symlink() or not out.resolve().is_relative_to(dest):
+            raise ValueError(f"Refusing to scaffold through a symbolic link: '{out}'.")
+        if out.exists() and out.is_dir() != src.is_dir():
+            raise ValueError(f"Target path '{out}' conflicts with a template entry.")
+        rendered_paths.append((src, out))
+
+    dest.mkdir(parents=True, exist_ok=True)
+    for src, out in rendered_paths:
         if src.is_dir():
             out.mkdir(parents=True, exist_ok=True)
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
+        if out.is_symlink():
+            raise ValueError(f"Refusing to overwrite symbolic link: '{out}'.")
         out.write_text(_render(src.read_text(encoding="utf-8"), name, tool_prefix), encoding="utf-8")
         shutil.copymode(src, out)
-        created_files.append(rel)
+        created_files.append(out.relative_to(dest).as_posix())
 
     return {
         "ok": True,

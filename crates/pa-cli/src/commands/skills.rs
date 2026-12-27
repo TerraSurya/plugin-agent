@@ -8,9 +8,10 @@ use std::process::ExitCode;
 use pa_adapters::{index_upstream_tree, resolve_head_sha};
 use pa_core::{
     BudgetWarning, ComponentKind, HubEntry, ReduceOptions, RetrievalRequest, RouterOptions,
-    compile_hub_router, detect_overlapping_scopes, estimate_skill_dir_tokens, normalize_lexical,
-    reduce_skill_markdown, retrieve_within_budget, split_oversized_skill, summarize_budget,
-    walk_files_no_symlinks,
+    atomic_write_bytes, compile_hub_router, detect_overlapping_scopes, estimate_skill_dir_tokens,
+    fs_guard::{MAX_SKILL_BYTES, read_regular_bytes_bounded, read_regular_file_utf8_bounded},
+    normalize_lexical, reduce_skill_markdown, retrieve_within_budget, split_oversized_skill,
+    summarize_budget, walk_files_no_symlinks,
 };
 
 use crate::skill_loader::load_indexed_skills;
@@ -178,7 +179,7 @@ pub fn reduce(
     aggressive: bool,
 ) -> Result<ExitCode, String> {
     let src_file = resolve_regular_skill_file(&path)?;
-    let raw = fs::read_to_string(&src_file)
+    let raw = read_regular_file_utf8_bounded(&src_file, MAX_SKILL_BYTES)
         .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
     let opts = ReduceOptions {
         aggressive,
@@ -193,7 +194,7 @@ pub fn reduce(
         let out_canon = prepare_out_dir(src_dir, &out_dir)?;
         let dest_file = out_canon.join("SKILL.md");
         refuse_symlink_destination(&dest_file)?;
-        fs::write(&dest_file, &reduced.content)
+        atomic_write_bytes(&dest_file, reduced.content.as_bytes())
             .map_err(|e| format!("failed writing {}: {e}", dest_file.display()))?;
         Some(dest_file)
     } else {
@@ -268,7 +269,7 @@ pub fn compile_router(
         let out_canon = prepare_out_dir(&path, &out)?;
         let dest_file = out_canon.join("SKILL.md");
         refuse_symlink_destination(&dest_file)?;
-        fs::write(&dest_file, &content)
+        atomic_write_bytes(&dest_file, content.as_bytes())
             .map_err(|e| format!("failed writing {}: {e}", dest_file.display()))?;
 
         if json {
@@ -291,7 +292,7 @@ pub fn compile_router(
     let src_dir = src_file
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."));
-    let raw = fs::read_to_string(&src_file)
+    let raw = read_regular_file_utf8_bounded(&src_file, MAX_SKILL_BYTES)
         .map_err(|e| format!("failed reading {}: {e}", src_file.display()))?;
 
     let src_refs_dir = src_dir.join("references");
@@ -330,7 +331,7 @@ pub fn compile_router(
     let out_canon = prepare_out_dir(src_dir, &out)?;
     let dest_skill = out_canon.join("SKILL.md");
     refuse_symlink_destination(&dest_skill)?;
-    fs::write(&dest_skill, &result.router_skill)
+    atomic_write_bytes(&dest_skill, result.router_skill.as_bytes())
         .map_err(|e| format!("failed writing {}: {e}", dest_skill.display()))?;
 
     let mut written_refs = Vec::new();
@@ -355,7 +356,9 @@ pub fn compile_router(
             }
             let dest_ref = out_refs.join(rel_path);
             refuse_symlink_destination(&dest_ref)?;
-            fs::copy(src_ref_path, &dest_ref).map_err(|e| {
+            let bytes = read_regular_bytes_bounded(src_ref_path, MAX_SKILL_BYTES)
+                .map_err(|e| format!("failed reading {}: {e}", src_ref_path.display()))?;
+            atomic_write_bytes(&dest_ref, &bytes).map_err(|e| {
                 format!(
                     "failed copying {} to {}: {e}",
                     src_ref_path.display(),
@@ -368,7 +371,7 @@ pub fn compile_router(
             for (rel_path, content) in &result.references {
                 let dest_ref = out_canon.join(rel_path);
                 refuse_symlink_destination(&dest_ref)?;
-                fs::write(&dest_ref, content)
+                atomic_write_bytes(&dest_ref, content.as_bytes())
                     .map_err(|e| format!("failed writing {}: {e}", dest_ref.display()))?;
                 written_refs.push(rel_path.clone());
             }
@@ -449,6 +452,36 @@ pub(crate) fn prepare_out_dir(
         out_dir.to_path_buf()
     };
     let norm_out = normalize_lexical(&abs_out);
+
+    {
+        let mut cursor = std::path::PathBuf::new();
+        for comp in norm_out.components() {
+            cursor.push(comp.as_os_str());
+            if !matches!(comp, Component::Normal(_)) {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(cursor.to_str(), Some("/tmp" | "/var" | "/etc")) {
+                continue;
+            }
+            match fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(format!(
+                        "refusing to write through symlinked output ancestor {}",
+                        cursor.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                Err(err) => {
+                    return Err(format!(
+                        "failed inspecting output ancestor {}: {err}",
+                        cursor.display()
+                    ));
+                }
+            }
+        }
+    }
 
     if let Some(ancestor) = norm_out.ancestors().find(|p| p.exists()) {
         let anc_canon = fs::canonicalize(ancestor).map_err(|e| {

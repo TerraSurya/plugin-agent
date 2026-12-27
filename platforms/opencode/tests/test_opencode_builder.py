@@ -120,6 +120,29 @@ class OpenCodeBuilderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scaffold_plugin("server-plugin-ts", "bad-out", PLATFORM_DIR.parent / "codex" / "wrong")
 
+    def test_scaffolder_rejects_template_traversal_symlinks_and_ts_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            link = Path(tmp) / "link"
+            link.symlink_to(outside)
+            with self.assertRaises(ValueError):
+                scaffold_plugin("../../scripts", "bad-template", Path(tmp) / "dest")
+            with self.assertRaises(ValueError):
+                scaffold_plugin("server-plugin-ts", "bad-link", link)
+            dest = Path(tmp) / "nested"
+            dest.mkdir()
+            (dest / "package.json").symlink_to(outside / "pwn.json")
+            with self.assertRaises(ValueError):
+                scaffold_plugin("server-plugin-ts", "bad-file-link", dest, force=True)
+            self.assertFalse((outside / "pwn.json").exists())
+        ts_src = (
+            PLATFORM_DIR / ".opencode" / "plugins" / "opencode-plugin-builder" / "index.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ALLOWED_TOPICS.has(args.topic)", ts_src)
+        self.assertIn("timeout: 60_000", ts_src)
+        self.assertIn('cliArgs.push("--", args.target_dir)', ts_src)
+
 
 if __name__ == "__main__":
     unittest.main()

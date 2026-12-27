@@ -704,7 +704,7 @@ class BuilderTests(unittest.TestCase):
             },
         }) + "\n"
         mcp_proc = subprocess.run(
-            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            [sys.executable, str(mcp_script), "--workspace", str(self.root)],
             input=req,
             capture_output=True,
             text=True,
@@ -864,7 +864,7 @@ class BuilderTests(unittest.TestCase):
             }),
         ]) + "\n"
         mcp_proc = subprocess.run(
-            [sys.executable, str(mcp_script), "--workspace", str(REPO)],
+            [sys.executable, str(mcp_script), "--workspace", str(self.root)],
             input=requests,
             capture_output=True,
             text=True,

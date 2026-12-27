@@ -123,8 +123,8 @@ pub fn validate_relative_path(root: &Path, rel_path: &str) -> CoreResult<PathBuf
 /// Maximum size for `SKILL.md` files loaded into memory by the gateway and sync preview (1 MiB).
 pub const MAX_SKILL_BYTES: u64 = 1_048_576;
 
-/// Read UTF-8 from a regular file, limiting bytes even if the file grows.
-pub fn read_regular_file_utf8_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+/// Read raw bytes from a regular non-symlink file, limiting bytes even if the file grows.
+pub fn read_regular_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("stat failed: {e}"))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("path must be a regular non-symlink file".to_string());
@@ -145,6 +145,12 @@ pub fn read_regular_file_utf8_bounded(path: &Path, max_bytes: u64) -> Result<Str
     if buf.len() as u64 > max_bytes {
         return Err(format!("file exceeds {max_bytes} byte limit"));
     }
+    Ok(buf)
+}
+
+/// Read UTF-8 from a regular file, limiting bytes even if the file grows.
+pub fn read_regular_file_utf8_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let buf = read_regular_bytes_bounded(path, max_bytes)?;
     String::from_utf8(buf).map_err(|_| "file is not valid UTF-8 text".to_string())
 }
 
@@ -207,13 +213,49 @@ pub fn walk_files_no_symlinks(root: &Path) -> CoreResult<Vec<PathBuf>> {
     Ok(files)
 }
 
+fn refuse_symlink_ancestors(dir: &Path) -> CoreResult<()> {
+    let mut cursor = PathBuf::new();
+    for comp in dir.components() {
+        cursor.push(comp.as_os_str());
+        if !matches!(comp, Component::Normal(_)) {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(cursor.to_str(), Some("/tmp" | "/var" | "/etc")) {
+            continue;
+        }
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(CoreError::PathGuard {
+                    path: cursor,
+                    message: "refusing to traverse symlinked parent directory".to_string(),
+                });
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => break,
+            Err(source) => {
+                return Err(CoreError::Io {
+                    path: cursor,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Atomically writes `bytes` to `path` via a unique `create_new(true)` temporary
-/// file in the same directory followed by `rename`. Refuses symlink targets.
+/// file in the same directory followed by `sync_all` and `rename`. Refuses symlink
+/// targets and symlinked parent directory components.
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
     let parent = path.parent().ok_or_else(|| CoreError::PathGuard {
         path: path.to_path_buf(),
         message: "path has no parent directory".to_string(),
     })?;
+
+    if !parent.as_os_str().is_empty() {
+        refuse_symlink_ancestors(parent)?;
+    }
 
     let mut existing_perms = None;
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -233,6 +275,7 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
             path: parent.to_path_buf(),
             source,
         })?;
+        refuse_symlink_ancestors(parent)?;
     }
 
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
@@ -268,7 +311,11 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
         message: "failed to allocate unique temporary file".to_string(),
     })?;
 
-    if let Err(source) = file.write_all(bytes).and_then(|()| file.flush()) {
+    if let Err(source) = file
+        .write_all(bytes)
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all())
+    {
         drop(file);
         let _ = fs::remove_file(&tmp_path);
         return Err(CoreError::Io {
@@ -447,6 +494,23 @@ mod tests {
         let nested = base.join(&name);
         atomic_write_bytes(&nested, b"ok").unwrap();
         assert_eq!(fs::read(&nested).unwrap(), b"ok");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_bytes_rejects_symlinked_parent_directory() {
+        use std::os::unix::fs::symlink;
+
+        let base = make_temp_dir("atomic_symlink_parent");
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let link_dir = base.join("linked");
+        symlink(&outside, &link_dir).unwrap();
+
+        let target = link_dir.join("escape.txt");
+        assert!(atomic_write_bytes(&target, b"nope").is_err());
+        assert!(!outside.join("escape.txt").exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

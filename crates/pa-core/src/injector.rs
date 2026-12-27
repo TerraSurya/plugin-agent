@@ -1081,7 +1081,10 @@ fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
     let Some(exclude_path) = resolve_git_info_exclude_path(repo_root) else {
         return managed;
     };
-    let Ok(existing) = fs::read_to_string(exclude_path) else {
+    let Ok(existing) = crate::fs_guard::read_regular_file_utf8_bounded(
+        &exclude_path,
+        crate::fs_guard::MAX_SKILL_BYTES,
+    ) else {
         return managed;
     };
     let mut in_managed = false;
@@ -1107,47 +1110,88 @@ fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
     managed
 }
 
+fn has_symlink_component(path: &Path) -> bool {
+    let mut cursor = PathBuf::new();
+    for comp in path.components() {
+        cursor.push(comp.as_os_str());
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(cursor.to_str(), Some("/tmp" | "/var" | "/etc")) {
+            continue;
+        }
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) if meta.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    false
+}
+
 /// Resolves the common Git directory (`<repo>/.git` for normal repositories, or the
-/// target `commondir` for linked Git worktrees).
+/// target `commondir` for linked Git worktrees), refusing symlinked `.git`, `gitdir:`,
+/// `commondir`, and common directory paths.
 pub fn resolve_git_common_dir(repo_root: &Path) -> Option<PathBuf> {
     let dot_git = repo_root.join(".git");
-    if dot_git.is_dir() {
+    let meta = fs::symlink_metadata(&dot_git).ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    if meta.is_dir() {
         return Some(dot_git);
     }
-    if dot_git.is_file() {
-        let raw = fs::read_to_string(&dot_git).ok()?;
+    if meta.is_file() {
+        let raw = crate::fs_guard::read_regular_file_utf8_bounded(&dot_git, 4096).ok()?;
         let gitdir_raw = raw.lines().find_map(|line| {
             line.trim()
                 .strip_prefix("gitdir:")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         })?;
+        if gitdir_raw.contains('\0') {
+            return None;
+        }
         let gitdir = {
             let p = PathBuf::from(gitdir_raw);
-            if p.is_absolute() {
+            let joined = if p.is_absolute() {
                 p
             } else {
                 repo_root.join(p)
-            }
+            };
+            crate::fs_guard::normalize_lexical(&joined)
         };
+        if has_symlink_component(&gitdir) || !fs::symlink_metadata(&gitdir).ok()?.is_dir() {
+            return None;
+        }
         let common_dir = {
             let commondir_file = gitdir.join("commondir");
-            if commondir_file.is_file() {
-                let common_raw = fs::read_to_string(&commondir_file).ok()?;
-                let trimmed = common_raw.trim();
-                if trimmed.is_empty() {
-                    gitdir
-                } else {
-                    let p = PathBuf::from(trimmed);
-                    if p.is_absolute() { p } else { gitdir.join(p) }
+            match fs::symlink_metadata(&commondir_file) {
+                Ok(cm) if cm.file_type().is_symlink() => return None,
+                Ok(cm) if cm.is_file() => {
+                    let common_raw =
+                        crate::fs_guard::read_regular_file_utf8_bounded(&commondir_file, 4096)
+                            .ok()?;
+                    let trimmed = common_raw.trim();
+                    if trimmed.is_empty() {
+                        gitdir
+                    } else if trimmed.contains('\0') {
+                        return None;
+                    } else {
+                        let p = PathBuf::from(trimmed);
+                        let joined = if p.is_absolute() { p } else { gitdir.join(p) };
+                        crate::fs_guard::normalize_lexical(&joined)
+                    }
                 }
-            } else {
-                gitdir
+                Ok(_) => return None,
+                Err(_) => gitdir,
             }
         };
-        if common_dir.is_dir() {
-            return Some(common_dir);
+        if has_symlink_component(&common_dir) || !fs::symlink_metadata(&common_dir).ok()?.is_dir() {
+            return None;
         }
+        return Some(common_dir);
     }
     None
 }
@@ -1160,17 +1204,61 @@ fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
 
 /// Idempotently updates the managed Local Overlay block in `<repo>/.git/info/exclude`
 /// (or the common git dir's `info/exclude` for linked Git worktrees), preserving all
-/// unrelated user entries.
+/// unrelated user entries and refusing symlinked `.git`, `info`, or `exclude` paths.
 pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> CoreResult<PathBuf> {
-    let exclude_path = resolve_git_info_exclude_path(repo_root)
-        .unwrap_or_else(|| repo_root.join(".git").join("info").join("exclude"));
-    let existing = if exclude_path.is_file() {
-        fs::read_to_string(&exclude_path).map_err(|source| CoreError::Io {
+    let dot_git = repo_root.join(".git");
+    if let Ok(meta) = fs::symlink_metadata(&dot_git)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CoreError::PathGuard {
+            path: dot_git,
+            message: "refusing to follow symlinked .git path".to_string(),
+        });
+    }
+    let common_dir = match resolve_git_common_dir(repo_root) {
+        Some(dir) => dir,
+        None => {
+            if dot_git.is_file() {
+                return Err(CoreError::PathGuard {
+                    path: dot_git,
+                    message: "refusing to follow unsafe or symlinked gitdir/commondir".to_string(),
+                });
+            }
+            dot_git
+        }
+    };
+    let info_dir = common_dir.join("info");
+    if let Ok(meta) = fs::symlink_metadata(&info_dir)
+        && (meta.file_type().is_symlink() || !meta.is_dir())
+    {
+        return Err(CoreError::PathGuard {
+            path: info_dir,
+            message: "refusing to follow symlinked or non-directory .git/info path".to_string(),
+        });
+    }
+    let exclude_path = info_dir.join("exclude");
+    let existing = match fs::symlink_metadata(&exclude_path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err(CoreError::PathGuard {
+                path: exclude_path,
+                message: "refusing to follow symlinked or non-regular git info/exclude".to_string(),
+            });
+        }
+        Ok(_) => crate::fs_guard::read_regular_file_utf8_bounded(
+            &exclude_path,
+            crate::fs_guard::MAX_SKILL_BYTES,
+        )
+        .map_err(|message| CoreError::PathGuard {
             path: exclude_path.clone(),
-            source,
-        })?
-    } else {
-        String::new()
+            message,
+        })?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(CoreError::Io {
+                path: exclude_path,
+                source,
+            });
+        }
     };
 
     let mut kept = Vec::new();
@@ -2059,6 +2147,57 @@ mod tests {
         .unwrap();
         assert!(load_lockfile(&project2).is_err());
         assert!(save_lockfile(&project2, &ProjectLockfile::default()).is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_info_exclude_rejects_symlinked_git_info_exclude_and_commondir() {
+        use std::os::unix::fs::symlink;
+
+        let base = temp_dir("pa_git_exclude_symlink");
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let outside_exclude = outside.join("exclude");
+        fs::write(&outside_exclude, "keep\n").unwrap();
+
+        // Case 1: symlinked .git
+        let repo1 = base.join("repo1");
+        fs::create_dir_all(&repo1).unwrap();
+        symlink(&outside, repo1.join(".git")).unwrap();
+        assert!(resolve_git_common_dir(&repo1).is_none());
+        assert!(sync_git_info_exclude(&repo1, &["a".into()]).is_err());
+
+        // Case 2: symlinked .git/info
+        let repo2 = base.join("repo2");
+        fs::create_dir_all(repo2.join(".git")).unwrap();
+        symlink(&outside, repo2.join(".git/info")).unwrap();
+        assert!(sync_git_info_exclude(&repo2, &["a".into()]).is_err());
+        assert_eq!(fs::read_to_string(&outside_exclude).unwrap(), "keep\n");
+
+        // Case 3: symlinked .git/info/exclude
+        let repo3 = base.join("repo3");
+        fs::create_dir_all(repo3.join(".git/info")).unwrap();
+        symlink(&outside_exclude, repo3.join(".git/info/exclude")).unwrap();
+        assert!(sync_git_info_exclude(&repo3, &["a".into()]).is_err());
+        assert_eq!(fs::read_to_string(&outside_exclude).unwrap(), "keep\n");
+
+        // Case 4: symlinked commondir in linked worktree
+        let wt = base.join("wt");
+        let wt_gitdir = base.join("wt-gitdir");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&wt_gitdir).unwrap();
+        fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", wt_gitdir.display()),
+        )
+        .unwrap();
+        let fake_common = base.join("fake-common");
+        fs::write(&fake_common, format!("{}\n", outside.display())).unwrap();
+        symlink(&fake_common, wt_gitdir.join("commondir")).unwrap();
+        assert!(resolve_git_common_dir(&wt).is_none());
+        assert!(sync_git_info_exclude(&wt, &["a".into()]).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

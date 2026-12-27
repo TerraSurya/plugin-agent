@@ -10,11 +10,23 @@ const BUILDER_DIR = path.join(WORKSPACE_ROOT, ".opencode", "builder");
 const SCRIPTS_DIR = path.join(BUILDER_DIR, "scripts");
 const KNOWLEDGE_DIR = path.join(BUILDER_DIR, "knowledge");
 
+const ALLOWED_TOPICS = new Set([
+  "server-plugin-spec",
+  "tui-gui-rpc-spec",
+  "sdk-embedding-spec",
+  "project-customizations-spec",
+  "v1-to-v2-and-host-notes",
+  "opencode-config.schema",
+  "plugin-package.schema",
+  "frontmatter.schema",
+]);
+
 function runPythonJson(scriptName: string, args: string[]): string {
   const scriptPath = path.join(SCRIPTS_DIR, scriptName);
-  return execFileSync("python3", [scriptPath, ...args], {
+  return execFileSync("python3", ["-B", scriptPath, ...args], {
     encoding: "utf-8",
     cwd: WORKSPACE_ROOT,
+    timeout: 60_000,
   });
 }
 
@@ -80,10 +92,11 @@ export default Plugin.define({
           additionalProperties: false,
         },
         async execute(args: { target_dir: string; strict?: boolean }) {
-          const cliArgs = [args.target_dir, "--json"];
+          const cliArgs = ["--json"];
           if (args.strict !== false) {
             cliArgs.push("--strict");
           }
+          cliArgs.push("--", args.target_dir);
           return runPythonJson("validate_plugin.py", cliArgs);
         },
       });
@@ -112,6 +125,9 @@ export default Plugin.define({
           additionalProperties: false,
         },
         async execute(args: { topic: string }) {
+          if (!ALLOWED_TOPICS.has(args.topic)) {
+            throw new Error(`Unknown knowledge topic: ${args.topic}`);
+          }
           const isSchema = args.topic.endsWith(".schema");
           const targetPath = isSchema
             ? path.join(KNOWLEDGE_DIR, "schemas", `${args.topic}.json`)

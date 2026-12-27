@@ -80,7 +80,9 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 def _validate_target_path(dest: Path) -> None:
     resolved = dest.resolve()
-    if resolved in (PLATFORM_WORKSPACE, PLATFORMS_DIR, REPO_ROOT):
+    if _is_within(resolved, PLUGIN_ROOT) or resolved in PLUGIN_ROOT.parents:
+        raise ValueError(f"Refusing to scaffold over builder installation '{PLUGIN_ROOT}'.")
+    if resolved in (PLATFORM_WORKSPACE, PLATFORMS_DIR, REPO_ROOT) or resolved in REPO_ROOT.parents:
         raise ValueError(f"Refusing to overwrite workspace root '{resolved}'. Target a plugin subfolder such as '{PLATFORM_WORKSPACE}/<name>'.")
     for protected in PROTECTED_DIRS:
         if _is_within(resolved, protected):
@@ -102,29 +104,53 @@ def scaffold_plugin(
     if not KEBAB_RE.match(name):
         raise ValueError(f"Invalid plugin name '{name}': must match lowercase kebab-case ^[a-z0-9]+(-[a-z0-9]+)*$.")
 
-    template_dir = TEMPLATES_DIR / template
-    if not template_dir.is_dir():
-        available = ", ".join(item["name"] for item in list_templates())
+    available_templates = [item["name"] for item in list_templates()]
+    if template not in available_templates:
+        available = ", ".join(available_templates)
         raise ValueError(f"Unknown template '{template}'. Available templates: {available}")
+    template_dir = (TEMPLATES_DIR / template).resolve()
+    if not template_dir.is_relative_to(TEMPLATES_DIR.resolve()) or not template_dir.is_dir():
+        raise ValueError(f"Invalid template path for '{template}'.")
 
     raw_target = Path(target_dir).expanduser() if target_dir else (PLATFORM_WORKSPACE / name)
+    if raw_target.is_symlink():
+        raise ValueError(f"Refusing to scaffold into a symbolic link: '{raw_target}'.")
     dest = raw_target.resolve()
     _validate_target_path(dest)
 
+    if dest.exists() and not dest.is_dir():
+        raise ValueError(f"Target path '{dest}' is not a directory.")
     if dest.exists() and any(dest.iterdir()) and not force:
         raise ValueError(f"Target directory '{dest}' already exists and is not empty. Pass force=True to overwrite.")
 
     resolved_display = display_name.strip() if display_name and display_name.strip() else to_display_name(name)
     created_files: list[str] = []
 
-    dest.mkdir(parents=True, exist_ok=True)
+    rendered_paths: list[tuple[Path, Path]] = []
     for src_path in sorted(template_dir.rglob("*")):
+        if src_path.is_symlink():
+            raise ValueError(f"Refusing to copy symlinked template entry: '{src_path}'.")
         rel_str = _render_text(src_path.relative_to(template_dir).as_posix(), name, resolved_display)
         out_path = dest / rel_str
+        cur = dest
+        for part in Path(rel_str).parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValueError(f"Refusing to scaffold through a symbolic link: '{cur}'.")
+        if out_path.is_symlink() or not out_path.resolve().is_relative_to(dest):
+            raise ValueError(f"Refusing to scaffold through a symbolic link: '{out_path}'.")
+        if out_path.exists() and out_path.is_dir() != src_path.is_dir():
+            raise ValueError(f"Target path '{out_path}' conflicts with a template entry.")
+        rendered_paths.append((src_path, out_path))
+
+    dest.mkdir(parents=True, exist_ok=True)
+    for src_path, out_path in rendered_paths:
         if src_path.is_dir():
             out_path.mkdir(parents=True, exist_ok=True)
             continue
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        if out_path.is_symlink():
+            raise ValueError(f"Refusing to overwrite symbolic link: '{out_path}'.")
         try:
             display = resolved_display
             if src_path.suffix in {".json", ".py"}:
@@ -138,7 +164,7 @@ def scaffold_plugin(
                 out_path.chmod(out_path.stat().st_mode | 0o111)
         except UnicodeDecodeError:
             shutil.copy2(src_path, out_path)
-        created_files.append(rel_str)
+        created_files.append(out_path.relative_to(dest).as_posix())
 
     return {
         "ok": True,

@@ -1,7 +1,6 @@
 //! Project records, disk sync cache refresh, inventory filtering, and project CRUD.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use pa_adapters::{adapter_for, scan_project_inventory};
@@ -207,8 +206,10 @@ impl ProjectEntry {
                                         .present_disk_paths
                                         .insert(rel_path.clone());
                                 }
-                                if let Ok(bytes) = fs::read(&full)
-                                    && sha256_hex(&bytes) != *expected_hash
+                                if let Ok(bytes) = pa_core::read_regular_bytes_bounded(
+                                    &full,
+                                    pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
+                                ) && sha256_hex(&bytes) != *expected_hash
                                 {
                                     self.sync_state_cache
                                         .disk_conflicts
@@ -275,8 +276,10 @@ impl ProjectEntry {
                                         .present_disk_paths
                                         .insert(raw_key.clone());
                                 }
-                                if let Ok(bytes) = fs::read(&full)
-                                    && sha256_hex(&bytes) != *expected_hash
+                                if let Ok(bytes) = pa_core::read_regular_bytes_bounded(
+                                    &full,
+                                    pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
+                                ) && sha256_hex(&bytes) != *expected_hash
                                 {
                                     self.sync_state_cache
                                         .disk_conflicts
