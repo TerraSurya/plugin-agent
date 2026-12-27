@@ -314,9 +314,15 @@ pub fn apply_multi_target_injection_with_patches(
 pub struct PreparedMultiTargetInjection {
     batch: FileBatch,
     report: MultiTargetInjectionReport,
+    overlay_hashes: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl PreparedMultiTargetInjection {
+    /// Per-target ownership used to stage Git exclusions. Persist only on commit.
+    pub fn overlay_hashes(&self) -> &BTreeMap<String, BTreeMap<String, String>> {
+        &self.overlay_hashes
+    }
+
     /// Keep the undo records through the caller's final atomic settings save.
     /// The callback must leave its own state unchanged on error. Previews skip it.
     pub fn commit_with(
@@ -363,6 +369,7 @@ pub fn prepare_multi_target_injection(
     }
 
     let empty_overlay = BTreeMap::new();
+    let mut overlay_hashes = BTreeMap::new();
     let mut targets = Vec::with_capacity(target_specs.len());
     let mut batch = FileBatch::default();
 
@@ -385,6 +392,7 @@ pub fn prepare_multi_target_injection(
             .or_else(|| overlay_hashes_by_target.get(norm_key_str.as_ref()))
             .unwrap_or(&empty_overlay);
 
+        let mut next_overlay = BTreeMap::new();
         let report = stage_project_injection(
             &target_root,
             &prev_lock,
@@ -393,7 +401,11 @@ pub fn prepare_multi_target_injection(
             base_patches,
             dry_run,
             &mut batch,
+            &mut next_overlay,
         )?;
+        if !next_overlay.is_empty() {
+            overlay_hashes.insert(target_key.into_owned(), next_overlay);
+        }
 
         let has_team_desired = target_desired
             .iter()
@@ -449,6 +461,7 @@ pub fn prepare_multi_target_injection(
 
     Ok(PreparedMultiTargetInjection {
         batch,
+        overlay_hashes,
         report: MultiTargetInjectionReport { dry_run, targets },
     })
 }
@@ -638,6 +651,29 @@ pub fn apply_project_injection_with_patches(
     desired_patches: &[DesiredConfigPatch],
     dry_run: bool,
 ) -> CoreResult<InjectionReport> {
+    let (report, _) = apply_scoped_project_injection(
+        primary_folder,
+        previous_lock,
+        previous_overlay_hashes,
+        BTreeMap::new(),
+        desired,
+        desired_patches,
+        dry_run,
+    )?;
+    Ok(report)
+}
+
+/// Apply only the selected scope, retaining unrelated overlay ownership without
+/// scheduling it for removal. The returned hashes and Git exclusions agree.
+pub fn apply_scoped_project_injection(
+    primary_folder: &Path,
+    previous_lock: &ProjectLockfile,
+    previous_overlay_hashes: &BTreeMap<String, String>,
+    mut retained_overlay: BTreeMap<String, String>,
+    desired: &[DesiredInjection],
+    desired_patches: &[DesiredConfigPatch],
+    dry_run: bool,
+) -> CoreResult<(InjectionReport, BTreeMap<String, String>)> {
     let mut batch = FileBatch::default();
     let report = stage_project_injection(
         primary_folder,
@@ -647,13 +683,15 @@ pub fn apply_project_injection_with_patches(
         desired_patches,
         dry_run,
         &mut batch,
+        &mut retained_overlay,
     )?;
     if !dry_run {
         batch.commit(|| Ok(()))?;
     }
-    Ok(report)
+    Ok((report, retained_overlay))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stage_project_injection(
     primary_folder: &Path,
     previous_lock: &ProjectLockfile,
@@ -662,6 +700,7 @@ fn stage_project_injection(
     desired_patches: &[DesiredConfigPatch],
     dry_run: bool,
     batch: &mut FileBatch,
+    next_overlay: &mut BTreeMap<String, String>,
 ) -> CoreResult<InjectionReport> {
     // Reject duplicate whole-file target paths with conflicting payload/ownership.
     let mut desired_by_path: BTreeMap<&str, &DesiredInjection> = BTreeMap::new();
@@ -733,6 +772,9 @@ fn stage_project_injection(
                 removed_files.push(change.relative_path.clone());
             }
             SyncActionKind::ConflictLocalModified => {
+                if let Some(hash) = previous_overlay_hashes.get(&change.relative_path) {
+                    next_overlay.insert(change.relative_path.clone(), hash.clone());
+                }
                 skipped_conflicts.push(change.relative_path.clone());
             }
             SyncActionKind::Unchanged => {}
@@ -777,14 +819,11 @@ fn stage_project_injection(
     all_config_files.extend(prev_team_keys_by_file.keys().cloned());
     all_config_files.extend(prev_overlay_keys_by_file.keys().cloned());
 
-    let mut preexisting_config_files = BTreeSet::new();
+    let mut created_config_files = BTreeSet::new();
     let mut merge_results = BTreeMap::new();
 
     for rel in all_config_files {
         let full_cfg = validate_relative_path(primary_folder, &rel)?;
-        if full_cfg.exists() {
-            preexisting_config_files.insert(rel.clone());
-        }
 
         let file_patches = patches_by_file.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
         let format = file_patches
@@ -814,11 +853,33 @@ fn stage_project_injection(
         let (res, output) =
             prepare_config_file(primary_folder, &rel, format, &prev_owned, file_patches)?;
         if let Some(bytes) = output {
+            if !full_cfg.exists() {
+                created_config_files.insert(rel.clone());
+            }
             batch.stage(full_cfg, Some(bytes))?;
             written_files.push(rel.clone());
         }
 
+        // A conflicted update or removal keeps the old owner and hash, even
+        // when this sync no longer requests the key or changes its mode.
+        let local_keys: BTreeSet<_> = file_patches
+            .iter()
+            .filter(|patch| patch.mode == InjectionMode::LocalOverlay)
+            .flat_map(|patch| patch.patches.iter().map(|key| key.key_path.as_str()))
+            .collect();
         for ch in &res.changes {
+            let hash = if ch.action == SyncActionKind::ConflictLocalModified {
+                prev_overlay_keys_by_file
+                    .get(&rel)
+                    .and_then(|keys| keys.get(&ch.key_path))
+            } else if local_keys.contains(ch.key_path.as_str()) {
+                ch.desired_hash.as_ref()
+            } else {
+                None
+            };
+            if let Some(hash) = hash {
+                next_overlay.insert(encode_overlay_config_key(&rel, &ch.key_path), hash.clone());
+            }
             plan.changes.push(PlannedFileChange {
                 relative_path: format!("{rel}#{}", ch.key_path),
                 action: ch.action.clone(),
@@ -1025,67 +1086,60 @@ fn stage_project_injection(
         }
     }
 
-    // Collect LocalOverlay paths to keep in `.git/info/exclude`, including overlay-created
-    // or overlay-managed config files without clobbering pre-existing tracked files.
-    let mut team_files = BTreeSet::new();
-    for item in desired_by_path.values() {
-        if item.mode == InjectionMode::TeamCommitted {
-            team_files.insert(item.target_rel_path.clone());
-        }
-    }
-    for entry in next_entries.values() {
-        team_files.extend(entry.emitted_files.keys().cloned());
-        team_files.extend(entry.owned_config_keys.keys().cloned());
-    }
-
-    let mut overlay_path_set: BTreeSet<String> = desired_by_path
-        .values()
-        .filter(|d| {
-            d.mode == InjectionMode::LocalOverlay
-                && !untracked_preexisting.contains(d.target_rel_path.as_str())
-                && (!skipped_set.contains(d.target_rel_path.as_str())
-                    || previous_overlay_hashes.contains_key(&d.target_rel_path))
-        })
-        .map(|d| d.target_rel_path.clone())
-        .collect();
-
-    for patch in desired_patches {
-        if patch.mode != InjectionMode::LocalOverlay {
-            continue;
-        }
-        let rel = &patch.target_rel_path;
-        if team_files.contains(rel) {
-            continue;
-        }
-        let created_by_overlay = !preexisting_config_files.contains(rel);
-        let managed_by_overlay =
-            prev_managed_excludes.contains(rel) || prev_overlay_keys_by_file.contains_key(rel);
-        if created_by_overlay || managed_by_overlay {
-            overlay_path_set.insert(rel.clone());
-        }
-    }
-
-    let overlay_paths: Vec<String> = overlay_path_set.into_iter().collect();
-
-    if resolve_git_info_exclude_path(primary_folder).is_some() {
-        let (path, bytes) = prepare_git_info_exclude(primary_folder, &overlay_paths)?;
-        batch.stage(path, Some(bytes))?;
-    }
-
-    let updated_lockfile = ProjectLockfile {
-        schema_version: 1,
-        entries: next_entries,
-    };
-
-    Ok(InjectionReport {
+    let mut report = InjectionReport {
         dry_run,
         plan,
         written_files,
         removed_files,
         skipped_conflicts,
-        excluded_overlay_paths: overlay_paths,
-        updated_lockfile,
-    })
+        excluded_overlay_paths: Vec::new(),
+        updated_lockfile: ProjectLockfile {
+            schema_version: 1,
+            entries: next_entries,
+        },
+    };
+    next_overlay.extend(report.overlay_file_hashes(desired));
+
+    // A key in an existing user config does not make the entire file local.
+    // Keep a config excluded only if we created it or already excluded it.
+    let team_files: BTreeSet<_> = report
+        .updated_lockfile
+        .entries
+        .values()
+        .flat_map(|entry| {
+            entry
+                .emitted_files
+                .keys()
+                .chain(entry.owned_config_keys.keys())
+        })
+        .map(String::as_str)
+        .collect();
+    let mut paths = BTreeSet::new();
+    for key in next_overlay.keys() {
+        let rel = if let Some((rel, _)) = decode_overlay_config_key(key) {
+            // Older blocks used raw relative paths.
+            if !created_config_files.contains(rel)
+                && !prev_managed_excludes.contains(rel)
+                && !prev_managed_excludes.contains(&git_exclude_pattern(rel))
+            {
+                continue;
+            }
+            rel
+        } else {
+            key.as_str()
+        };
+        if !team_files.contains(rel) {
+            paths.insert(rel.to_owned());
+        }
+    }
+    report.excluded_overlay_paths = paths.into_iter().collect();
+
+    if resolve_git_info_exclude_path(primary_folder).is_some() {
+        let (path, bytes) =
+            prepare_git_info_exclude(primary_folder, &report.excluded_overlay_paths)?;
+        batch.stage(path, Some(bytes))?;
+    }
+    Ok(report)
 }
 
 fn read_managed_git_info_excludes(repo_root: &Path) -> BTreeSet<String> {
@@ -1214,6 +1268,19 @@ fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
     resolve_git_common_dir(repo_root).map(|dir| dir.join("info").join("exclude"))
 }
 
+/// Match one literal path at the repository root, even for a bare filename
+/// like .mcp.json or a path containing Git pattern characters.
+pub fn git_exclude_pattern(rel: &str) -> String {
+    let mut pattern = String::from("/");
+    for ch in rel.chars() {
+        if matches!(ch, '\\' | '*' | '?' | '[' | ']' | ' ') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern
+}
+
 /// Idempotently updates the managed Local Overlay block in `<repo>/.git/info/exclude`
 /// (or the common git dir's `info/exclude` for linked Git worktrees), preserving all
 /// unrelated user entries and refusing symlinked `.git`, `info`, or `exclude` paths.
@@ -1282,9 +1349,9 @@ fn prepare_git_info_exclude(
         }
     };
 
-    let mut kept = Vec::new();
+    let mut out = String::new();
     let mut in_managed = false;
-    for line in existing.lines() {
+    for line in existing.split_inclusive('\n') {
         let t = line.trim();
         if t == EXCLUDE_BEGIN {
             if in_managed {
@@ -1296,12 +1363,12 @@ fn prepare_git_info_exclude(
             in_managed = true;
             continue;
         }
-        if t == EXCLUDE_END {
+        if in_managed && t == EXCLUDE_END {
             in_managed = false;
             continue;
         }
         if !in_managed {
-            kept.push(line.to_string());
+            out.push_str(line);
         }
     }
     if in_managed {
@@ -1311,24 +1378,23 @@ fn prepare_git_info_exclude(
         });
     }
 
-    while kept.last().is_some_and(|l| l.trim().is_empty()) {
-        kept.pop();
-    }
-
     if !overlay_paths.is_empty() {
-        if !kept.is_empty() {
-            kept.push(String::new());
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
         }
-        kept.push(EXCLUDE_BEGIN.to_string());
-        let sorted: BTreeSet<&str> = overlay_paths.iter().map(String::as_str).collect();
-        for p in sorted {
-            kept.push(p.to_string());
+        out.push_str(EXCLUDE_BEGIN);
+        out.push('\n');
+        for rel in overlay_paths.iter().collect::<BTreeSet<_>>() {
+            if rel.contains(['\n', '\r']) {
+                return Err(CoreError::PathGuard {
+                    path: exclude_path,
+                    message: "Git exclusion paths must fit on one line".into(),
+                });
+            }
+            out.push_str(&git_exclude_pattern(rel));
+            out.push('\n');
         }
-        kept.push(EXCLUDE_END.to_string());
-    }
-
-    let mut out = kept.join("\n");
-    if !out.is_empty() {
+        out.push_str(EXCLUDE_END);
         out.push('\n');
     }
 

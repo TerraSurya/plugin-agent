@@ -121,7 +121,11 @@ pub(super) fn diff_sync_view<'a>(
         String::from("No local overlay files excluded.")
     } else {
         let mut lines = vec![String::from("# BEGIN plugin-agent local overlay (managed)")];
-        lines.extend(excluded_paths);
+        lines.extend(
+            excluded_paths
+                .iter()
+                .map(|path| pa_core::injector::git_exclude_pattern(path)),
+        );
         lines.push(String::from("# END plugin-agent local overlay"));
         lines.join("\n")
     };

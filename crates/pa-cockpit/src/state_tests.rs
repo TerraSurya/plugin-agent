@@ -893,6 +893,9 @@ fn overlay_conflict_omits_untracked_and_retains_tracked_hash_on_removal() {
             .is_none()
     );
 
+    let exclude = proj.join(".git/info/exclude");
+    assert!(!fs::read_to_string(&exclude).unwrap().contains(rel));
+
     // 2. Remove pre-existing file, sync cleanly, then edit on disk and remove-to-zero.
     fs::remove_file(&target_skill).expect("rm");
     let _ = app.update(Message::ApplySync);
@@ -921,6 +924,8 @@ fn overlay_conflict_omits_untracked_and_retains_tracked_hash_on_removal() {
             .map(String::as_str),
         Some(tracked_hash.as_str())
     );
+
+    assert!(fs::read_to_string(&exclude).unwrap().contains(rel));
 
     let _ = fs::remove_dir_all(&ws);
 }
