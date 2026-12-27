@@ -691,6 +691,28 @@ pub fn merge_config_file(
     desired_patches: &[&DesiredConfigPatch],
     dry_run: bool,
 ) -> CoreResult<ConfigFileMergeResult> {
+    let (mut result, output) = prepare_config_file(
+        primary_folder,
+        target_rel_path,
+        format,
+        prev_owned_keys,
+        desired_patches,
+    )?;
+    if !dry_run && let Some(bytes) = output {
+        let path = validate_relative_config_path(primary_folder, target_rel_path)?;
+        atomic_write_bytes(&path, &bytes)?;
+        result.wrote_file = true;
+    }
+    Ok(result)
+}
+
+pub(crate) fn prepare_config_file(
+    primary_folder: &Path,
+    target_rel_path: &str,
+    format: ConfigFormat,
+    prev_owned_keys: &[OwnedKeyEntry],
+    desired_patches: &[&DesiredConfigPatch],
+) -> CoreResult<(ConfigFileMergeResult, Option<Vec<u8>>)> {
     let full_path = validate_relative_config_path(primary_folder, target_rel_path)?;
 
     if let Ok(meta) = fs::symlink_metadata(&full_path)
@@ -912,21 +934,22 @@ pub fn merge_config_file(
         }
     }
 
-    let wrote_file = needs_write && !dry_run;
-    if wrote_file {
-        let verified_path = validate_relative_config_path(primary_folder, target_rel_path)?;
-        let serialized = doc.serialize(&verified_path)?;
-        atomic_write_bytes(&verified_path, serialized.as_bytes())?;
-    }
-
-    Ok(ConfigFileMergeResult {
-        target_rel_path: target_rel_path.to_string(),
-        format,
-        changes,
-        wrote_file,
-        skipped_conflicts,
-        owned_keys,
-    })
+    let output = if needs_write {
+        Some(doc.serialize(&full_path)?.into_bytes())
+    } else {
+        None
+    };
+    Ok((
+        ConfigFileMergeResult {
+            target_rel_path: target_rel_path.to_string(),
+            format,
+            changes,
+            wrote_file: false,
+            skipped_conflicts,
+            owned_keys,
+        },
+        output,
+    ))
 }
 
 #[cfg(test)]

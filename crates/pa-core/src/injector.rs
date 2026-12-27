@@ -1,3 +1,6 @@
+mod batch;
+use batch::FileBatch;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -9,7 +12,7 @@ use crate::frontmatter::{
     format_yaml_double_quoted, format_yaml_scalar, split_frontmatter_optional, strip_top_level_key,
 };
 use crate::fs_guard::{atomic_write_bytes, normalize_lexical, validate_relative_path};
-use crate::merge::{DesiredConfigPatch, infer_config_format, merge_config_file, parse_toml_path};
+use crate::merge::{DesiredConfigPatch, infer_config_format, parse_toml_path, prepare_config_file};
 use crate::model::{
     ComponentOrigin, ComponentSelection, InjectionMode, LockEntry, OwnedKeyEntry, ProjectLockfile,
     ProjectManifest, RiskTier, UpstreamSpec,
@@ -293,6 +296,52 @@ pub fn apply_multi_target_injection_with_patches(
     manifest_template: Option<&ProjectManifest>,
     dry_run: bool,
 ) -> CoreResult<MultiTargetInjectionReport> {
+    prepare_multi_target_injection(
+        primary_folder,
+        member_folders,
+        explicit_scopes,
+        base_desired,
+        base_patches,
+        overlay_hashes_by_target,
+        manifest_template,
+        dry_run,
+    )?
+    .commit_with(|_| Ok(()))
+}
+
+/// All targets have been planned, but no files have been changed yet.
+#[must_use]
+pub struct PreparedMultiTargetInjection {
+    batch: FileBatch,
+    report: MultiTargetInjectionReport,
+}
+
+impl PreparedMultiTargetInjection {
+    /// Keep the undo records through the caller's final atomic settings save.
+    /// The callback must leave its own state unchanged on error. Previews skip it.
+    pub fn commit_with(
+        self,
+        save: impl FnOnce(&MultiTargetInjectionReport) -> CoreResult<()>,
+    ) -> CoreResult<MultiTargetInjectionReport> {
+        if !self.report.dry_run {
+            self.batch.commit(|| save(&self.report))?;
+        }
+        Ok(self.report)
+    }
+}
+
+/// Validate all targets and stage their changes in memory for a single sync.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_multi_target_injection(
+    primary_folder: &Path,
+    member_folders: &[PathBuf],
+    explicit_scopes: &[String],
+    base_desired: &[DesiredInjection],
+    base_patches: &[DesiredConfigPatch],
+    overlay_hashes_by_target: &BTreeMap<String, BTreeMap<String, String>>,
+    manifest_template: Option<&ProjectManifest>,
+    dry_run: bool,
+) -> CoreResult<PreparedMultiTargetInjection> {
     let classified = classify_member_folders(primary_folder, member_folders);
 
     let mut monorepo_globs = Vec::new();
@@ -315,27 +364,7 @@ pub fn apply_multi_target_injection_with_patches(
 
     let empty_overlay = BTreeMap::new();
     let mut targets = Vec::with_capacity(target_specs.len());
-    // Snapshot previously written metadata files so a partial failure on a later
-    // save or target does not leave lock.json / manifest.toml inconsistent.
-    let mut metadata_snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    let snapshot_file = |path: &Path| -> Option<Vec<u8>> {
-        fs::symlink_metadata(path)
-            .ok()
-            .filter(|m| !m.file_type().is_symlink() && m.is_file())
-            .and_then(|_| fs::read(path).ok())
-    };
-    let restore_metadata = |snaps: Vec<(PathBuf, Option<Vec<u8>>)>| {
-        for (path, prev) in snaps.into_iter().rev() {
-            match prev {
-                Some(bytes) => {
-                    let _ = atomic_write_bytes(&path, &bytes);
-                }
-                None => {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
-    };
+    let mut batch = FileBatch::default();
 
     for (target_root, is_primary, effective_scopes) in target_specs {
         let target_desired: Vec<DesiredInjection> = base_desired
@@ -347,15 +376,7 @@ pub fn apply_multi_target_injection_with_patches(
             })
             .collect();
 
-        let prev_lock = match load_lockfile(&target_root) {
-            Ok(lock) => lock,
-            Err(err) => {
-                if !dry_run {
-                    restore_metadata(metadata_snapshots);
-                }
-                return Err(err);
-            }
-        };
+        let prev_lock = load_lockfile(&target_root)?;
         let target_key = target_root.to_string_lossy();
         let norm_key = normalize_lexical(&target_root);
         let norm_key_str = norm_key.to_string_lossy();
@@ -364,71 +385,57 @@ pub fn apply_multi_target_injection_with_patches(
             .or_else(|| overlay_hashes_by_target.get(norm_key_str.as_ref()))
             .unwrap_or(&empty_overlay);
 
-        let report = match apply_project_injection_with_patches(
+        let report = stage_project_injection(
             &target_root,
             &prev_lock,
             prev_overlay,
             &target_desired,
             base_patches,
             dry_run,
-        ) {
-            Ok(r) => r,
-            Err(err) => {
-                if !dry_run {
-                    restore_metadata(metadata_snapshots);
-                }
-                return Err(err);
-            }
-        };
+            &mut batch,
+        )?;
 
-        if !dry_run {
-            let has_team_desired = target_desired
+        let has_team_desired = target_desired
+            .iter()
+            .any(|d| d.mode == InjectionMode::TeamCommitted)
+            || base_patches
                 .iter()
-                .any(|d| d.mode == InjectionMode::TeamCommitted)
-                || base_patches
+                .any(|p| p.mode == InjectionMode::TeamCommitted);
+        let had_team_prev = !prev_lock.entries.is_empty();
+        if has_team_desired || had_team_prev {
+            let lock_path = validate_relative_path(&target_root, LOCKFILE_REL_PATH)?;
+            batch.stage(
+                lock_path,
+                Some(serde_json::to_vec_pretty(&report.updated_lockfile)?),
+            )?;
+            if let Some(tmpl) = manifest_template {
+                let team_components: Vec<ComponentSelection> = tmpl
+                    .components
                     .iter()
-                    .any(|p| p.mode == InjectionMode::TeamCommitted);
-            let had_team_prev = !prev_lock.entries.is_empty();
-            if has_team_desired || had_team_prev {
-                let lock_path = target_root.join(LOCKFILE_REL_PATH);
-                metadata_snapshots.push((lock_path.clone(), snapshot_file(&lock_path)));
-                if let Err(err) = save_lockfile(&target_root, &report.updated_lockfile) {
-                    restore_metadata(metadata_snapshots);
-                    return Err(err);
-                }
-                if let Some(tmpl) = manifest_template {
-                    let team_components: Vec<ComponentSelection> = tmpl
-                        .components
-                        .iter()
-                        .filter(|c| c.mode == InjectionMode::TeamCommitted)
-                        .cloned()
-                        .map(|mut c| {
-                            c.paths = effective_scopes.clone();
-                            c
-                        })
-                        .collect();
-                    let referenced_sources: BTreeSet<&str> = team_components
-                        .iter()
-                        .map(|c| c.source_id.as_str())
-                        .collect();
-                    let referenced_upstreams: Vec<UpstreamSpec> = tmpl
-                        .upstreams
-                        .iter()
-                        .filter(|u| referenced_sources.contains(u.id.as_str()))
-                        .cloned()
-                        .collect();
-                    let per_target_manifest = build_project_manifest(
-                        tmpl.token_budget,
-                        referenced_upstreams,
-                        team_components,
-                    );
-                    let manifest_path = target_root.join(MANIFEST_REL_PATH);
-                    metadata_snapshots.push((manifest_path.clone(), snapshot_file(&manifest_path)));
-                    if let Err(err) = save_manifest(&target_root, &per_target_manifest) {
-                        restore_metadata(metadata_snapshots);
-                        return Err(err);
-                    }
-                }
+                    .filter(|c| c.mode == InjectionMode::TeamCommitted)
+                    .cloned()
+                    .map(|mut c| {
+                        c.paths = effective_scopes.clone();
+                        c
+                    })
+                    .collect();
+                let referenced_sources: BTreeSet<&str> = team_components
+                    .iter()
+                    .map(|c| c.source_id.as_str())
+                    .collect();
+                let referenced_upstreams: Vec<UpstreamSpec> = tmpl
+                    .upstreams
+                    .iter()
+                    .filter(|u| referenced_sources.contains(u.id.as_str()))
+                    .cloned()
+                    .collect();
+                let per_target_manifest = build_project_manifest(
+                    tmpl.token_budget,
+                    referenced_upstreams,
+                    team_components,
+                );
+                let manifest_path = validate_relative_path(&target_root, MANIFEST_REL_PATH)?;
+                batch.stage(manifest_path, Some(manifest_bytes(&per_target_manifest)?))?;
             }
         }
 
@@ -440,7 +447,10 @@ pub fn apply_multi_target_injection_with_patches(
         });
     }
 
-    Ok(MultiTargetInjectionReport { dry_run, targets })
+    Ok(PreparedMultiTargetInjection {
+        batch,
+        report: MultiTargetInjectionReport { dry_run, targets },
+    })
 }
 
 /// Inserts or updates a `paths:` block inside YAML frontmatter so member-folder
@@ -512,39 +522,6 @@ pub fn inject_cursor_mdc_globs(markdown: &str, scope_paths: &[String]) -> String
         out.push('\n');
     }
     out
-}
-
-enum RollbackOp {
-    RestoreBytes { path: PathBuf, bytes: Vec<u8> },
-    DeleteCreated { path: PathBuf },
-}
-
-fn snapshot_before_write(path: &Path) -> Option<RollbackOp> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => {
-            fs::read(path).ok().map(|bytes| RollbackOp::RestoreBytes {
-                path: path.to_path_buf(),
-                bytes,
-            })
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(RollbackOp::DeleteCreated {
-            path: path.to_path_buf(),
-        }),
-        _ => None,
-    }
-}
-
-fn replay_rollback(ops: Vec<RollbackOp>) {
-    for op in ops.into_iter().rev() {
-        match op {
-            RollbackOp::RestoreBytes { path, bytes } => {
-                let _ = atomic_write_bytes(&path, &bytes);
-            }
-            RollbackOp::DeleteCreated { path } => {
-                let _ = fs::remove_file(&path);
-            }
-        }
-    }
 }
 
 fn get_or_insert_prev_lock_entry<'a>(
@@ -661,6 +638,31 @@ pub fn apply_project_injection_with_patches(
     desired_patches: &[DesiredConfigPatch],
     dry_run: bool,
 ) -> CoreResult<InjectionReport> {
+    let mut batch = FileBatch::default();
+    let report = stage_project_injection(
+        primary_folder,
+        previous_lock,
+        previous_overlay_hashes,
+        desired,
+        desired_patches,
+        dry_run,
+        &mut batch,
+    )?;
+    if !dry_run {
+        batch.commit(|| Ok(()))?;
+    }
+    Ok(report)
+}
+
+fn stage_project_injection(
+    primary_folder: &Path,
+    previous_lock: &ProjectLockfile,
+    previous_overlay_hashes: &BTreeMap<String, String>,
+    desired: &[DesiredInjection],
+    desired_patches: &[DesiredConfigPatch],
+    dry_run: bool,
+    batch: &mut FileBatch,
+) -> CoreResult<InjectionReport> {
     // Reject duplicate whole-file target paths with conflicting payload/ownership.
     let mut desired_by_path: BTreeMap<&str, &DesiredInjection> = BTreeMap::new();
     for item in desired {
@@ -716,45 +718,18 @@ pub fn apply_project_injection_with_patches(
     let mut written_files = Vec::new();
     let mut removed_files = Vec::new();
     let mut skipped_conflicts = Vec::new();
-    let mut rollback_ops: Vec<RollbackOp> = Vec::new();
 
     for change in &plan.changes {
-        let full = match validate_relative_path(primary_folder, &change.relative_path) {
-            Ok(p) => p,
-            Err(err) => {
-                if !dry_run {
-                    replay_rollback(rollback_ops);
-                }
-                return Err(err);
-            }
-        };
+        let full = validate_relative_path(primary_folder, &change.relative_path)?;
         match change.action {
             SyncActionKind::Create | SyncActionKind::Update => {
                 if let Some(item) = desired_by_path.get(change.relative_path.as_str()) {
-                    if !dry_run {
-                        let snap = snapshot_before_write(&full);
-                        if let Err(err) = atomic_write_bytes(&full, &item.rendered_bytes()) {
-                            replay_rollback(rollback_ops);
-                            return Err(err);
-                        }
-                        if let Some(op) = snap {
-                            rollback_ops.push(op);
-                        }
-                    }
+                    batch.stage(full, Some(item.rendered_bytes()))?;
                     written_files.push(change.relative_path.clone());
                 }
             }
             SyncActionKind::Remove => {
-                if !dry_run && full.is_file() {
-                    let snap = snapshot_before_write(&full);
-                    if let Err(source) = fs::remove_file(&full) {
-                        replay_rollback(rollback_ops);
-                        return Err(CoreError::Io { path: full, source });
-                    }
-                    if let Some(op) = snap {
-                        rollback_ops.push(op);
-                    }
-                }
+                batch.stage(full, None)?;
                 removed_files.push(change.relative_path.clone());
             }
             SyncActionKind::ConflictLocalModified => {
@@ -806,15 +781,7 @@ pub fn apply_project_injection_with_patches(
     let mut merge_results = BTreeMap::new();
 
     for rel in all_config_files {
-        let full_cfg = match validate_relative_path(primary_folder, &rel) {
-            Ok(p) => p,
-            Err(err) => {
-                if !dry_run {
-                    replay_rollback(rollback_ops);
-                }
-                return Err(err);
-            }
-        };
+        let full_cfg = validate_relative_path(primary_folder, &rel)?;
         if full_cfg.exists() {
             preexisting_config_files.insert(rel.clone());
         }
@@ -844,31 +811,11 @@ pub fn apply_project_injection_with_patches(
             })
             .collect();
 
-        let snap = if !dry_run {
-            snapshot_before_write(&full_cfg)
-        } else {
-            None
-        };
-        let res = match merge_config_file(
-            primary_folder,
-            &rel,
-            format,
-            &prev_owned,
-            file_patches,
-            dry_run,
-        ) {
-            Ok(r) => r,
-            Err(err) => {
-                if !dry_run {
-                    replay_rollback(rollback_ops);
-                }
-                return Err(err);
-            }
-        };
-        if res.wrote_file
-            && let Some(op) = snap
-        {
-            rollback_ops.push(op);
+        let (res, output) =
+            prepare_config_file(primary_folder, &rel, format, &prev_owned, file_patches)?;
+        if let Some(bytes) = output {
+            batch.stage(full_cfg, Some(bytes))?;
+            written_files.push(rel.clone());
         }
 
         for ch in &res.changes {
@@ -879,17 +826,6 @@ pub fn apply_project_injection_with_patches(
                 desired_hash: ch.desired_hash.clone(),
                 current_disk_hash: ch.current_disk_hash.clone(),
             });
-        }
-        let config_mutated = res.wrote_file
-            || (dry_run
-                && res.changes.iter().any(|c| {
-                    matches!(
-                        c.action,
-                        SyncActionKind::Create | SyncActionKind::Update | SyncActionKind::Remove
-                    )
-                }));
-        if config_mutated {
-            written_files.push(rel.clone());
         }
         for conflict_key in &res.skipped_conflicts {
             skipped_conflicts.push(format!("{rel}#{conflict_key}"));
@@ -1131,12 +1067,9 @@ pub fn apply_project_injection_with_patches(
 
     let overlay_paths: Vec<String> = overlay_path_set.into_iter().collect();
 
-    if !dry_run
-        && resolve_git_info_exclude_path(primary_folder).is_some()
-        && let Err(err) = sync_git_info_exclude(primary_folder, &overlay_paths)
-    {
-        replay_rollback(rollback_ops);
-        return Err(err);
+    if resolve_git_info_exclude_path(primary_folder).is_some() {
+        let (path, bytes) = prepare_git_info_exclude(primary_folder, &overlay_paths)?;
+        batch.stage(path, Some(bytes))?;
     }
 
     let updated_lockfile = ProjectLockfile {
@@ -1285,6 +1218,15 @@ fn resolve_git_info_exclude_path(repo_root: &Path) -> Option<PathBuf> {
 /// (or the common git dir's `info/exclude` for linked Git worktrees), preserving all
 /// unrelated user entries and refusing symlinked `.git`, `info`, or `exclude` paths.
 pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> CoreResult<PathBuf> {
+    let (path, bytes) = prepare_git_info_exclude(repo_root, overlay_paths)?;
+    atomic_write_bytes(&path, &bytes)?;
+    Ok(path)
+}
+
+fn prepare_git_info_exclude(
+    repo_root: &Path,
+    overlay_paths: &[String],
+) -> CoreResult<(PathBuf, Vec<u8>)> {
     let dot_git = repo_root.join(".git");
     if let Ok(meta) = fs::symlink_metadata(&dot_git)
         && meta.file_type().is_symlink()
@@ -1390,8 +1332,7 @@ pub fn sync_git_info_exclude(repo_root: &Path, overlay_paths: &[String]) -> Core
         out.push('\n');
     }
 
-    atomic_write_bytes(&exclude_path, out.as_bytes())?;
-    Ok(exclude_path)
+    Ok((exclude_path, out.into_bytes()))
 }
 
 pub fn load_manifest(primary_folder: &Path) -> CoreResult<ProjectManifest> {
@@ -1402,10 +1343,14 @@ pub fn load_manifest(primary_folder: &Path) -> CoreResult<ProjectManifest> {
 
 pub fn save_manifest(primary_folder: &Path, manifest: &ProjectManifest) -> CoreResult<PathBuf> {
     let path = validate_relative_path(primary_folder, MANIFEST_REL_PATH)?;
-    let body = toml::to_string_pretty(manifest)
-        .map_err(|e| CoreError::InvalidFrontmatter(format!("failed serializing manifest: {e}")))?;
-    atomic_write_bytes(&path, body.as_bytes())?;
+    atomic_write_bytes(&path, &manifest_bytes(manifest)?)?;
     Ok(path)
+}
+
+fn manifest_bytes(manifest: &ProjectManifest) -> CoreResult<Vec<u8>> {
+    toml::to_string_pretty(manifest)
+        .map(String::into_bytes)
+        .map_err(|e| CoreError::InvalidFrontmatter(format!("failed serializing manifest: {e}")))
 }
 
 pub fn load_lockfile(primary_folder: &Path) -> CoreResult<ProjectLockfile> {
@@ -1442,7 +1387,7 @@ pub fn save_lockfile(primary_folder: &Path, lockfile: &ProjectLockfile) -> CoreR
 mod tests {
     use super::*;
 
-    fn temp_dir(prefix: &str) -> PathBuf {
+    pub(super) fn temp_dir(prefix: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")

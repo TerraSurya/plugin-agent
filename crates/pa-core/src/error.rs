@@ -32,6 +32,13 @@ pub enum CoreError {
     #[error("unsafe path `{path}`: {message}")]
     PathGuard { path: PathBuf, message: String },
 
+    #[error("rollback incomplete: {failures}. Original failure: {cause}")]
+    Rollback {
+        #[source]
+        cause: Box<CoreError>,
+        failures: String,
+    },
+
     #[error("I/O error at `{path}`: {source}")]
     Io {
         path: PathBuf,
