@@ -214,11 +214,31 @@ fn notices(host: PlatformTarget, id: &Identity, change: &Change) -> Result<Vec<S
         return Ok(vec!["Disable this registration across projects.".into()]);
     }
     let expected = id.at(&change.after);
+    let cache = expected.cache(host)?;
+    let is_enable_toggle = change.before.enabled == Some(false)
+        && change.after.enabled == Some(true)
+        && change.before.version == change.after.version
+        && change.before.revision == change.after.revision;
+    if is_enable_toggle {
+        if !cache.try_exists().map_err(|_| STATE)?
+            || package::cache_revision(host, &cache)? != expected.revision
+        {
+            return Err("target cache differs from the reviewed package".into());
+        }
+        return match expected.source_info(host) {
+            Ok(info) if info.revision == expected.revision && info.version == expected.version => {
+                Ok(info.permissions)
+            }
+            _ => Ok(vec![
+                "Using verified local cached package (marketplace version differs or unavailable)."
+                    .into(),
+            ]),
+        };
+    }
     let info = expected.source_info(host)?;
     if info.revision != expected.revision || info.version != expected.version {
         return Err("source does not offer the required version and fingerprint".into());
     }
-    let cache = expected.cache(host)?;
     if cache.try_exists().map_err(|_| STATE)?
         && package::cache_revision(host, &cache)? != expected.revision
     {
@@ -368,6 +388,227 @@ pub fn apply(
     Ok(plan)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReconcileResolution {
+    /// Native change matched `intent.after`; finalize the pending receipt.
+    AdoptObserved,
+    /// Native state still matches `intent.before`; abort pending intent safely.
+    AbortPending,
+    /// Receipt is unverified or host drifted outside `before`/`after`; remove stale receipt.
+    ClearUnverified,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReconcilePreview {
+    pub target: &'static str,
+    pub scope: &'static str,
+    pub profile: PathBuf,
+    pub id: String,
+    pub source: String,
+    pub package: PathBuf,
+    pub resolution: ReconcileResolution,
+    pub pending_operation: Option<Operation>,
+    pub observed_enabled: Option<bool>,
+    pub observed_version: Option<String>,
+    pub notes: Vec<String>,
+    setup: bool,
+}
+
+impl ReconcilePreview {
+    pub fn plan_id(&self) -> Result<String, String> {
+        let bytes = serde_json::to_vec(self).map_err(|_| "cannot encode reconcile plan")?;
+        Ok(pa_core::sha256_hex(&bytes))
+    }
+}
+
+fn plan_reconcile(
+    host: PlatformTarget,
+    id: &str,
+    profile: PathBuf,
+    setup: bool,
+    receipt: &Receipt,
+    row: Option<&Registration>,
+) -> Result<(ReconcilePreview, Option<Receipt>), String> {
+    let observed_enabled = row.and_then(|r| r.enabled);
+    let observed_version = row.and_then(|r| r.plugin.version.clone());
+    if let Some(intent) = &receipt.history.pending {
+        if receipt.identity.observed(host, row, &intent.after) {
+            let mut next = Receipt {
+                history: History {
+                    last: Some(intent.clone()),
+                    pending: None,
+                },
+                identity: receipt.identity.at(&intent.after),
+                action: receipt.action,
+                previous_enabled: receipt.previous_enabled,
+                verified: true,
+                enabled: intent.after.enabled,
+            };
+            if next.enabled.is_none() {
+                next.previous_enabled = None;
+            }
+            return Ok((
+                ReconcilePreview {
+                    target: host.as_str(),
+                    scope: "global",
+                    profile,
+                    id: id.into(),
+                    source: receipt.identity.source.clone(),
+                    package: receipt.identity.package.clone(),
+                    resolution: ReconcileResolution::AdoptObserved,
+                    pending_operation: Some(intent.operation),
+                    observed_enabled,
+                    observed_version,
+                    notes: vec![
+                        "Live host state matches the pending target; finalize receipt without running host commands.".into(),
+                    ],
+                    setup,
+                },
+                Some(next),
+            ));
+        }
+        if receipt.identity.observed(host, row, &intent.before) {
+            let next = Receipt {
+                history: History {
+                    last: receipt.history.last.clone(),
+                    pending: None,
+                },
+                identity: receipt.identity.clone(),
+                action: receipt.action,
+                previous_enabled: receipt.previous_enabled,
+                verified: receipt.verified,
+                enabled: receipt.enabled,
+            };
+            return Ok((
+                ReconcilePreview {
+                    target: host.as_str(),
+                    scope: "global",
+                    profile,
+                    id: id.into(),
+                    source: receipt.identity.source.clone(),
+                    package: receipt.identity.package.clone(),
+                    resolution: ReconcileResolution::AbortPending,
+                    pending_operation: Some(intent.operation),
+                    observed_enabled,
+                    observed_version,
+                    notes: vec![
+                        "Live host state still matches the prior state; abort pending intent without running host commands.".into(),
+                    ],
+                    setup,
+                },
+                Some(next),
+            ));
+        }
+        return Ok((
+            ReconcilePreview {
+                target: host.as_str(),
+                scope: "global",
+                profile,
+                id: id.into(),
+                source: receipt.identity.source.clone(),
+                package: receipt.identity.package.clone(),
+                resolution: ReconcileResolution::ClearUnverified,
+                pending_operation: Some(intent.operation),
+                observed_enabled,
+                observed_version,
+                notes: vec![
+                    "Live host state drifted outside both prior and target states; clear stale receipt so you can re-adopt or reinstall.".into(),
+                ],
+                setup,
+            },
+            None,
+        ));
+    }
+    if !receipt.verified {
+        return Ok((
+            ReconcilePreview {
+                target: host.as_str(),
+                scope: "global",
+                profile,
+                id: id.into(),
+                source: receipt.identity.source.clone(),
+                package: receipt.identity.package.clone(),
+                resolution: ReconcileResolution::ClearUnverified,
+                pending_operation: None,
+                observed_enabled,
+                observed_version,
+                notes: vec![
+                    "Clear the unverified interrupted receipt without running host commands."
+                        .into(),
+                ],
+                setup,
+            },
+            None,
+        ));
+    }
+    Err("no pending or unverified receipt requires reconciliation".into())
+}
+
+fn prepare_reconcile(
+    host: PlatformTarget,
+    id: &str,
+) -> Result<(ReconcilePreview, Option<Receipt>, PathBuf), String> {
+    slug(id).map_err(|_| "invalid plugin ID")?;
+    let profile = profile(host)?;
+    let install_path = record(&profile, host, id, false)?;
+    let setup_path = record(&profile, host, id, true)?;
+    let (path, setup, receipt) = match read(&install_path)? {
+        Some(r) if r.history.pending.is_some() || !r.verified => (install_path, false, r),
+        _ => match read(&setup_path)? {
+            Some(r) if r.history.pending.is_some() || !r.verified => (setup_path, true, r),
+            _ => return Err("no pending or unverified receipt requires reconciliation".into()),
+        },
+    };
+    let row = if setup { None } else { registration(host, id)? };
+    let (preview, next) = plan_reconcile(host, id, profile, setup, &receipt, row.as_ref())?;
+    Ok((preview, next, path))
+}
+
+pub fn reconcile_preview(host: PlatformTarget, id: &str) -> Result<ReconcilePreview, String> {
+    prepare_reconcile(host, id).map(|p| p.0)
+}
+
+pub fn reconcile_apply(
+    host: PlatformTarget,
+    id: &str,
+    approval: &str,
+) -> Result<ReconcilePreview, String> {
+    let profile = profile(host)?;
+    let _lock = lock(&checked(&profile.join("plugin-agent"))?)?;
+    let (preview, next, path) = prepare_reconcile(host, id)?;
+    if preview.plan_id()? != approval {
+        return Err("plan changed. Review a fresh --dry-run".into());
+    }
+    match next {
+        Some(updated) => save(&path, &updated)?,
+        None => {
+            fs::remove_file(&path).map_err(|_| STATE)?;
+            if let Some(parent) = path.parent() {
+                File::open(parent)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|_| STATE)?;
+            }
+        }
+    }
+    Ok(preview)
+}
+
+pub fn unregister_marketplace_preview(
+    host: PlatformTarget,
+    id: &str,
+) -> Result<marketplace::UnregisterPreview, String> {
+    marketplace::unregister_preview(host, id)
+}
+
+pub fn unregister_marketplace_apply(
+    host: PlatformTarget,
+    id: &str,
+    approval: &str,
+) -> Result<marketplace::UnregisterPreview, String> {
+    marketplace::unregister_apply(host, id, approval)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,5 +668,70 @@ mod tests {
                 "sample@team"
             ]
         );
+    }
+
+    #[test]
+    fn reconcile_plans_abort_and_clear_unverified_on_drift() {
+        let receipt = Receipt {
+            identity: Identity {
+                host: "claude-code".into(),
+                profile: PathBuf::from("/tmp/profile"),
+                id: "sample".into(),
+                source: "team".into(),
+                package: PathBuf::from("/tmp/pkg"),
+                version: "1".into(),
+                revision: "rev1".into(),
+            },
+            action: Action::Install,
+            verified: true,
+            enabled: Some(true),
+            previous_enabled: Some(true),
+            history: History {
+                last: None,
+                pending: Some(Change {
+                    operation: Operation::Update,
+                    before: State {
+                        version: "1".into(),
+                        revision: "rev1".into(),
+                        enabled: Some(true),
+                    },
+                    after: State {
+                        version: "2".into(),
+                        revision: "rev2".into(),
+                        enabled: Some(true),
+                    },
+                }),
+            },
+        };
+        // Host drifted outside both v1 and v2 (e.g. removed / absent) -> ClearUnverified.
+        let (preview, next) = plan_reconcile(
+            ClaudeCode,
+            "sample",
+            PathBuf::from("/tmp/profile"),
+            false,
+            &receipt,
+            None,
+        )
+        .unwrap();
+        assert_eq!(preview.resolution, ReconcileResolution::ClearUnverified);
+        assert!(next.is_none());
+
+        // Unverified interrupted receipt -> ClearUnverified.
+        let unverified = Receipt {
+            verified: false,
+            history: History::default(),
+            ..receipt
+        };
+        let (preview2, next2) = plan_reconcile(
+            ClaudeCode,
+            "sample",
+            PathBuf::from("/tmp/profile"),
+            false,
+            &unverified,
+            None,
+        )
+        .unwrap();
+        assert_eq!(preview2.resolution, ReconcileResolution::ClearUnverified);
+        assert!(next2.is_none());
     }
 }

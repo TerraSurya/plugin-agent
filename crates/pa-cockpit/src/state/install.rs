@@ -20,6 +20,7 @@ pub enum Intent {
     Install,
     Adopt,
     Manage(Operation),
+    Reconcile,
 }
 
 impl Intent {
@@ -33,6 +34,7 @@ impl Intent {
             Self::Manage(Update) => "Update",
             Self::Manage(Remove) => "Remove",
             Self::Manage(Rollback) => "Rollback",
+            Self::Reconcile => "Reconcile",
         }
     }
 }
@@ -41,6 +43,7 @@ impl Intent {
 pub enum Review {
     Installation(Plan),
     Change(lifecycle::Preview),
+    Reconcile(lifecycle::ReconcilePreview),
 }
 
 impl Review {
@@ -53,6 +56,7 @@ impl Review {
             }
             Self::Installation(p) => p.plan_id().ok(),
             Self::Change(p) => p.plan_id().ok(),
+            Self::Reconcile(p) => p.plan_id().ok(),
         }
     }
 }
@@ -110,7 +114,8 @@ impl Form {
         self.mode.is_none()
             && !self.busy
             && !self.plugin.trim().is_empty()
-            && (matches!(self.intent, Intent::Manage(_)) || !self.source.trim().is_empty())
+            && (matches!(self.intent, Intent::Manage(_) | Intent::Reconcile)
+                || !self.source.trim().is_empty())
     }
 
     pub fn approval(&self) -> Option<String> {
@@ -134,6 +139,11 @@ impl Form {
         };
         spawn_blocking_task(
             move || match intent {
+                Intent::Reconcile => match approval {
+                    Some(token) => lifecycle::reconcile_apply(host, &id, &token),
+                    None => lifecycle::reconcile_preview(host, &id),
+                }
+                .map(Review::Reconcile),
                 Intent::Manage(op) => match approval {
                     Some(token) => lifecycle::apply(host, &id, op, &token),
                     None => lifecycle::preview(host, &id, op),

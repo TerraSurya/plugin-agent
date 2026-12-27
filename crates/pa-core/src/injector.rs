@@ -285,6 +285,27 @@ pub fn apply_multi_target_injection_with_patches(
 
     let empty_overlay = BTreeMap::new();
     let mut targets = Vec::with_capacity(target_specs.len());
+    // Snapshot previously written metadata files so a partial failure on a later
+    // save or target does not leave lock.json / manifest.toml inconsistent.
+    let mut metadata_snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let snapshot_file = |path: &Path| -> Option<Vec<u8>> {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| !m.file_type().is_symlink() && m.is_file())
+            .and_then(|_| fs::read(path).ok())
+    };
+    let restore_metadata = |snaps: Vec<(PathBuf, Option<Vec<u8>>)>| {
+        for (path, prev) in snaps.into_iter().rev() {
+            match prev {
+                Some(bytes) => {
+                    let _ = atomic_write_bytes(&path, &bytes);
+                }
+                None => {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+    };
 
     for (target_root, is_primary, effective_scopes) in target_specs {
         let target_desired: Vec<DesiredInjection> = base_desired
@@ -296,7 +317,15 @@ pub fn apply_multi_target_injection_with_patches(
             })
             .collect();
 
-        let prev_lock = load_lockfile(&target_root)?;
+        let prev_lock = match load_lockfile(&target_root) {
+            Ok(lock) => lock,
+            Err(err) => {
+                if !dry_run {
+                    restore_metadata(metadata_snapshots);
+                }
+                return Err(err);
+            }
+        };
         let target_key = target_root.to_string_lossy();
         let norm_key = normalize_lexical(&target_root);
         let norm_key_str = norm_key.to_string_lossy();
@@ -305,14 +334,22 @@ pub fn apply_multi_target_injection_with_patches(
             .or_else(|| overlay_hashes_by_target.get(norm_key_str.as_ref()))
             .unwrap_or(&empty_overlay);
 
-        let report = apply_project_injection_with_patches(
+        let report = match apply_project_injection_with_patches(
             &target_root,
             &prev_lock,
             prev_overlay,
             &target_desired,
             base_patches,
             dry_run,
-        )?;
+        ) {
+            Ok(r) => r,
+            Err(err) => {
+                if !dry_run {
+                    restore_metadata(metadata_snapshots);
+                }
+                return Err(err);
+            }
+        };
 
         if !dry_run {
             let has_team_desired = target_desired
@@ -323,7 +360,12 @@ pub fn apply_multi_target_injection_with_patches(
                     .any(|p| p.mode == InjectionMode::TeamCommitted);
             let had_team_prev = !prev_lock.entries.is_empty();
             if has_team_desired || had_team_prev {
-                save_lockfile(&target_root, &report.updated_lockfile)?;
+                let lock_path = target_root.join(LOCKFILE_REL_PATH);
+                metadata_snapshots.push((lock_path.clone(), snapshot_file(&lock_path)));
+                if let Err(err) = save_lockfile(&target_root, &report.updated_lockfile) {
+                    restore_metadata(metadata_snapshots);
+                    return Err(err);
+                }
                 if let Some(tmpl) = manifest_template {
                     let team_components: Vec<ComponentSelection> = tmpl
                         .components
@@ -350,7 +392,12 @@ pub fn apply_multi_target_injection_with_patches(
                         referenced_upstreams,
                         team_components,
                     );
-                    save_manifest(&target_root, &per_target_manifest)?;
+                    let manifest_path = target_root.join(MANIFEST_REL_PATH);
+                    metadata_snapshots.push((manifest_path.clone(), snapshot_file(&manifest_path)));
+                    if let Err(err) = save_manifest(&target_root, &per_target_manifest) {
+                        restore_metadata(metadata_snapshots);
+                        return Err(err);
+                    }
                 }
             }
         }

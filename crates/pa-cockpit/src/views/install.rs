@@ -250,6 +250,7 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
             intents.push(Intent::Manage(op))
         }
     }
+    intents.push(Intent::Reconcile);
     let operations = row(intents.into_iter().map(|intent| {
         let selected = intent == form.intent;
         button(text(intent.label()).size(13).color(if selected {
@@ -281,6 +282,7 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
 Intent::Adopt=>"Record ownership of one existing registration without changing its enabled state.",
 Intent::Manage(Operation::Rollback)=>"Reverse the last supported change. Restoring a package requires the original source.",
 Intent::Manage(_)=>"Use the recorded source for this user. Repeat the same preview to recover a pending change.",
+Intent::Reconcile=>"Inspect the live profile and safely abort or clear a stuck pending/unverified receipt without running host commands.",
 Intent::Install=>"Applies across projects for this user. Preview a change before confirming it.",
 })
             .size(13)
@@ -288,7 +290,7 @@ Intent::Install=>"Applies across projects for this user. Preview a change before
         operations,
     ]
     .spacing(12);
-    let source_needed = !matches!(form.intent, Intent::Manage(_));
+    let source_needed = !matches!(form.intent, Intent::Manage(_) | Intent::Reconcile);
     if form.target == ClaudeCode && form.intent == Intent::Install {
         body = body.push(segmented_switcher(vec![
             (
@@ -396,6 +398,19 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
                 summary,
                 &p.commands,
                 &p.permissions,
+            )
+        }
+        Review::Reconcile(p) => {
+            let summary = format!("{:?}", p.resolution);
+            (
+                "Reconcile",
+                &p.profile,
+                &p.source,
+                Some(&p.package),
+                None,
+                summary,
+                const { &Vec::new() },
+                &p.notes,
             )
         }
     };

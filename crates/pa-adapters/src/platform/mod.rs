@@ -1006,12 +1006,20 @@ env = { KEY = "val" }
         )
         .unwrap()
         .unwrap();
-        let combined = combine_hook_patches(&[hook_a, hook_b]).unwrap();
+        let combined = combine_hook_patches(&[hook_a.clone(), hook_b.clone()]).unwrap();
         assert_eq!(combined.len(), 1);
         assert_eq!(combined[0].patches.len(), 1);
         let merged_arr: serde_json::Value =
             serde_json::from_str(&combined[0].patches[0].serialized_value).unwrap();
         assert_eq!(merged_arr.as_array().unwrap().len(), 2);
+
+        let mut mixed_b = hook_b;
+        mixed_b.mode = InjectionMode::LocalOverlay;
+        let err = combine_hook_patches(&[hook_a, mixed_b]).unwrap_err();
+        assert!(
+            err.to_string().contains("InjectionMode"),
+            "unexpected error: {err}"
+        );
 
         let _ = fs::remove_dir_all(&work);
     }
