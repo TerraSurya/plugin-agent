@@ -1998,3 +1998,82 @@ fn overlay_ownership_is_independent_for_matching_and_new_targets() {
     );
     assert_eq!(fs::read_to_string(primary.join(rel)).unwrap(), body);
 }
+
+#[test]
+fn multifolder_failure_leaves_no_partial_sync_or_overlay_record() {
+    let cfg = TempConfigGuard::new("failed-sync");
+    let base = cfg.path.parent().unwrap();
+    let src = base.join("source");
+    let primary = base.join("primary");
+    let member = base.join("member");
+    let lock = member.join(pa_core::LOCKFILE_REL_PATH);
+    write_test_file(&lock, "invalid JSON");
+    write_test_file(
+        &src.join("skills/demo/SKILL.md"),
+        "---\nname: demo\ndescription: Demo\n---\nOriginal\n",
+    );
+    write_test_file(&src.join("skills/demo/references/deep.md"), "Reference");
+    for root in [&primary, &member] {
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+    }
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    app.sources = vec![SourceConfig {
+        id: "local".into(),
+        provider: ProviderKind::Local,
+        location: src.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    let mut project = crate::state::ProjectEntry::new("demo", primary.to_string_lossy(), false);
+    project.injection_mode = InjectionMode::TeamCommitted;
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project
+        .member_folders
+        .push(member.to_string_lossy().into_owned());
+    project
+        .selected_ids
+        .insert(make_selection_key("local", "demo"));
+    app.projects.push(project);
+    app.reload_all_sources();
+
+    let check_clean = || {
+        for root in [&primary, &member] {
+            assert!(!root.join(".claude/skills/demo/SKILL.md").exists());
+            assert!(!root.join(".claude/skills/demo/references/deep.md").exists());
+            assert!(!root.join(".git/info/exclude").exists());
+            assert!(!root.join(pa_core::MANIFEST_REL_PATH).exists());
+        }
+        assert!(!primary.join(pa_core::LOCKFILE_REL_PATH).exists());
+    };
+    app.run_injection(false);
+    assert!(app.status_is_error && app.status_message.contains("lockfile"));
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "invalid JSON");
+    check_clean();
+    assert!(
+        !primary.join(".claude").exists(),
+        "preflight must precede writes"
+    );
+
+    // Make the final Cockpit settings save fail after both folders have synced.
+    fs::remove_file(&lock).unwrap();
+    app.projects[0].injection_mode = InjectionMode::LocalOverlay;
+    app.config_path = Some(base.to_path_buf());
+    app.run_injection(false);
+    assert!(app.status_is_error && app.status_message.contains("Sync failed"));
+    assert!(app.projects[0].overlay_hashes.is_empty());
+    assert!(!lock.exists());
+    check_clean();
+
+    app.config_path = Some(cfg.path.clone());
+    app.run_injection(false);
+    assert!(!app.status_is_error, "{}", app.status_message);
+    assert_eq!(app.projects[0].overlay_hashes.len(), 2);
+    for root in [&primary, &member] {
+        assert!(root.join(".claude/skills/demo/SKILL.md").is_file());
+        assert!(
+            root.join(".claude/skills/demo/references/deep.md")
+                .is_file()
+        );
+    }
+}

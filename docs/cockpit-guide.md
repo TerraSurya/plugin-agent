@@ -97,6 +97,18 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
 | **Team-Committed** | `.plugin-agent/manifest.toml` + `.plugin-agent/lock.json` + emitted platform files | Committed to your repository so teammates reproduce the exact pinned SHAs and components. | Shared team standards, project rules, and reproducible CI/agent setups. |
 | **Local Overlay** | Local XDG Cockpit config (`overlay_hashes`) + emitted platform files | Uses `.git/info/exclude` for local files. Git still reports changes to tracked files. Review `git status` after syncing. | Personal workflow skills, local experiments, or repos where you cannot commit agent configs. |
 
+### Recover from a failed project sync
+
+Before **Apply Atomic Sync**, back up the primary and external folders, including ignored files and local settings. Avoid editing the same files during sync. **Preview Dry-Run** checks the plan without writing files. A successful preview cannot guarantee that later writes will succeed.
+
+Cockpit prepares the changes for all folders before writing. For example, invalid JSON in an external folder's `.plugin-agent/lock.json` stops the sync before any skill files are installed. A local conflict keeps the local file and allows other planned changes to proceed.
+
+If a write or the final Cockpit settings save fails, Cockpit attempts to undo completed file changes in reverse order. This includes new, updated and removed files, shared configuration, Git exclusions, lockfiles and manifests. The undo records are held in memory. Empty directories can remain, and a crash or power loss can interrupt recovery.
+
+If you see **rollback incomplete**, stop and inspect the reported paths in every affected folder. A file changed by another process may have been left in place. Compare files with your backups, including Git's `info/exclude`, the project metadata and the overlay records in `cockpit.toml`. Restore missing or inconsistent files, correct the original error and preview again before retrying.
+
+In v0.7.1 and earlier, a later folder failure could leave files in earlier folders without matching metadata. Check all folders before retrying an interrupted sync from an older version.
+
 ### Protect existing files when using Local Overlay
 
 An identical file already in the project stays unmanaged unless Plugin Agent already manages it. A pre-existing config key without an ownership record raises a conflict even if its value matches. Check each folder separately. The same skill can belong to you in one folder and be managed by Plugin Agent in another.

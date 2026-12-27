@@ -213,7 +213,7 @@ pub fn walk_files_no_symlinks(root: &Path) -> CoreResult<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn refuse_symlink_ancestors(dir: &Path) -> CoreResult<()> {
+pub(crate) fn refuse_symlink_ancestors(dir: &Path) -> CoreResult<()> {
     let mut cursor = PathBuf::new();
     for comp in dir.components() {
         cursor.push(comp.as_os_str());
@@ -248,6 +248,14 @@ fn refuse_symlink_ancestors(dir: &Path) -> CoreResult<()> {
 /// file in the same directory followed by `sync_all` and `rename`. Refuses symlink
 /// targets and symlinked parent directory components.
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
+    atomic_write_with_permissions(path, bytes, None)
+}
+
+pub(crate) fn atomic_write_with_permissions(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+) -> CoreResult<()> {
     let parent = path.parent().ok_or_else(|| CoreError::PathGuard {
         path: path.to_path_buf(),
         message: "path has no parent directory".to_string(),
@@ -257,7 +265,7 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
         refuse_symlink_ancestors(parent)?;
     }
 
-    let mut existing_perms = None;
+    let mut existing_perms = permissions;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return Err(CoreError::PathGuard {
@@ -265,7 +273,7 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
                 message: "refusing to overwrite symlink target".to_string(),
             });
         }
-        if meta.is_file() {
+        if meta.is_file() && existing_perms.is_none() {
             existing_perms = Some(meta.permissions());
         }
     }
