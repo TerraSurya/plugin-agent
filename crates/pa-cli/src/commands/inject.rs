@@ -10,10 +10,9 @@ use pa_adapters::{
     combine_hook_patches, index_upstream_tree, resolve_head_sha,
 };
 use pa_core::{
-    ComponentKind, DesiredInjection, InjectionMode, PlatformTarget,
-    apply_project_injection_with_patches, atomic_write_bytes, canonical_value_hash,
-    decode_overlay_config_key, encode_overlay_config_key, load_lockfile, resolve_git_common_dir,
-    save_lockfile, sync_git_info_exclude,
+    ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, atomic_write_bytes,
+    decode_overlay_config_key, injector::apply_scoped_project_injection, load_lockfile,
+    resolve_git_common_dir, save_lockfile,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -110,8 +109,9 @@ pub fn inject(
         }
     }
 
-    let (lock_for_apply, overlay_for_apply) = if prune {
-        (prev_lock.clone(), prev_overlay.clone())
+    let had_overlay = !prev_overlay.is_empty();
+    let (lock_for_apply, overlay_for_apply, retained_overlay) = if prune {
+        (prev_lock.clone(), prev_overlay, BTreeMap::new())
     } else {
         let mut scoped_lock = prev_lock.clone();
         scoped_lock.entries.retain(|_, entry| {
@@ -129,71 +129,26 @@ pub fn inject(
             });
             !entry.emitted_files.is_empty() || !entry.owned_config_keys.is_empty()
         });
-        let scoped_overlay: BTreeMap<String, String> = prev_overlay
-            .iter()
-            .filter(|(k, _)| match decode_overlay_config_key(k) {
-                Some((rel, kp)) => targeted_config_keys.contains(&(rel, kp)),
-                None => targeted_file_paths.contains(k.as_str()),
-            })
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        (scoped_lock, scoped_overlay)
+        let (scoped_overlay, retained_overlay) =
+            prev_overlay
+                .into_iter()
+                .partition(|(k, _)| match decode_overlay_config_key(k) {
+                    Some((rel, kp)) => targeted_config_keys.contains(&(rel, kp)),
+                    None => targeted_file_paths.contains(k.as_str()),
+                });
+        (scoped_lock, scoped_overlay, retained_overlay)
     };
 
-    let mut report = apply_project_injection_with_patches(
+    let (mut report, next_overlay) = apply_scoped_project_injection(
         &project,
         &lock_for_apply,
         &overlay_for_apply,
+        retained_overlay,
         &desired,
         &desired_patches,
         dry_run,
     )
     .map_err(|e| e.to_string())?;
-
-    let skipped_set: BTreeSet<&str> = report
-        .skipped_conflicts
-        .iter()
-        .map(String::as_str)
-        .collect();
-
-    let mut next_overlay = if prune {
-        BTreeMap::new()
-    } else {
-        let mut merged = prev_overlay.clone();
-        for k in overlay_for_apply.keys() {
-            merged.remove(k);
-        }
-        merged
-    };
-    next_overlay.extend(report.overlay_file_hashes(&desired));
-    for path in &report.skipped_conflicts {
-        if let Some(hash) = overlay_for_apply.get(path)
-            && decode_overlay_config_key(path).is_none()
-        {
-            next_overlay.insert(path.clone(), hash.clone());
-        }
-    }
-    for patch in &desired_patches {
-        if patch.mode != InjectionMode::LocalOverlay {
-            continue;
-        }
-        for kp in &patch.patches {
-            let display_key = format!("{}#{}", patch.target_rel_path, kp.key_path);
-            let encoded_key = encode_overlay_config_key(&patch.target_rel_path, &kp.key_path);
-            if skipped_set.contains(display_key.as_str()) {
-                if let Some(prev_hash) = prev_overlay
-                    .get(&encoded_key)
-                    .or_else(|| prev_overlay.get(&display_key))
-                {
-                    next_overlay.insert(encoded_key, prev_hash.clone());
-                }
-                continue;
-            }
-            if let Ok(hash) = canonical_value_hash(patch.format, &kp.serialized_value) {
-                next_overlay.insert(encoded_key, hash);
-            }
-        }
-    }
 
     if !prune {
         let mut merged_lock = prev_lock.clone();
@@ -235,28 +190,14 @@ pub fn inject(
             }
         }
         report.updated_lockfile = merged_lock;
-
-        let mut merged_excludes: BTreeSet<String> =
-            report.excluded_overlay_paths.iter().cloned().collect();
-        for key in prev_overlay.keys() {
-            if !overlay_for_apply.contains_key(key) && decode_overlay_config_key(key).is_none() {
-                merged_excludes.insert(key.clone());
-            }
-        }
-        let exclude_vec: Vec<String> = merged_excludes.into_iter().collect();
-        report.excluded_overlay_paths = exclude_vec;
     }
 
     if !dry_run {
-        if !overlay || prune || report.updated_lockfile != prev_lock {
+        if !overlay || report.updated_lockfile != prev_lock {
             save_lockfile(&project, &report.updated_lockfile).map_err(|e| e.to_string())?;
         }
-        if overlay || prune || !prev_overlay.is_empty() {
+        if overlay || prune || had_overlay {
             save_overlay_hashes(&project, &next_overlay)?;
-            if !prune && has_git_info_dir(&project) {
-                sync_git_info_exclude(&project, &report.excluded_overlay_paths)
-                    .map_err(|e| e.to_string())?;
-            }
         }
     }
 
@@ -281,10 +222,6 @@ pub fn inject(
     } else {
         ExitCode::FAILURE
     })
-}
-
-fn has_git_info_dir(project: &Path) -> bool {
-    resolve_git_common_dir(project).is_some()
 }
 
 pub(crate) fn resolve_overlay_state_path(project: &Path) -> PathBuf {

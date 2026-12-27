@@ -113,6 +113,10 @@ In v0.7.1 and earlier, a later folder failure could leave files in earlier folde
 
 An identical file already in the project stays unmanaged unless Plugin Agent already manages it. A pre-existing config key without an ownership record raises a conflict even if its value matches. Check each folder separately. The same skill can belong to you in one folder and be managed by Plugin Agent in another.
 
+Adding a skill with `pa inject --overlay` keeps unrelated local overlays. An overlay-created `.mcp.json` stays excluded while it has local keys. Adding a key to your existing configuration leaves the file visible. If a local edit blocks an update or removal, the previous hash and exclusion stay in place. Back up the edit and review the conflict before retrying `--prune`.
+
+**Git exclusions only affect untracked files.** Check the matching rule with `git check-ignore -v -- .mcp.json` and review `git status --short --untracked-files=all`. If `git ls-files -- .mcp.json` lists the path, Git already tracks it. Review its diff before staging changes. Local Overlay cannot hide edits to tracked files or exclude individual keys in a shared file.
+
 **Upgrading from v0.7.1 or earlier.** Older overlay records can contain hashes for matching files that Plugin Agent never wrote. A hash alone cannot distinguish these files from managed copies. The upgrade preserves existing records. Before updating, deselecting or pruning a questionable item, close Cockpit and back up the files (including ignored and untracked files) and the relevant state outside the project.
 
 - For Cockpit, inspect the affected project's per-folder `overlay_hashes` in the `cockpit.toml` shown in Settings → General.

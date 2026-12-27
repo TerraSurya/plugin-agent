@@ -11,10 +11,9 @@ use pa_adapters::{
 use pa_core::{
     ComponentKind, ComponentOrigin, ComponentSelection, DesiredInjection, InjectionMode,
     InjectionStrategy, MemberFolderKind, OwnedKeyEntry, SlugCollisionStrategy, SyncActionKind,
-    UpstreamSpec, build_project_manifest, canonical_value_hash, classify_member_folders,
-    decode_overlay_config_key, encode_overlay_config_key, infer_config_format,
-    injector::prepare_multi_target_injection, load_lockfile, merge_config_file,
-    resolve_effective_slug,
+    UpstreamSpec, build_project_manifest, classify_member_folders, decode_overlay_config_key,
+    encode_overlay_config_key, infer_config_format, injector::prepare_multi_target_injection,
+    load_lockfile, merge_config_file, resolve_effective_slug,
 };
 
 use crate::config;
@@ -869,8 +868,10 @@ impl Cockpit {
             dry_run,
         );
         let result = prepared.and_then(|sync| {
-            sync.commit_with(|multi_report| {
-                update_overlay_hashes(&mut project, multi_report, &desired, &desired_patches);
+            if !dry_run {
+                project.overlay_hashes = sync.overlay_hashes().clone();
+            }
+            sync.commit_with(|_| {
                 if let Some(path) = &self.config_path {
                     if self.config_load_error.is_some() {
                         return Err(pa_core::CoreError::ConfigMerge {
@@ -986,68 +987,6 @@ impl Cockpit {
             Err(err) => {
                 self.set_status(format!("Sync failed: {err}"), true);
             }
-        }
-    }
-}
-
-fn update_overlay_hashes(
-    p: &mut ProjectEntry,
-    multi_report: &pa_core::MultiTargetInjectionReport,
-    desired: &[DesiredInjection],
-    desired_patches: &[pa_core::DesiredConfigPatch],
-) {
-    let active_target_keys: BTreeSet<String> = multi_report
-        .targets
-        .iter()
-        .map(|t| t.target_root.to_string_lossy().into_owned())
-        .collect();
-    p.overlay_hashes
-        .retain(|k, _| active_target_keys.contains(k));
-    for target_res in &multi_report.targets {
-        let target_key = target_res.target_root.to_string_lossy().into_owned();
-        let prev_for_target = p.overlay_hashes.get(&target_key);
-        let skipped_set: BTreeSet<&str> = target_res
-            .report
-            .skipped_conflicts
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut next_hashes = target_res.report.overlay_file_hashes(desired);
-        for patch in desired_patches {
-            if patch.mode != InjectionMode::LocalOverlay {
-                continue;
-            }
-            for kp in &patch.patches {
-                let display_key = format!("{}#{}", patch.target_rel_path, kp.key_path);
-                let encoded_key = encode_overlay_config_key(&patch.target_rel_path, &kp.key_path);
-                if skipped_set.contains(display_key.as_str()) {
-                    if let Some(prev_hash) = prev_for_target
-                        .and_then(|m| m.get(&encoded_key).or_else(|| m.get(&display_key)))
-                    {
-                        next_hashes.insert(encoded_key, prev_hash.clone());
-                    }
-                    continue;
-                }
-                if let Ok(hash) = canonical_value_hash(patch.format, &kp.serialized_value) {
-                    next_hashes.insert(encoded_key, hash);
-                }
-            }
-        }
-        if let Some(prev_map) = prev_for_target {
-            for (key, prev_hash) in prev_map {
-                let is_skipped = match decode_overlay_config_key(key) {
-                    Some((rel, kp)) => skipped_set.contains(format!("{rel}#{kp}").as_str()),
-                    None => skipped_set.contains(key.as_str()),
-                };
-                if is_skipped && !next_hashes.contains_key(key) {
-                    next_hashes.insert(key.clone(), prev_hash.clone());
-                }
-            }
-        }
-        if next_hashes.is_empty() {
-            p.overlay_hashes.remove(&target_key);
-        } else {
-            p.overlay_hashes.insert(target_key, next_hashes);
         }
     }
 }
