@@ -1,6 +1,6 @@
 # Inspect native plugin registrations
 
-Use the development build of `pa` on Linux. Put the trusted host CLI on PATH and run the query from the directory whose context you want to inspect. Use `pa catalog` for packages in a source checkout.
+Use `pa` v0.7.0 or later on Linux. Put the trusted host CLI on PATH and run the query from the directory whose context you want to inspect. Use `pa catalog` for packages in a source checkout.
 
 ```sh
 pa plugins capabilities
@@ -48,7 +48,7 @@ A missing executable, failed command, unsupported query, invalid response, timeo
 
 ## Preview a global installation
 
-Use the Linux development build. In Cockpit, open **Plugins → Manage → Global Platform**, choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
+On Linux, open Cockpit and select **Plugins → Manage → Global Platform**. Choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
 
 Start with `--scope global`, `--dry-run` and exactly one source. For example, replace the marketplace names and paths below with your own.
 

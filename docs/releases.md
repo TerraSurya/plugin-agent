@@ -76,6 +76,8 @@ git push origin "refs/tags/$tag"
 
 ## Release Scope & Rust Binaries
 
+The [v0.7.0 release notes](releases/v0.7.0.md) cover Linux user registrations, scope selection and recovery.
+
 The [v0.6.0 release notes](releases/v0.6.0.md) cover the split distribution and upgrade from the combined marketplace. Include the notes for the matching version when reviewing a generated draft.
 
 The [v0.5.0 release notes](releases/v0.5.0.md) cover all five milestones from `v0.2.0` through `v0.5.0` without retroactive tags. Confirm artifact scope again for every subsequent release.

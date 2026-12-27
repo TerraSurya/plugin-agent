@@ -7,7 +7,7 @@ For the split repositories, follow the [application catalog guide](application-c
 
 ## Choose a plugin scope
 
-In the Linux development build, open **Plugins → Manage**. Choose the scope and platform together. The controls describe a proposed destination. Switching tabs or scopes alone does not write to a host or a project.
+On Linux with Cockpit v0.7.0 or later, open **Plugins → Manage**. Choose the scope and platform together. The controls describe a proposed destination. Switching tabs or scopes alone does not write to a host or a project.
 
 | Scope | Destination | How to proceed |
 | --- | --- | --- |
