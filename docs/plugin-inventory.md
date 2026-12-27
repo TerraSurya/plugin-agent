@@ -128,3 +128,21 @@ The profile record holds one undo point. Rolling back a new installation removes
 For a Claude Code version rollback, the recorded marketplace must offer the previous version with the exact prior fingerprint. If it does not, the preview stops. Plugin Agent never edits a shared marketplace to select an older version. The cache check recognizes Claude Code's non-executable `.orphaned_at` timestamp at the cache root. Source packages are always fingerprinted in full.
 
 If a command fails or access changes, inspect the native registration and repeat the **same** operation with `--dry-run`. When the host already reported the intended result, a recovery preview has no native commands. Confirm it to verify and finish the record. If the prior state remains intact, review a retry with a new plan ID. Other operations stay blocked while a change is pending. Restore missing access or resolve conflicting state in the host before retrying. A successful CLI exit alone never establishes the new state.
+
+### Unregister a local Claude Code marketplace
+
+Removing a plugin leaves its marketplace registered. To retire a marketplace created by [local setup](#claude-code-without-a-marketplace), first check that no installed plugin uses it. Use the plugin ID (`demo` for `pa-demo`) in the CLI.
+
+```sh
+pa plugins list --target claude-code
+claude plugin marketplace list --json
+pa plugins unregister-marketplace demo --target claude-code --scope global --dry-run
+```
+
+Check the profile, staged directory, version and fingerprint. The CLI requires a verified setup receipt for this profile and plugin, the original generated marketplace index and an intact staged package. A live registration must uniquely point to `<profile>/plugin-agent/marketplaces/pa-demo`. A matching name alone grants no permission to remove it.
+
+Replace `--dry-run` with `--apply PLAN_ID` to approve the reviewed plan. The CLI checks ownership again under the profile lock and confirms that the native registration is gone before deleting the staged copy and setup receipt. It keeps the original package. If the registration is already gone, review a fresh cleanup plan with no native command.
+
+- **Interrupted setup** — Repeat the original `pa install demo --target claude-code --scope global --package PATH --dry-run` with the unchanged package. Review and approve the recovery plan, then preview unregistration again.
+- **Abandon an unfinished setup** — Inspect `pa plugins reconcile demo --target claude-code --scope global --dry-run --json`. Check for `setup: true` and `resolution: "clear-unverified"` before approving. This clears only the unverified setup receipt. Any remaining registration and files are unmanaged.
+- **Missing receipt or changed files or paths** — Inspect the registration in Claude Code. Restore a known-good setup from backup or resolve the discrepancy manually. Do not create a receipt or move an unrelated marketplace into the staging directory.
