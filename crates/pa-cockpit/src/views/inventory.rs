@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use iced::widget::{Space, button, column, container, row, text};
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Element, Length};
 use pa_adapters::adapter_for;
 use pa_core::{
     ComponentKind, ComponentOwnership, FolderRole, NativeCollisionKind, NativeCollisionWarning,
@@ -79,17 +79,7 @@ pub(super) fn collision_warnings_card<'a>(
     container(rows)
         .padding([12, 16])
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(iced::Background::Color(Color::from_rgb(
-                0.118, 0.086, 0.043,
-            ))),
-            border: iced::Border {
-                color: theme::TIER1_AMBER,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            ..Default::default()
-        })
+        .style(theme::warn_banner_style(10.0))
         .into()
 }
 

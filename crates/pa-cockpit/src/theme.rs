@@ -46,6 +46,7 @@ pub const TIER1_AMBER: Color = Color::from_rgb(0.961, 0.620, 0.043); // #F59E0B
 pub const TIER2_RED: Color = Color::from_rgb(0.937, 0.267, 0.267); // #EF4444
 pub const DANGER_FG: Color = Color::from_rgb(0.988, 0.647, 0.647); // #FCA5A5
 pub const DANGER_BG: Color = Color::from_rgb(0.165, 0.071, 0.082); // #2A1215
+pub const WARN_BG: Color = Color::from_rgb(0.118, 0.086, 0.043); // #1E160B
 
 // Tinted Pill Pairs (bg, fg)
 pub const PILL_GLOBAL: (Color, Color) = (
@@ -155,6 +156,18 @@ pub fn modal_style(border_color: Color) -> impl Fn(&Theme) -> container::Style {
             color: border_color,
             width: 1.0,
             radius: 14.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn warn_banner_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(WARN_BG)),
+        border: Border {
+            color: TIER1_AMBER,
+            width: 1.0,
+            radius: radius.into(),
         },
         ..Default::default()
     }

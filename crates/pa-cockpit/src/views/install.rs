@@ -15,7 +15,7 @@ use pa_core::{
 
 use super::{catalog::plugins_header, shell::thin_divider};
 use crate::{
-    controls::{pill, segmented_switcher},
+    controls::{pill, segmented_switcher_maybe},
     state::{
         Cockpit, MainView, Message,
         install::{Action, Form, Intent, Review},
@@ -36,19 +36,19 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
     } else {
         &[Codex, Antigravity, ClaudeCode][..]
     };
-    let targets = segmented_switcher(
+    let targets = segmented_switcher_maybe(
         hosts
             .iter()
             .map(|&host| {
                 (
                     host.label().into(),
                     form.target == host,
-                    Message::Install(Action::Host(host)),
+                    (!form.busy).then_some(Message::Install(Action::Host(host))),
                 )
             })
             .collect(),
     );
-    let scopes = segmented_switcher(
+    let scopes = segmented_switcher_maybe(
         [
             ("Global Platform", None),
             ("Project", Some(TeamCommitted)),
@@ -59,7 +59,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             (
                 label.into(),
                 form.mode == mode,
-                Message::Install(Action::Scope(mode)),
+                (!form.busy).then_some(Message::Install(Action::Scope(mode))),
             )
         })
         .collect(),
@@ -292,16 +292,16 @@ Intent::Install=>"Applies across projects for this user. Preview a change before
     .spacing(12);
     let source_needed = !matches!(form.intent, Intent::Manage(_) | Intent::Reconcile);
     if form.target == ClaudeCode && form.intent == Intent::Install {
-        body = body.push(segmented_switcher(vec![
+        body = body.push(segmented_switcher_maybe(vec![
             (
                 "Registered marketplace".into(),
                 !form.package,
-                Message::Install(Action::Package(false)),
+                (!form.busy).then_some(Message::Install(Action::Package(false))),
             ),
             (
                 "Local setup".into(),
                 form.package,
-                Message::Install(Action::Package(true)),
+                (!form.busy).then_some(Message::Install(Action::Package(true))),
             ),
         ]))
     }

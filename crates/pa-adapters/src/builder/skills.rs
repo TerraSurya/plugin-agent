@@ -7,19 +7,9 @@ const CONTROL: [&str; 3] = ["SKILL.md", "append.md", "frontmatter.json"];
 fn ignored(name: &str) -> bool {
     matches!(
         name,
-        "node_modules"
-            | "dist"
-            | "__pycache__"
-            | ".venv"
-            | ".git"
-            | ".env"
-            | "config.env"
-            | "credentials.json"
-            | "token.json"
-    ) || (name.starts_with(".env.") && name != ".env.example")
-        || [".pyc", ".local.json", ".local.toml", ".key", ".pem"]
-            .iter()
-            .any(|s| name.ends_with(s))
+        "node_modules" | "dist" | "__pycache__" | ".venv" | ".git"
+    ) || name.ends_with(".pyc")
+        || pa_core::fs_guard::is_sensitive_filename(name)
 }
 pub(super) fn copy_tree(source: &Path, dest: &Path, skill: bool) -> Result<()> {
     if source.is_symlink() {

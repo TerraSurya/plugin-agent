@@ -64,6 +64,17 @@ pub fn toggle_switch<'a, M: Clone + 'a>(enabled: bool, on_toggle: M) -> Element<
 }
 
 pub fn segmented_switcher<'a, M: Clone + 'a>(items: Vec<(String, bool, M)>) -> Element<'a, M> {
+    segmented_switcher_maybe(
+        items
+            .into_iter()
+            .map(|(label, active, msg)| (label, active, Some(msg)))
+            .collect(),
+    )
+}
+
+pub fn segmented_switcher_maybe<'a, M: Clone + 'a>(
+    items: Vec<(String, bool, Option<M>)>,
+) -> Element<'a, M> {
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
@@ -74,7 +85,7 @@ pub fn segmented_switcher<'a, M: Clone + 'a>(items: Vec<(String, bool, M)>) -> E
             )
             .padding([5, 12])
             .style(theme::segmented_item_button(active))
-            .on_press(msg),
+            .on_press_maybe(msg),
         );
     }
     container(r)

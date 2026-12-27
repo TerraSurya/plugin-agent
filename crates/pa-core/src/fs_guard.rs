@@ -8,6 +8,18 @@ use crate::error::{CoreError, CoreResult};
 const MAX_WALK_DEPTH: usize = 64;
 const MAX_TEMP_CREATE_RETRIES: usize = 32;
 
+/// Returns true for common secret, credential, key, or machine-local override filenames
+/// that should be excluded from plugin bundles and rejected during source review.
+pub fn is_sensitive_filename(name: &str) -> bool {
+    matches!(
+        name,
+        ".env" | "config.env" | "credentials.json" | "token.json" | "id_rsa" | "id_ed25519"
+    ) || (name.starts_with(".env.") && name != ".env.example")
+        || [".pem", ".key", ".local.json", ".local.toml"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Normalizes `.` and `..` segments lexically without touching the filesystem.

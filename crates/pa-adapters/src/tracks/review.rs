@@ -31,13 +31,7 @@ fn scan(source: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, String>) -> Res
         {
             continue;
         }
-        if matches!(
-            name.as_str(),
-            ".env" | "config.env" | "token.json" | "credentials.json" | "id_rsa" | "id_ed25519"
-        ) || (name.starts_with(".env.") && name != ".env.example")
-            || [".pem", ".key", ".local.json", ".local.toml"]
-                .iter()
-                .any(|suffix| name.ends_with(suffix))
+        if pa_core::fs_guard::is_sensitive_filename(&name)
             || name.chars().any(char::is_control)
             || name.contains('\\')
         {
