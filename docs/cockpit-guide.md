@@ -109,6 +109,20 @@ If you see **rollback incomplete**, stop and inspect the reported paths in every
 
 In v0.7.1 and earlier, a later folder failure could leave files in earlier folders without matching metadata. Check all folders before retrying an interrupted sync from an older version.
 
+### Switch CLI injection targets
+
+Use `pa index SOURCE --json` to inspect each component's `supported_platforms`. An explicit component list of platforms takes precedence over the plugin defaults. A component without restrictions can use any target that supports its kind. If any selection is incompatible, `pa inject` rejects the entire request before changing the project, including when using `--prune`.
+
+For example, to add a Codex copy of a skill already in Claude Code, preview the change first.
+
+```sh
+pa inject --source ./source --project ./project --skill demo --target codex --dry-run --json
+```
+
+Review `plan.changes` for file paths and configuration keys and `updated_lockfile` for team ownership. Omit `--dry-run` to apply. By default, Claude Code keeps its files, MCP keys and ownership records. Platforms sharing a destination, such as Codex and Antigravity under `.agents/skills`, use the same physical copy.
+
+To replace the managed selection across the project, add `--prune` to the preview. This can remove omitted files and keys from **all targets and sources**, including local overlays. Check every removal before repeating the command with `--prune` and without `--dry-run`.
+
 ### Protect existing files when using Local Overlay
 
 An identical file already in the project stays unmanaged unless Plugin Agent already manages it. A pre-existing config key without an ownership record raises a conflict even if its value matches. Check each folder separately. The same skill can belong to you in one folder and be managed by Plugin Agent in another.

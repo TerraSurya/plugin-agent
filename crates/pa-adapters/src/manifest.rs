@@ -102,9 +102,8 @@ pub struct ParsedComponentSpec {
     pub upstream: Option<PluginUpstreamMeta>,
 }
 
-impl ParsedPluginMeta {
-    /// Parses a `plugin-source.json` file safely (skipping symlinks).
-    pub fn load(descriptor_path: &Path) -> AdapterResult<Self> {
+impl PluginSourceManifest {
+    fn load(descriptor_path: &Path) -> AdapterResult<Self> {
         let meta = fs::symlink_metadata(descriptor_path).map_err(|source| AdapterError::Io {
             path: descriptor_path.to_path_buf(),
             source,
@@ -122,14 +121,54 @@ impl ParsedPluginMeta {
         Self::parse_json(&raw, &descriptor_path.display().to_string())
     }
 
+    fn parse_json(raw: &str, source_label: &str) -> AdapterResult<Self> {
+        serde_json::from_str(raw).map_err(|e| AdapterError::Unavailable {
+            id: source_label.to_string(),
+            reason: format!("invalid plugin-source.json: {e}"),
+        })
+    }
+}
+
+impl DiscoveredComponent {
+    /// An empty local index list can also mean that every declared platform
+    /// was web-only or unknown. Only an unrestricted source can use any target.
+    pub fn supports_injection_target(
+        &self,
+        root: &Path,
+        target: PlatformTarget,
+    ) -> AdapterResult<bool> {
+        if !self.supported_platforms.is_empty() {
+            return Ok(self.supported_platforms.contains(&target));
+        }
+        let Some(dir) = nearest_plugin_dir(root, &root.join(&self.relative_path)) else {
+            return Ok(true);
+        };
+        let manifest = PluginSourceManifest::load(&dir.join("plugin-source.json"))?;
+        Ok(manifest.supported_platforms.is_empty()
+            && manifest.targets.is_empty()
+            && !manifest
+                .components
+                .iter()
+                .any(|c| c.id == self.id && !c.platforms.is_empty()))
+    }
+}
+
+impl ParsedPluginMeta {
+    /// Parses a `plugin-source.json` file safely (skipping symlinks).
+    pub fn load(descriptor_path: &Path) -> AdapterResult<Self> {
+        let manifest = PluginSourceManifest::load(descriptor_path)?;
+        Self::from_manifest(manifest, &descriptor_path.display().to_string())
+    }
+
     /// Parses a `plugin-source.json` payload string.
     pub fn parse_json(raw: &str, source_label: &str) -> AdapterResult<Self> {
-        let manifest: PluginSourceManifest =
-            serde_json::from_str(raw).map_err(|e| AdapterError::Unavailable {
-                id: source_label.to_string(),
-                reason: format!("invalid plugin-source.json: {e}"),
-            })?;
+        Self::from_manifest(
+            PluginSourceManifest::parse_json(raw, source_label)?,
+            source_label,
+        )
+    }
 
+    fn from_manifest(manifest: PluginSourceManifest, source_label: &str) -> AdapterResult<Self> {
         let plugin_id = manifest.name.trim().to_string();
         if plugin_id.is_empty() {
             return Err(AdapterError::Unavailable {

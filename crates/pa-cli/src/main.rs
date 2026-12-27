@@ -109,7 +109,8 @@ enum Commands {
         /// Include executable files under `scripts/` for selected skills.
         #[arg(long)]
         include_scripts: bool,
-        /// Remove previously managed files/entries not listed in this invocation.
+        /// Remove omitted managed files and keys across all targets and sources.
+        /// Review removals with --dry-run before applying.
         #[arg(long)]
         prune: bool,
         /// Preview diff without modifying files on disk.

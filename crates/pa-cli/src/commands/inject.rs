@@ -10,9 +10,9 @@ use pa_adapters::{
     combine_hook_patches, index_upstream_tree, resolve_head_sha,
 };
 use pa_core::{
-    ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, atomic_write_bytes,
-    decode_overlay_config_key, injector::apply_scoped_project_injection, load_lockfile,
-    resolve_git_common_dir, save_lockfile,
+    ComponentKind, DesiredInjection, InjectionMode, PlatformTarget, SyncActionKind,
+    atomic_write_bytes, decode_overlay_config_key, injector::apply_scoped_project_injection,
+    load_lockfile, resolve_git_common_dir, save_lockfile,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -43,6 +43,7 @@ pub fn inject(
     let mut desired = Vec::new();
     let mut desired_patches = Vec::new();
     let mut desired_hook_patches = Vec::new();
+    let mut skill_dirs = BTreeMap::new();
     for skill_id in &skills {
         let comp = index
             .components
@@ -50,6 +51,14 @@ pub fn inject(
             .find(|c| c.kind == ComponentKind::Skill && &c.id == skill_id)
             .or_else(|| index.components.iter().find(|c| &c.id == skill_id))
             .ok_or_else(|| format!("component `{skill_id}` not found in source index"))?;
+        if !comp
+            .supports_injection_target(&source, platform)
+            .map_err(|e| e.to_string())?
+        {
+            return Err(format!(
+                "component `{skill_id}` does not support target `{platform}`"
+            ));
+        }
         let src_file = source.join(&comp.relative_path);
         if adapter.config_target_for(&project, comp.kind).is_some() {
             if let Some(mut patch) =
@@ -73,6 +82,12 @@ pub fn inject(
                 include_scripts,
             )
             .map_err(|e| e.to_string())?;
+            if comp.kind == ComponentKind::Skill {
+                let primary = adapter.skill_target_path(Path::new(""), &comp.id);
+                if let Some(dir) = primary.parent() {
+                    skill_dirs.insert(comp.id.as_str(), dir.to_owned());
+                }
+            }
             for (target_rel, content) in emitted {
                 desired.push(DesiredInjection {
                     component_id: comp.id.clone(),
@@ -97,13 +112,14 @@ pub fn inject(
     let prev_lock = load_lockfile(&project).map_err(|e| e.to_string())?;
     let prev_overlay = load_overlay_hashes(&project)?;
 
-    let targeted_ids: BTreeSet<&str> = skills.iter().map(String::as_str).collect();
     let mut targeted_file_paths: BTreeSet<&str> = BTreeSet::new();
     for item in &desired {
         targeted_file_paths.insert(item.target_rel_path.as_str());
     }
     let mut targeted_config_keys: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut config_owners = BTreeSet::new();
     for patch in &desired_patches {
+        config_owners.insert((patch.component_id.as_str(), patch.target_rel_path.as_str()));
         for kp in &patch.patches {
             targeted_config_keys.insert((patch.target_rel_path.as_str(), kp.key_path.as_str()));
         }
@@ -114,14 +130,20 @@ pub fn inject(
         (prev_lock.clone(), prev_overlay, BTreeMap::new())
     } else {
         let mut scoped_lock = prev_lock.clone();
+        // The lock groups all targets by component ID. Retire stale references
+        // and keys only within the selected skill directory or config file.
         scoped_lock.entries.retain(|_, entry| {
-            if targeted_ids.contains(entry.component_id.as_str()) {
-                return true;
-            }
-            entry
-                .emitted_files
-                .retain(|rel, _| targeted_file_paths.contains(rel.as_str()));
+            let id = entry.component_id.as_str();
+            entry.emitted_files.retain(|rel, _| {
+                targeted_file_paths.contains(rel.as_str())
+                    || skill_dirs
+                        .get(id)
+                        .is_some_and(|dir| Path::new(rel).starts_with(dir))
+            });
             entry.owned_config_keys.retain(|rel, keys| {
+                if config_owners.contains(&(id, rel.as_str())) {
+                    return true;
+                }
                 keys.retain(|k| {
                     targeted_config_keys.contains(&(rel.as_str(), k.key_path.as_str()))
                 });
@@ -207,6 +229,13 @@ pub fn inject(
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
         );
     } else {
+        if dry_run {
+            for change in &report.plan.changes {
+                if change.action == SyncActionKind::Remove {
+                    println!("remove {}", change.relative_path);
+                }
+            }
+        }
         println!(
             "dry_run={} mode={:?} written={} removed={} conflicts={} overlay_excluded={}",
             report.dry_run,
