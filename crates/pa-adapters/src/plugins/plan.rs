@@ -103,8 +103,10 @@ pub fn global(host: PlatformTarget, id: &str, source: Source) -> Result<Plan, St
 }
 
 pub fn review(host: PlatformTarget, id: &str, source: Source, adopt: bool) -> Result<Plan, String> {
-    let program = capabilities(host)
+    let caps = capabilities(host);
+    let program = caps
         .executable
+        .filter(|_| caps.install == super::Support::Supported)
         .ok_or("global install preview unsupported for this target or OS")?;
     slug(id).map_err(|_| "invalid plugin ID")?;
     match &source {

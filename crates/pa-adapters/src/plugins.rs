@@ -35,12 +35,13 @@ pub struct Capabilities {
 
 /// Static adapter support, independent of PATH or a user's profile.
 pub fn capabilities(target: PlatformTarget) -> Capabilities {
-    use PlatformTarget::{Antigravity, ClaudeCode, Codex};
-    use Support::{Supported, Unsupported};
+    use PlatformTarget::{Antigravity, ClaudeCode, Codex, OpenCode};
+    use Support::{NativeOnly, Supported, Unsupported};
     let executable = match target {
         Codex => Some("codex"),
         Antigravity => Some("agy"),
         ClaudeCode => Some("claude"),
+        OpenCode => Some("opencode"),
         _ => None,
     }
     .filter(|_| cfg!(target_os = "linux"));
@@ -49,26 +50,45 @@ pub fn capabilities(target: PlatformTarget) -> Capabilities {
     } else {
         Unsupported
     };
-    let toggle = if target == Codex { Unsupported } else { native };
+    let is_opencode = target == OpenCode;
+    let toggle = if target == Codex || is_opencode {
+        Unsupported
+    } else {
+        native
+    };
+    let install = if is_opencode && executable.is_some() {
+        NativeOnly
+    } else {
+        native
+    };
+    let update = if target == ClaudeCode {
+        native
+    } else if is_opencode && executable.is_some() {
+        NativeOnly
+    } else {
+        Unsupported
+    };
+    let remove = if is_opencode && executable.is_some() {
+        NativeOnly
+    } else {
+        native
+    };
+    let rollback = if is_opencode { Unsupported } else { native };
     Capabilities {
         target: target.as_str(),
         executable,
         inventory: native,
-        available: if target == Antigravity || executable.is_none() {
+        available: if target == Antigravity || is_opencode || executable.is_none() {
             Unsupported
         } else {
             Supported
         },
-        install: native,
+        install,
         enable: toggle,
         disable: toggle,
-        update: if target == ClaudeCode {
-            native
-        } else {
-            Unsupported
-        },
-        remove: native,
-        rollback: native,
+        update,
+        remove,
+        rollback,
     }
 }
 
@@ -162,11 +182,129 @@ impl Row {
     }
 }
 
+fn opencode_config_root() -> Option<std::path::PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(std::path::PathBuf::from(xdg).join("opencode"));
+    }
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/opencode"))
+}
+
+fn opencode_label(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 256
+        || value.starts_with('/')
+        || value.ends_with('/')
+        || value.contains("..")
+        || value.contains("://")
+    {
+        return false;
+    }
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-+@:/".contains(&b))
+}
+
+fn parse_opencode(
+    input: &[u8],
+    user_config_root: Option<&std::path::Path>,
+) -> Result<Inventory, &'static str> {
+    let docs: Vec<serde_json::Value> = serde_json::from_slice(input).map_err(|_| INVALID)?;
+    let mut installed: Vec<Registration> = Vec::new();
+    let mut seen = std::collections::BTreeMap::new();
+    for doc in docs {
+        if doc.get("type").and_then(serde_json::Value::as_str) != Some("document") {
+            continue;
+        }
+        let Some(info) = doc.get("info").and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        let entries = info
+            .get("plugins")
+            .or_else(|| info.get("plugin"))
+            .and_then(serde_json::Value::as_array);
+        let Some(entries) = entries else {
+            continue;
+        };
+        let scope = doc
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(|p| {
+                let path = std::path::Path::new(p);
+                if user_config_root.is_some_and(|root| path.starts_with(root)) {
+                    "user"
+                } else {
+                    "project"
+                }
+            })
+            .unwrap_or("unknown");
+        for item in entries {
+            let raw = match item {
+                serde_json::Value::String(s) => Some(s.as_str()),
+                serde_json::Value::Array(arr) => arr.first().and_then(serde_json::Value::as_str),
+                _ => return Err(INVALID),
+            }
+            .ok_or(INVALID)?;
+            let id = if let Some((prefix, _)) = raw.split_once("://") {
+                if matches!(prefix, "file" | "http" | "https") {
+                    // Never expose local filesystem paths or URLs containing credentials.
+                    continue;
+                }
+                return Err(INVALID);
+            } else if opencode_label(raw) {
+                raw
+            } else {
+                return Err(INVALID);
+            };
+            let source = if raw.starts_with("github:") {
+                Some("github")
+            } else if raw.starts_with("git:") {
+                Some("git")
+            } else {
+                Some("npm")
+            };
+            let version = raw
+                .rsplit_once('@')
+                .and_then(|(prefix, ver)| (!prefix.is_empty() && label(ver)).then_some(ver));
+            let duplicate = seen.insert(id.to_owned(), installed.len());
+            if let Some(index) = duplicate {
+                installed[index].duplicate = true;
+            }
+            installed.push(Registration {
+                plugin: Offer {
+                    installable: false,
+                    id: id.to_owned(),
+                    source: source.map(str::to_owned),
+                    version: version.map(str::to_owned),
+                },
+                scope: Some(scope.to_owned()),
+                enabled: None,
+                project_enabled: None,
+                managed: false,
+                duplicate: duplicate.is_some(),
+                location: None,
+            });
+        }
+    }
+    Ok(Inventory {
+        target: PlatformTarget::OpenCode.as_str(),
+        installed,
+        available: None,
+    })
+}
+
 fn parse(
     host: PlatformTarget,
     input: &[u8],
     include_available: bool,
 ) -> Result<Inventory, &'static str> {
+    if host == PlatformTarget::OpenCode {
+        if include_available {
+            return Err(INVALID);
+        }
+        return parse_opencode(input, opencode_config_root().as_deref());
+    }
     let rows = if host == PlatformTarget::Antigravity
         || (host == PlatformTarget::ClaudeCode && !include_available)
     {
@@ -236,9 +374,13 @@ pub fn discover(target: PlatformTarget, available: bool) -> Result<Inventory, St
         return Err(format!("marketplace listing unsupported for {target}"));
     }
     let mut command = Command::new(program);
-    command.args(["plugin", "list", "--json"]);
-    if available {
-        command.arg("--available");
+    if target == PlatformTarget::OpenCode {
+        command.args(["debug", "config", "--standalone"]);
+    } else {
+        command.args(["plugin", "list", "--json"]);
+        if available {
+            command.arg("--available");
+        }
     }
     let data = capture(&mut command, Duration::from_secs(30)).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -363,10 +505,67 @@ mod tests {
     }
 
     #[test]
+    fn opencode_reads_config_documents_and_discards_private_paths() {
+        let user_root = std::path::Path::new("/tmp/oc-user/opencode");
+        let docs = br#"[
+          {"type":"document","path":"/tmp/oc-user/opencode/opencode.json","info":{"plugins":["@scope/demo@1.2.3","file:///home/alice/secret/plugin.js"]}},
+          {"type":"document","path":"/tmp/repo/opencode.json","info":{"plugin":["@scope/demo@1.2.3","github:org/tool"]}},
+          {"type":"directory","path":"/tmp/oc-user/opencode"}
+        ]"#;
+        let data = parse_opencode(docs, Some(user_root)).unwrap();
+        assert_eq!(data.target, "opencode");
+        assert_eq!(data.installed.len(), 3);
+        assert_eq!(data.installed[0].plugin.id, "@scope/demo@1.2.3");
+        assert_eq!(data.installed[0].plugin.source.as_deref(), Some("npm"));
+        assert_eq!(data.installed[0].plugin.version.as_deref(), Some("1.2.3"));
+        assert_eq!(data.installed[0].scope.as_deref(), Some("user"));
+        assert!(data.installed[0].duplicate);
+        assert_eq!(data.installed[1].scope.as_deref(), Some("project"));
+        assert!(data.installed[1].duplicate);
+        assert_eq!(data.installed[2].plugin.id, "github:org/tool");
+        assert_eq!(data.installed[2].plugin.source.as_deref(), Some("github"));
+        assert_eq!(data.installed[2].plugin.version, None);
+        assert!(!data.installed[2].duplicate);
+        let json = serde_json::to_string(&data).unwrap();
+        assert!(!json.contains("alice"));
+        assert!(!json.contains("/tmp/"));
+        assert_eq!(parse_opencode(b"{}", Some(user_root)).unwrap_err(), INVALID);
+        assert_eq!(
+            parse_opencode(
+                br#"[{"type":"document","info":{"plugins":["../escape"]}}]"#,
+                Some(user_root)
+            )
+            .unwrap_err(),
+            INVALID
+        );
+    }
+
+    #[test]
     fn unsupported_operations_never_fall_back_to_another_host() {
-        for host in [Cursor, OpenCode] {
-            assert_eq!(capabilities(host).inventory, Support::Unsupported);
-            assert!(discover(host, false).unwrap_err().contains("unsupported"));
+        assert_eq!(capabilities(Cursor).inventory, Support::Unsupported);
+        assert!(discover(Cursor, false).unwrap_err().contains("unsupported"));
+        if cfg!(target_os = "linux") {
+            let oc = capabilities(OpenCode);
+            assert_eq!(oc.inventory, Support::Supported);
+            assert_eq!(oc.available, Support::Unsupported);
+            assert_eq!(oc.install, Support::NativeOnly);
+            assert_eq!(oc.update, Support::NativeOnly);
+            assert_eq!(oc.remove, Support::NativeOnly);
+            assert_eq!(oc.enable, Support::Unsupported);
+            assert_eq!(oc.disable, Support::Unsupported);
+            assert_eq!(oc.rollback, Support::Unsupported);
+            assert!(
+                discover(OpenCode, true)
+                    .unwrap_err()
+                    .contains("unsupported")
+            );
+        } else {
+            assert_eq!(capabilities(OpenCode).inventory, Support::Unsupported);
+            assert!(
+                discover(OpenCode, false)
+                    .unwrap_err()
+                    .contains("unsupported")
+            );
         }
         assert!(
             discover(Antigravity, true)
@@ -374,13 +573,18 @@ mod tests {
                 .contains("unsupported")
         );
         for row in PlatformTarget::ALL.map(capabilities) {
-            assert_eq!(row.remove, row.install);
-            assert_eq!(row.rollback, row.install);
             assert_eq!(row.enable, row.disable);
-            if row.target == Codex.as_str() {
+            if row.target == OpenCode.as_str() {
+                assert_eq!(row.remove, row.install);
+                assert_eq!(row.rollback, Support::Unsupported);
+            } else {
+                assert_eq!(row.remove, row.install);
+                assert_eq!(row.rollback, row.install);
+            }
+            if row.target == Codex.as_str() || row.target == OpenCode.as_str() {
                 assert_eq!(row.enable, Support::Unsupported);
             }
-            if row.target != ClaudeCode.as_str() {
+            if row.target != ClaudeCode.as_str() && row.target != OpenCode.as_str() {
                 assert_eq!(row.update, Support::Unsupported);
             }
         }

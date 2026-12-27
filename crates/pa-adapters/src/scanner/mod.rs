@@ -260,58 +260,70 @@ fn scan_folder_root(
     }
 
     // 3. Skill directories from PlatformSpec (deduplicating shared `.agents/skills` + legacy dirs).
-    let mut seen_skill_dirs = BTreeSet::new();
+    // Directories shared as a primary convention by multiple platforms (e.g. `.agents/skills`
+    // for Antigravity and Codex) are attributed as `None` (shared) instead of favoring the first spec.
+    let mut skill_dir_owners: BTreeMap<&str, Option<PlatformTarget>> = BTreeMap::new();
     for spec in &ALL_PLATFORM_SPECS {
-        for &rel_dir in std::iter::once(&spec.skills_dir).chain(spec.extra_scan_skill_dirs.iter()) {
-            if seen_skill_dirs.insert(rel_dir) {
-                scan_skills_dir(
-                    root,
-                    &canon_root,
-                    &role,
-                    rel_dir,
-                    spec.target,
-                    lockfile,
-                    overlay,
-                    out,
-                )?;
-            }
+        skill_dir_owners
+            .entry(spec.skills_dir)
+            .and_modify(|owner| {
+                if *owner != Some(spec.target) {
+                    *owner = None;
+                }
+            })
+            .or_insert(Some(spec.target));
+        for &rel_dir in spec.extra_scan_skill_dirs {
+            skill_dir_owners.entry(rel_dir).or_insert(Some(spec.target));
         }
+    }
+    for (rel_dir, owner) in skill_dir_owners {
+        scan_skills_dir(
+            root,
+            &canon_root,
+            &role,
+            rel_dir,
+            owner,
+            lockfile,
+            overlay,
+            out,
+        )?;
     }
 
     // 4. Component directories (rules, agents, commands, hooks) from PlatformSpec, scanned recursively.
-    let mut seen_comp_dirs = BTreeSet::new();
+    let mut comp_dir_owners: BTreeMap<&str, (ComponentKind, RiskTier, Option<PlatformTarget>)> =
+        BTreeMap::new();
     for spec in &ALL_PLATFORM_SPECS {
-        let mut dir_specs: Vec<(&str, ComponentKind, RiskTier)> = Vec::new();
+        let mut dir_specs: Vec<(&str, ComponentKind, RiskTier, bool)> = Vec::new();
         if let Some(dir) = spec.rules_dir {
-            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative));
+            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative, true));
         }
         for &dir in spec.extra_scan_rule_dirs {
-            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative));
+            dir_specs.push((dir, ComponentKind::Rule, RiskTier::Tier0Declarative, false));
         }
         if let Some(dir) = spec.agents_dir {
-            dir_specs.push((dir, ComponentKind::Agent, RiskTier::Tier0Declarative));
+            dir_specs.push((dir, ComponentKind::Agent, RiskTier::Tier0Declarative, true));
         }
         if let Some(dir) = spec.commands_dir {
-            dir_specs.push((dir, ComponentKind::Command, RiskTier::Tier1Executable));
+            dir_specs.push((dir, ComponentKind::Command, RiskTier::Tier1Executable, true));
         }
         for &dir in spec.hooks_scan_dirs {
-            dir_specs.push((dir, ComponentKind::Hook, RiskTier::Tier1Executable));
+            dir_specs.push((dir, ComponentKind::Hook, RiskTier::Tier1Executable, false));
         }
-        for (rel_dir, kind, risk_tier) in dir_specs {
-            if seen_comp_dirs.insert(rel_dir) {
-                scan_component_dir(
-                    root,
-                    &role,
-                    rel_dir,
-                    kind,
-                    spec.target,
-                    risk_tier,
-                    lockfile,
-                    overlay,
-                    out,
-                )?;
-            }
+        for (rel_dir, kind, risk_tier, is_primary) in dir_specs {
+            comp_dir_owners
+                .entry(rel_dir)
+                .and_modify(|(_, _, owner)| {
+                    if is_primary && *owner != Some(spec.target) {
+                        *owner = None;
+                    }
+                })
+                .or_insert((kind, risk_tier, Some(spec.target)));
         }
+    }
+    for (rel_dir, (kind, risk_tier, owner)) in comp_dir_owners {
+        scan_component_dir(
+            root, &role, rel_dir, kind, owner, risk_tier, lockfile, overlay, out,
+        )?;
     }
 
     Ok(())
@@ -323,7 +335,7 @@ fn scan_skills_dir(
     canon_root: &Path,
     role: &FolderRole,
     rel_dir: &str,
-    platform: PlatformTarget,
+    platform: Option<PlatformTarget>,
     lockfile: Option<&ProjectLockfile>,
     overlay: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeComponentEntry>,
@@ -390,7 +402,7 @@ fn scan_skills_dir(
         out.push(NativeComponentEntry {
             id: slug.to_string(),
             kind: ComponentKind::Skill,
-            platform: Some(platform),
+            platform,
             folder_role: role.clone(),
             folder_root: root.to_path_buf(),
             relative_path: rel_path,
@@ -411,7 +423,7 @@ fn scan_component_dir(
     role: &FolderRole,
     rel_dir: &str,
     kind: ComponentKind,
-    platform: PlatformTarget,
+    platform: Option<PlatformTarget>,
     risk_tier: RiskTier,
     lockfile: Option<&ProjectLockfile>,
     overlay: Option<&BTreeMap<String, String>>,
@@ -448,17 +460,7 @@ fn scan_component_dir(
         };
         let rel_path = format!("{rel_dir}/{inner_posix}");
         push_file_entry(
-            root,
-            role,
-            &rel_path,
-            id,
-            kind,
-            Some(platform),
-            risk_tier,
-            lockfile,
-            overlay,
-            &entry,
-            out,
+            root, role, &rel_path, id, kind, platform, risk_tier, lockfile, overlay, &entry, out,
         )?;
     }
 
