@@ -152,16 +152,10 @@ pub(crate) struct Lock(#[expect(dead_code)] fs::File);
 impl Lock {
     pub(crate) fn acquire(dir: &Path) -> Result<Self> {
         use rustix::fs::{FlockOperation, flock};
-        let lock_path = dir.join(".plugin-build.lock");
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
-            .map_err(|e| format!("cannot open {}: {e}", lock_path.display()))?;
+        let file = fs::File::open(dir)
+            .map_err(|e| format!("cannot open lock directory {}: {e}", dir.display()))?;
         flock(&file, FlockOperation::NonBlockingLockExclusive)
-            .map_err(|e| format!("cannot acquire {}: {e}", lock_path.display()))?;
+            .map_err(|e| format!("cannot acquire lock on {}: {e}", dir.display()))?;
         Ok(Self(file))
     }
 }
