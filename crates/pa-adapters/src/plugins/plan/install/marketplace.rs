@@ -14,6 +14,9 @@ pub struct UnregisterPreview {
     pub id: String,
     pub source: String,
     pub destination: PathBuf,
+    pub package: PathBuf,
+    pub version: String,
+    pub revision: String,
     pub commands: Vec<Vec<String>>,
     pub notes: Vec<String>,
 }
@@ -23,6 +26,58 @@ impl UnregisterPreview {
         let bytes = serde_json::to_vec(self).map_err(|_| "cannot encode unregister plan")?;
         Ok(pa_core::sha256_hex(&bytes))
     }
+}
+
+// Ownership comes from a verified setup, never from a name or directory alone.
+fn verified_setup(profile: &Path, id: &str, source: &str) -> Result<Identity, String> {
+    let receipt = read(&record(profile, ClaudeCode, id, true)?)?
+        .ok_or("no setup receipt for this marketplace. Inspect it in Claude Code")?;
+    let identity = receipt.identity;
+    if receipt.action != Action::RegisterMarketplace
+        || identity.host != ClaudeCode.as_str()
+        || identity.profile != profile
+        || identity.id != id
+        || identity.source != source
+        || !identity.package.is_absolute()
+        || receipt.enabled.is_some()
+        || receipt.previous_enabled.is_some()
+        || receipt.history.pending.is_some()
+    {
+        return Err(DRIFT.into());
+    }
+    if !receipt.verified {
+        return Err("unfinished marketplace setup. Repeat the original install --package preview to recover, or review plugins reconcile --dry-run before abandoning setup".into());
+    }
+    Ok(identity)
+}
+
+// Reject duplicate names and other registrations sharing the staged directory.
+// Claude Code can report both the declared path and the resolved location.
+fn registered_here(markets: &[Value], source: &str, root: &Path) -> Result<bool, String> {
+    let mut found = false;
+    for market in markets {
+        let name = market["name"].as_str().ok_or(DRIFT)?;
+        let location = market["installLocation"].as_str().map(Path::new);
+        let path = market["path"].as_str().map(Path::new);
+        if name != source {
+            if location == Some(root) || path == Some(root) {
+                return Err(DRIFT.into());
+            }
+            continue;
+        }
+        if found
+            || location != Some(root)
+            || (market.get("path").is_some() && path != Some(root))
+            || market
+                .get("source")
+                .is_some_and(|value| value != "directory")
+            || market.get("scope").is_some_and(|value| value != "user")
+        {
+            return Err(DRIFT.into());
+        }
+        found = true;
+    }
+    Ok(found)
 }
 
 pub(super) fn unregister_preview(
@@ -36,26 +91,20 @@ pub(super) fn unregister_preview(
     let source = format!("pa-{id}");
     slug(&source).map_err(|_| DRIFT)?;
     let profile = profile(host)?;
+    let identity = verified_setup(&profile, id, &source)?;
     let inventory = discover(host, false)?;
     if inventory
         .installed
         .iter()
-        .any(|r| same_plugin(&r.plugin.id, id))
+        .any(|r| same_plugin(&r.plugin.id, id) || r.plugin.source.as_deref() == Some(&source))
     {
         return Err(
             "remove the installed plugin before unregistering its local marketplace".into(),
         );
     }
     let destination = checked(&profile.join("plugin-agent/marketplaces").join(&source))?;
-    let registered = markets(host, "claude")?
-        .into_iter()
-        .any(|m| m["name"] == source);
-    let has_dir = destination.try_exists().map_err(|_| STATE)?;
-    let setup_path = record(&profile, host, id, true)?;
-    let has_receipt = setup_path.try_exists().map_err(|_| STATE)?;
-    if !registered && !has_dir && !has_receipt {
-        return Err("no managed local marketplace found for this plugin".into());
-    }
+    let registered = registered_here(&markets(host, "claude")?, &source, &destination)?;
+    validate_staged(&destination, &identity)?;
     let mut commands = Vec::new();
     let mut notes = Vec::new();
     if registered {
@@ -69,13 +118,13 @@ pub(super) fn unregister_preview(
             source.clone(),
         ]);
         notes.push(format!("Unregister user marketplace '{source}'."));
+    } else {
+        notes.push("Registration already absent. Only clean up the verified local setup.".into());
     }
-    if has_dir {
-        notes.push(format!(
-            "Delete staged marketplace directory {}.",
-            destination.display()
-        ));
-    }
+    notes.push(format!(
+        "Delete the staged copy of {} ({}) and its setup receipt. Keep the original package.",
+        identity.version, identity.revision
+    ));
     Ok(UnregisterPreview {
         target: host.as_str(),
         scope: "global",
@@ -83,6 +132,9 @@ pub(super) fn unregister_preview(
         id: id.into(),
         source,
         destination,
+        package: identity.package,
+        version: identity.version,
+        revision: identity.revision,
         commands,
         notes,
     })
@@ -95,7 +147,6 @@ pub(super) fn unregister_apply(
 ) -> Result<UnregisterPreview, String> {
     let profile = profile(host)?;
     let root = checked(&profile.join("plugin-agent"))?;
-    fs::create_dir_all(&root).map_err(|_| STATE)?;
     let _lock = lock(&root)?;
     let preview = unregister_preview(host, id)?;
     if preview.plan_id()? != approval {
@@ -105,17 +156,69 @@ pub(super) fn unregister_apply(
         let mut cmd = Command::new(&args[0]);
         cmd.args(&args[1..]).current_dir(&profile);
         capture(&mut cmd, Duration::from_secs(60))
-            .map_err(|_| "failed unregistering local marketplace")?;
+            .map_err(|_| "unregistration interrupted. Inspect Claude Code and repeat --dry-run")?;
+        if registered_here(
+            &markets(host, "claude")?,
+            &preview.source,
+            &preview.destination,
+        )? {
+            return Err(
+                "marketplace still registered. Inspect Claude Code and repeat --dry-run".into(),
+            );
+        }
     }
-    if preview.destination.try_exists().map_err(|_| STATE)? {
-        let dest = checked(&preview.destination)?;
-        fs::remove_dir_all(dest).map_err(|_| STATE)?;
+
+    // A native command can fail after changing state, or succeed without
+    // unregistering. Never delete a replacement copy or an unrelated receipt.
+    let identity = verified_setup(&profile, id, &preview.source)?;
+    if identity.revision != preview.revision
+        || identity.version != preview.version
+        || identity.package != preview.package
+    {
+        return Err(DRIFT.into());
     }
-    let setup_path = record(&profile, host, id, true)?;
-    if setup_path.try_exists().map_err(|_| STATE)? {
-        fs::remove_file(&setup_path).map_err(|_| STATE)?;
-    }
+    let dest = checked(&preview.destination)?;
+    validate_staged(&dest, &identity)?;
+    fs::remove_dir_all(&dest).map_err(|_| STATE)?;
+    fs::remove_file(record(&profile, host, id, true)?).map_err(|_| STATE)?;
     Ok(preview)
+}
+
+fn marketplace_index(source: &str, id: &str) -> String {
+    json!({"name":source,"owner":{"name":"Plugin Agent"},
+        "plugins":[{"name":id,"source":format!("./{id}"),"description":"Local plugin managed by Plugin Agent"}]}).to_string()
+}
+
+fn check_contents(dir: &Path, expected: &[&str]) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|_| STATE)? {
+        let name = entry.map_err(|_| STATE)?.file_name();
+        if !expected.iter().any(|allowed| name == *allowed) {
+            return Err(DRIFT.into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_staged(root: &Path, identity: &Identity) -> Result<(), String> {
+    let meta = checked(&root.join(".claude-plugin"))?;
+    let index = checked(&meta.join("marketplace.json"))?;
+    let package = checked(&root.join(&identity.id))?;
+    let expected = marketplace_index(&identity.source, &identity.id);
+    // The package fingerprint does not cover siblings of the package or index.
+    check_contents(root, &[".claude-plugin", &identity.id])?;
+    check_contents(&meta, &["marketplace.json"])?;
+    if !index.is_file()
+        || !package.is_dir()
+        || index.metadata().map_err(|_| STATE)?.len() != expected.len() as u64
+        || fs::read_to_string(index).map_err(|_| STATE)? != expected
+    {
+        return Err(DRIFT.into());
+    }
+    let info = package::inspect(ClaudeCode, &package, &identity.id)?;
+    if info.version != identity.version || info.revision != identity.revision {
+        return Err(DRIFT.into());
+    }
+    Ok(())
 }
 
 impl Plan {
@@ -144,29 +247,13 @@ impl Plan {
         )
     }
 
-    fn index(&self) -> String {
-        json!({"name":self.source,"owner":{"name":"Plugin Agent"},
-            "plugins":[{"name":self.id,"source":format!("./{}",self.id),"description":"Local plugin managed by Plugin Agent"}]}).to_string()
-    }
-
     fn validate_copy(&self, root: &Path) -> Result<(), String> {
-        let index = checked(&root.join(".claude-plugin/marketplace.json"))?;
-        let package = checked(&root.join(&self.id))?;
-        if !index.is_file()
-            || index.metadata().map_err(|_| STATE)?.len() != self.index().len() as u64
-            || fs::read_to_string(index).map_err(|_| STATE)? != self.index()
-            || package::inspect(ClaudeCode, &package, &self.id)?.revision
-                != self.identity()?.revision
-        {
-            return Err(DRIFT.into());
-        }
-        Ok(())
+        validate_staged(root, &self.identity()?)
     }
 
     pub(super) fn verify_marketplace(&self, markets: &[Value]) -> Result<(), String> {
         let root = self.destination()?;
-        if package::registered(ClaudeCode, markets, &self.source, &self.id)? != root.join(&self.id)
-        {
+        if !registered_here(markets, &self.source, &root)? {
             return Err(DRIFT.into());
         }
         self.validate_copy(&root)
@@ -234,9 +321,12 @@ impl Plan {
         self.action = Action::RegisterMarketplace;
         self.status = Status::MarketplaceApprovalRequired;
         let root = self.destination()?;
-        if !markets.iter().any(|m| m["name"] == name) {
+        if !registered_here(markets, &name, &root)? {
             return Err("managed local marketplace is not registered".into());
         }
+        // A refresh must not replace a different copy and then certify it as ours.
+        let prior = verified_setup(&self.profile, &self.id, &name)?;
+        validate_staged(&root, &prior)?;
         self.permissions.insert(
             0,
             format!(
@@ -266,7 +356,11 @@ impl Plan {
             fs::create_dir(&next).map_err(|_| STATE)?;
             let meta = next.join(".claude-plugin");
             fs::create_dir(&meta).map_err(|_| STATE)?;
-            fs::write(meta.join("marketplace.json"), self.index()).map_err(|_| STATE)?;
+            fs::write(
+                meta.join("marketplace.json"),
+                marketplace_index(&self.source, &self.id),
+            )
+            .map_err(|_| STATE)?;
             copy(&self.identity()?.package, &next.join(&self.id))?;
             self.validate_copy(&next)?;
             if existing {
