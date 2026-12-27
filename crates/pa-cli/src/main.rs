@@ -235,7 +235,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     let json = cli.json;
     match cli.command {
-        Commands::Track { action } => commands::track::run(action).map_err(|e| e.to_string()),
+        Commands::Track { action } => commands::track::run(action, json).map_err(|e| e.to_string()),
         Commands::Author(command) => {
             commands::author::run(command, json).map_err(|err| err.to_string())
         }

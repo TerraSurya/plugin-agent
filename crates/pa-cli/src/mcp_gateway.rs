@@ -285,7 +285,21 @@ pub(crate) fn serve<R: BufRead, W: Write>(
             continue;
         };
 
-        match dispatch(method, obj.get("params")) {
+        let params = obj.get("params");
+        if let Some(p) = params
+            && !p.is_object()
+            && !p.is_array()
+        {
+            send_error(
+                &mut writer,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "invalid params: must be an object or array".to_string(),
+            )?;
+            continue;
+        }
+
+        match dispatch(method, params) {
             Ok(result) => send_result(&mut writer, req_id, result)?,
             Err((code, message)) => send_error(&mut writer, req_id, code, message)?,
         }
@@ -1237,6 +1251,31 @@ mod tests {
         assert_eq!(listed, vec!["references/guide.md"]);
         assert!(resolve_safe_resource_path(&skill_dir, r"\etc\passwd").is_err());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_non_structured_jsonrpc_params_scalars() {
+        let root = make_temp_dir("scalar-params");
+        let state = GatewayState::from_roots(std::slice::from_ref(&root)).unwrap();
+        let input = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":"bad"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping","params":42}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":true}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"ping","params":null}"#,
+        ]
+        .join("\n");
+        let mut output = Vec::new();
+        run_stdio_loop(&state, input.as_bytes(), &mut output).unwrap();
+        let frames: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(frames.len(), 4);
+        for f in frames {
+            assert_eq!(f["error"]["code"], ERR_INVALID_PARAMS);
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

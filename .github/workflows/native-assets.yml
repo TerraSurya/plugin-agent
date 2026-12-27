@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: TerraSurya/plugin-agent
-          ref: 7e167211ac8e151ac892d562e3dacb4f94964280 # core after native extraction
+          ref: e233d4475e8e2a3b22f160693606051975f21180 # verified main after v0.7.1 fixes
           path: core
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

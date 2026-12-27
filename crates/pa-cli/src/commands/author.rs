@@ -224,11 +224,10 @@ pub(super) fn publish(
     let path = builder::build(root, plugin, target, output, replace)?;
     let mut data = json!({"ok":true,"plugin":plugin,"target":target,"path":path});
     if target == "codex-local" {
-        data["marketplace"] = json!(
-            path.parent()
-                .unwrap()
-                .join(".agents/plugins/marketplace.json")
-        );
+        let parent = path
+            .parent()
+            .ok_or("built package path has no parent directory")?;
+        data["marketplace"] = json!(parent.join(".agents/plugins/marketplace.json"));
     }
     Ok(data)
 }
@@ -336,4 +335,57 @@ pub fn run(command: AuthorCommand, json_mode: bool) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_rejects_standalone_with_output_dir_and_partial_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let both = Create {
+            plugin: "demo".into(),
+            targets: vec!["cursor".into()],
+            output_dir: Some(PathBuf::from("out")),
+            standalone: true,
+            app_name: None,
+            display_name: None,
+            license: None,
+            lang: None,
+            cli_lang: None,
+            hook_lang: None,
+            mcp_lang: None,
+            risk_tier: None,
+            upstream_provider: None,
+            upstream_url: None,
+            upstream_ref: None,
+            upstream_mode: None,
+            upstream_runner: None,
+            upstreams: vec![],
+        };
+        assert!(both.execute(dir.path()).is_err());
+
+        let partial_up = Create {
+            plugin: "demo".into(),
+            targets: vec!["cursor".into()],
+            output_dir: None,
+            standalone: false,
+            app_name: None,
+            display_name: None,
+            license: None,
+            lang: None,
+            cli_lang: None,
+            hook_lang: None,
+            mcp_lang: None,
+            risk_tier: None,
+            upstream_provider: Some("npm".into()),
+            upstream_url: None,
+            upstream_ref: None,
+            upstream_mode: None,
+            upstream_runner: None,
+            upstreams: vec![],
+        };
+        assert!(partial_up.execute(dir.path()).is_err());
+    }
 }

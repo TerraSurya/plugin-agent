@@ -109,7 +109,11 @@ pub fn preview(
             }
         }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(if summary.over_budget {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 pub fn retrieve(

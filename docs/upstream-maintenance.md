@@ -32,11 +32,11 @@ Record the following details.
 ## Prepare an update PR
 
 1. Read the changelog and advisories. Confirm the project and publisher, then review changes to tools, permissions, credentials and filesystem access. For skills, inspect `SKILL.md`, its references and any bundled scripts.
-2. Update the plugin source in `plugins/<id>/` or the native directory for a legacy plugin. Keep target-specific changes in `variants/`. Separate source imports from local patches so reviewers can trace each change. Rebuild the packages from source.
+2. Update the plugin source in `plugins/<id>/` (core) or [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog) (application plugins). Keep target-specific changes in `variants/`. Separate source imports from local patches so reviewers can trace each change. Rebuild the packages from source.
 3. Run the commands below from the repository root and any component-specific suites listed in the workflow. For MCP servers, test startup and `tools/list` with test data and no production credentials. For CLIs, test the commands the skill uses. Run smoke tests on affected targets and environments, including login or simulator checks when needed.
 
    ```bash
-   python3 tools/plugin_builder.py catalog --verify
+   pa catalog --verify
    python3 -m unittest discover -s tests -v
    ```
 

@@ -28,6 +28,11 @@ GitHub is the authoritative record for architecture decisions across platforms a
 - [Discussion #36 — Rust Cockpit, ECC upstream adapter, multi-folder skill injector and token efficiency research](https://github.com/TerraSurya/plugin-agent/discussions/36)
 - [Discussion #37 — Package management and synchronization for third-party components](https://github.com/TerraSurya/plugin-agent/discussions/37)
 - [Discussion #47 — `pa-cockpit` v0.1.0 UI and UX design and FigCraft artifacts](https://github.com/TerraSurya/plugin-agent/discussions/47)
+- [Discussion #58 — Remote Workspace support in Create Project](https://github.com/TerraSurya/plugin-agent/discussions/58)
+- [Discussion #71 — Handling Pre-Existing Project Components across primary and member folders](https://github.com/TerraSurya/plugin-agent/discussions/71)
+- [Discussion #91 — Unified Agent Plugin Architecture](https://github.com/TerraSurya/plugin-agent/discussions/91)
+- [Discussion #139 — Workflow & Release Gate decisions](https://github.com/TerraSurya/plugin-agent/discussions/139)
+- [Discussion #187 — Global Plugin Management](https://github.com/TerraSurya/plugin-agent/discussions/187)
 
 ## Historical / Planning Notes
 

@@ -11,7 +11,7 @@ Public repository: `TerraSurya/plugin-agent` (default branch `main`, active `Pro
 - `plugins/` & `dist/plugins/` — Core authoring source and generated packages. Application sources live in [plugin-agent-catalog](https://github.com/TerraSurya/plugin-agent-catalog). Keep core checks independent with `tests/fixtures/catalog/`. New packages use display title `PA - App Name - Plugin Name` (preserve existing IDs and MCP server keys on renames).
 - `platforms/` — Native builders and workspace configuration. [Zotero Cite](https://github.com/TerraSurya/zotero-cite) and [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform) own their native implementations.
 - `docs/` — Active docs indexed in [docs/README.md](./docs/README.md) (including `docs/design/plugin-agent.figcraft`), releases, and upstream maintenance guides.
-- `tests/` & `tools/` — Python builder tests and `plugin_builder.py`.
+- `tests/` & `tools/` — Python tests and repository scripts (`check-workspace.sh`, `check-core-packages.py`, `check-release-ref.sh`, `package-release.sh`, `verify-linux-release.sh`, `linux-notices.py`, `install_antigravity.py`, `verify-catalog-migration.py`, and deprecated `plugin_builder.py`).
 - `.agents/` — Workspace-scoped customizations (`rules/meta-builder.md`, `plugins/meta-builder/`, `skills/plugin-agent-workflow/`). Do not create global symlinks.
 - `.github/` — CI and preview workflows (`ci.yml`, `release-preview.yml`, `release.yml`), YAML issue forms, and `PULL_REQUEST_TEMPLATE.md`.
 

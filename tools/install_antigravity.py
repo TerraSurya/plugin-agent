@@ -30,11 +30,19 @@ def installed_plugins() -> dict:
     return {entry["name"]: entry for entry in json.loads(_strip_jsonc(result))}
 
 
+def _read_jsonc_safe(path: Path) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected regular non-symlink JSON file: {path}")
+    return json.loads(_strip_jsonc(path.read_text(encoding="utf-8")))
+
+
 def list_plugins(installed: dict) -> None:
     entries = []
     for entry in installed.values():
         manifest = Path(entry["path"]) / "plugin.json"
-        display_name = read_json(manifest).get("displayName") if manifest.is_file() else None
+        if manifest.is_symlink():
+            raise ValueError(f"Refusing to read symlinked manifest: {manifest}")
+        display_name = _read_jsonc_safe(manifest).get("displayName") if manifest.is_file() else None
         entries.append({**entry, "displayName": display_name})
     print(json.dumps(entries, indent=2, ensure_ascii=False))
 
@@ -87,7 +95,7 @@ def install_package(source_id: str, plugin_id: str, installed: dict, *,
         current = installed_plugins().get(plugin_id)
         if current is None:
             raise ValueError(f"Antigravity did not list {plugin_id} after installing")
-        installed_manifest = read_json(Path(current["path"]) / "plugin.json")
+        installed_manifest = _read_jsonc_safe(Path(current["path"]) / "plugin.json")
         if installed_manifest != manifest:
             raise ValueError(f"Installed manifest for {plugin_id} differs from the generated package")
         if (
