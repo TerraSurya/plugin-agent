@@ -76,6 +76,8 @@ git push origin "refs/tags/$tag"
 
 ## Release Scope & Rust Binaries
 
+The [v0.7.1 release notes](releases/v0.7.1.md) explain how to recover interrupted plugin updates and describe the workspace safety and Cockpit fixes.
+
 The [v0.7.0 release notes](releases/v0.7.0.md) cover Linux user registrations, scope selection and recovery.
 
 The [v0.6.0 release notes](releases/v0.6.0.md) cover the split distribution and upgrade from the combined marketplace. Include the notes for the matching version when reviewing a generated draft.
