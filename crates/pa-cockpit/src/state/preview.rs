@@ -1,7 +1,6 @@
 //! Dependency graph resolution, token budget estimation, and MCP Gateway savings preview.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 use pa_adapters::{
     GatewaySavingsPreview, MCP_GATEWAY_FIXED_OVERHEAD_TOKENS, estimate_gateway_savings,
@@ -177,7 +176,11 @@ impl Cockpit {
                     }
                 },
                 ComponentKind::Rule => {
-                    let content = fs::read_to_string(&full_path).unwrap_or_default();
+                    let content = pa_core::read_regular_file_utf8_bounded(
+                        &full_path,
+                        pa_core::fs_guard::MAX_SKILL_BYTES,
+                    )
+                    .unwrap_or_default();
                     if let Ok(doc) = parse_skill_markdown(&content)
                         && !doc.paths.is_empty()
                     {
@@ -189,7 +192,11 @@ impl Cockpit {
                     t
                 }
                 _ => {
-                    let content = fs::read_to_string(&full_path).unwrap_or_default();
+                    let content = pa_core::read_regular_file_utf8_bounded(
+                        &full_path,
+                        pa_core::fs_guard::MAX_SKILL_BYTES,
+                    )
+                    .unwrap_or_default();
                     let t =
                         estimate_text_tokens(&content).max(estimate_text_tokens(&comp.description));
                     extra_tier2_tokens += t;

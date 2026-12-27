@@ -122,6 +122,30 @@ pub(crate) fn safe(path: &Path) -> Result<PathBuf> {
     }
     Ok(path)
 }
+/// Confine `candidate` strictly beneath `root`, rejecting NUL bytes, `..`,
+/// symlinks, and out-of-workspace absolute paths.
+pub fn safe_in_root(root: &Path, candidate: &Path) -> Result<PathBuf> {
+    if candidate.as_os_str().to_string_lossy().contains('\0') {
+        return Err("path contains NUL byte".into());
+    }
+    if candidate
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(format!("path escapes workspace root: {}", candidate.display()).into());
+    }
+    let root = safe(root)?;
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let resolved = safe(&joined)?;
+    if !resolved.starts_with(&root) {
+        return Err(format!("path escapes workspace root: {}", candidate.display()).into());
+    }
+    Ok(resolved)
+}
 pub(crate) struct Lock(PathBuf);
 impl Lock {
     pub(crate) fn acquire(dir: &Path) -> Result<Self> {
@@ -147,4 +171,50 @@ pub fn descriptor(root: &Path, reference: &str) -> Result<PathBuf> {
         p.push("plugin-source.json");
     }
     safe(&p)
+}
+/// Resolve a plugin descriptor strictly within `root`.
+pub fn descriptor_in_root(root: &Path, reference: &str) -> Result<PathBuf> {
+    if reference.is_empty() || reference.starts_with('-') {
+        return Err("invalid source reference".into());
+    }
+    let root = safe(root)?;
+    safe_in_root(&root, Path::new(reference))?;
+    let desc = descriptor(&root, reference)?;
+    if !desc.starts_with(&root) {
+        return Err(format!("source reference escapes workspace root: {reference}").into());
+    }
+    Ok(desc)
+}
+
+#[cfg(test)]
+mod confinement_tests {
+    use super::*;
+
+    #[test]
+    fn safe_in_root_and_descriptor_in_root_confine_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let ws = dir.path().canonicalize().unwrap();
+        let ext = other.path().canonicalize().unwrap();
+        fs::create_dir_all(ws.join("plugins/demo")).unwrap();
+        fs::write(ws.join("plugins/demo/plugin-source.json"), "{}\n").unwrap();
+
+        assert!(safe_in_root(&ws, Path::new("plugins/demo")).is_ok());
+        assert!(safe_in_root(&ws, &ws.join("plugins/demo")).is_ok());
+        assert!(safe_in_root(&ws, Path::new(".")).is_ok());
+        assert!(safe_in_root(&ws, Path::new("../escape")).is_err());
+        assert!(safe_in_root(&ws, &ext).is_err());
+
+        assert!(descriptor_in_root(&ws, "demo").is_ok());
+        assert!(descriptor_in_root(&ws, "plugins/demo").is_ok());
+        assert!(descriptor_in_root(&ws, "../escape").is_err());
+        assert!(descriptor_in_root(&ws, ext.to_str().unwrap()).is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&ext, ws.join("escape-link")).unwrap();
+            assert!(safe_in_root(&ws, Path::new("escape-link")).is_err());
+            assert!(descriptor_in_root(&ws, "escape-link").is_err());
+        }
+    }
 }

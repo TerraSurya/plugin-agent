@@ -182,6 +182,27 @@ class ClaudeCodeBuilderTests(unittest.TestCase):
             self.assertIn("timed out", cli_res["stderr"])
             self.assertEqual(mock_run.call_args.kwargs.get("timeout"), vp.CLI_VALIDATE_TIMEOUT_SECONDS)
 
+    def test_scaffolder_rejects_template_traversal_and_symlinks(self) -> None:
+        import mcp_server
+
+        tools = {t["name"]: t for t in mcp_server.TOOLS}
+        self.assertTrue(tools["scaffold_plugin"]["annotations"]["destructiveHint"])
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            link = Path(tmp) / "link"
+            link.symlink_to(outside)
+            with self.assertRaises(ValueError):
+                scaffold_plugin("../scripts", "bad-template", Path(tmp) / "dest")
+            with self.assertRaises(ValueError):
+                scaffold_plugin("standard-plugin", "bad-link", link)
+            dest = Path(tmp) / "nested"
+            dest.mkdir()
+            (dest / "README.md").symlink_to(outside / "pwn.md")
+            with self.assertRaises(ValueError):
+                scaffold_plugin("standard-plugin", "bad-file-link", dest, force=True)
+            self.assertFalse((outside / "pwn.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

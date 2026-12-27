@@ -7,8 +7,43 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
+
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_REVIEW_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
+
+fn run_review_command(cmd: &mut Command, program: &str, timeout: Duration) -> Result<bool> {
+    let out = tempfile::tempfile()?;
+    let err = tempfile::tempfile()?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(err.try_clone()?)
+        .spawn()
+        .map_err(|e| format!("{program} unavailable: {e}"))?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if out.metadata()?.len() > MAX_REVIEW_OUTPUT_BYTES
+            || err.metadata()?.len() > MAX_REVIEW_OUTPUT_BYTES
+        {
+            let _ = child.kill();
+            child.wait()?;
+            return Err(format!("{program} exceeded output size limit").into());
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            child.wait()?;
+            return Err(format!("{program} exceeded {}s timeout", timeout.as_secs()).into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    Ok(status.success())
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -164,26 +199,24 @@ pub(crate) fn review(source: &Path, manifest: &Value) -> Result<BTreeSet<String>
         }
         if matches!(name, "java" | "sh") {
             copy("protocol.jq")?;
-            if !Command::new("jq")
+            let mut jq_cmd = Command::new("jq");
+            jq_cmd
                 .current_dir(scratch.path())
-                .args(["--arg", "mode", "mcp", "-f", "protocol.jq"])
-                .output()?
-                .status
-                .success()
-            {
+                .args(["--arg", "mode", "mcp", "-f", "protocol.jq"]);
+            if !run_review_command(&mut jq_cmd, "jq", REVIEW_TIMEOUT)? {
                 return Err("invalid protocol.jq".into());
             }
         }
-        let output = Command::new(&p.test[0])
+        let mut test_cmd = Command::new(&p.test[0]);
+        test_cmd
             .args(&p.test[1..])
             .current_dir(scratch.path())
+            .env("CGO_ENABLED", "0")
             .env("GOWORK", "off")
             .env("GO111MODULE", "off")
             .env("GOTOOLCHAIN", "local")
-            .env_remove("CARGO_TARGET_DIR")
-            .output()
-            .map_err(|e| format!("{} unavailable: {e}", p.test[0]))?;
-        if !output.status.success() {
+            .env_remove("CARGO_TARGET_DIR");
+        if !run_review_command(&mut test_cmd, &p.test[0], REVIEW_TIMEOUT)? {
             return Err(format!("{name} check failed ({})", p.test.join(" ")).into());
         }
     }
@@ -193,4 +226,19 @@ pub(crate) fn review(source: &Path, manifest: &Value) -> Result<BTreeSet<String>
         return Err(format!("no reviewable starter for {lang}").into());
     }
     Ok(checked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn run_review_command_enforces_timeout() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("5");
+        let err = run_review_command(&mut cmd, "sleep", Duration::from_millis(100))
+            .expect_err("expected timeout");
+        assert!(err.to_string().contains("timeout"), "unexpected: {err}");
+    }
 }

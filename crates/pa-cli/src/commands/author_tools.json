@@ -430,7 +430,7 @@
   },
   {
     "name": "check",
-    "description": "Validate one canonical plugin for the selected target.",
+    "description": "Validate one canonical plugin for the selected target. Native validators run only when --trusted-native is enabled in a trusted checkout.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -449,7 +449,8 @@
       ]
     },
     "annotations": {
-      "readOnlyHint": true,
+      "readOnlyHint": false,
+      "destructiveHint": false,
       "idempotentHint": true
     }
   }

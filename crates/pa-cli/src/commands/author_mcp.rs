@@ -39,49 +39,74 @@ fn call(root: &Path, trusted: bool, name: &str, a: &Value) -> Result<Value> {
         return Err("native execution requires --trusted-native and a trusted workspace".into());
     }
     match name {
-        "init" => serde_json::from_value::<Create>(a.clone())?.execute(root),
+        "init" => {
+            let create: Create = serde_json::from_value(a.clone())?;
+            if let Some(dir) = a.get("output_dir").and_then(Value::as_str) {
+                builder::safe_in_root(root, Path::new(dir))?;
+            }
+            create.execute(root)
+        }
         "catalog" => builder::catalog(root),
         "get_architecture_guide" => Ok(
             json!({"guide":include_str!("../../../../plugins/plugin-agent/skills/add-platform-spec/references/builders.md")}),
         ),
-        "add_target" => builder::add_target(
-            root,
-            plugin,
-            target,
-            &serde_json::from_value::<Vec<String>>(
-                a.get("capabilities").cloned().unwrap_or(json!([])),
-            )?,
-            a["variant"].as_str(),
-        ),
+        "add_target" => {
+            builder::descriptor_in_root(root, plugin)?;
+            builder::add_target(
+                root,
+                plugin,
+                target,
+                &serde_json::from_value::<Vec<String>>(
+                    a.get("capabilities").cloned().unwrap_or(json!([])),
+                )?,
+                a["variant"].as_str(),
+            )
+        }
         "validate_contract" => {
             let all = a["all"] == true;
             if all == a.get("target").is_some() {
                 return Err("provide exactly one target or all=true".into());
             }
+            if let Some(t) = a["target"].as_str() {
+                builder::descriptor_in_root(root, t)?;
+            }
             builder::validate_contract(root, a["target"].as_str())
         }
-        "build" => publish(
-            root,
-            plugin,
-            target,
-            Path::new(a["output_root"].as_str().unwrap_or("dist/plugins")),
-            a["replace"] == true,
-        ),
+        "build" => {
+            builder::descriptor_in_root(root, plugin)?;
+            let out_dir = builder::safe_in_root(
+                root,
+                Path::new(a["output_root"].as_str().unwrap_or("dist/plugins")),
+            )?;
+            publish(root, plugin, target, &out_dir, a["replace"] == true)
+        }
         "check" => {
+            builder::descriptor_in_root(root, plugin)?;
             builder::check_with_policy(root, plugin, target, trusted, a["strict"] == true, timeout)
         }
-        "sniff_plugin" => Ok(serde_json::to_value(pa_adapters::sniff_plugin_dir(
-            &root.join(string("path")),
-        )?)?),
+        "sniff_plugin" => {
+            let path = builder::safe_in_root(root, Path::new(string("path")))?;
+            Ok(serde_json::to_value(pa_adapters::sniff_plugin_dir(&path)?)?)
+        }
         "doctor" => Ok(serde_json::to_value(pa_adapters::run_plugin_doctor(
-            &builder::descriptor(root, target)?,
+            &builder::descriptor_in_root(root, target)?,
             a["check_updates"] == true,
         )?)?),
-        "inspect_upstream" => Ok(serde_json::to_value(pa_adapters::inspect_upstream_spec(
-            super::inspect::parse_provider_kind(string("provider"))?,
-            target,
-            a["runner"].as_str(),
-        )?)?),
+        "inspect_upstream" => {
+            let provider = super::inspect::parse_provider_kind(string("provider"))?;
+            let confined;
+            let effective_target = if provider == pa_core::ProviderKind::Local {
+                confined = builder::safe_in_root(root, Path::new(target))?;
+                confined.to_str().ok_or("non-UTF8 path")?
+            } else {
+                target
+            };
+            Ok(serde_json::to_value(pa_adapters::inspect_upstream_spec(
+                provider,
+                effective_target,
+                a["runner"].as_str(),
+            )?)?)
+        }
         "list_platform_builders" => audit::list(root),
         "audit_platform_builder" => audit::audit(
             root,
@@ -139,4 +164,61 @@ pub(super) fn serve(root: &Path, trusted: bool) -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_author_confines_all_path_tools_and_aligns_check_annotation() {
+        let ws = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = ws.path().canonicalize().unwrap();
+        let ext = outside.path().canonicalize().unwrap();
+        let ext_s = ext.to_str().unwrap();
+
+        let check_tool = tools().into_iter().find(|t| t["name"] == "check").unwrap();
+        assert_eq!(check_tool["annotations"]["readOnlyHint"], false);
+        assert_eq!(check_tool["annotations"]["destructiveHint"], false);
+
+        for (name, args) in [
+            (
+                "init",
+                json!({"plugin":"demo","targets":["cursor"],"output_dir":ext_s}),
+            ),
+            (
+                "init",
+                json!({"plugin":"demo","targets":["cursor"],"output_dir":"../escape"}),
+            ),
+            (
+                "build",
+                json!({"plugin":"demo","target":"cursor","output_root":ext_s}),
+            ),
+            ("build", json!({"plugin":ext_s,"target":"cursor"})),
+            ("add_target", json!({"plugin":ext_s,"target":"cursor"})),
+            ("validate_contract", json!({"target":ext_s})),
+            ("check", json!({"plugin":ext_s,"target":"cursor"})),
+            ("sniff_plugin", json!({"path":ext_s})),
+            ("sniff_plugin", json!({"path":"../escape"})),
+            ("doctor", json!({"target":ext_s})),
+            (
+                "inspect_upstream",
+                json!({"provider":"local","target":ext_s}),
+            ),
+            (
+                "inspect_upstream",
+                json!({"provider":"local","target":"../escape"}),
+            ),
+        ] {
+            let err =
+                call(&root, false, name, &args).expect_err(&format!("{name} should reject {args}"));
+            assert!(
+                err.to_string().contains("escapes workspace root")
+                    || err.to_string().contains("parent traversal")
+                    || err.to_string().contains("symbolic link"),
+                "{name} unexpected error for {args}: {err}"
+            );
+        }
+    }
 }

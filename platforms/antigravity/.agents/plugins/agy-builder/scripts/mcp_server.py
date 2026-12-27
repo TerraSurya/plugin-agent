@@ -66,7 +66,7 @@ TOOLS: list[dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
-        "annotations": {"destructiveHint": False},
+        "annotations": {"destructiveHint": True},
     },
     {
         "name": "validate_plugin",

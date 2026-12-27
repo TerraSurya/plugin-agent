@@ -7,6 +7,7 @@ use std::{
 };
 
 fn run(root: &Path, cmd: &mut Command, timeout: Duration) -> Result<Value> {
+    const MAX_STREAM_BYTES: u64 = 16 * 1024 * 1024;
     // Files avoid pipe backpressure when the validator runs a verbose test suite.
     let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
@@ -20,6 +21,11 @@ fn run(root: &Path, cmd: &mut Command, timeout: Duration) -> Result<Value> {
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        if out.metadata()?.len() > MAX_STREAM_BYTES || err.metadata()?.len() > MAX_STREAM_BYTES {
+            let _ = child.kill();
+            child.wait()?;
+            return Err("native check exceeded output size limit".into());
         }
         if start.elapsed() >= timeout {
             let _ = child.kill();
@@ -231,6 +237,9 @@ pub fn scaffold(
     display: &str,
     output: Option<&Path>,
 ) -> Result<Value> {
+    if display.starts_with('-') || display.chars().any(char::is_control) {
+        return Err("invalid display name".into());
+    }
     let script = safe(&script(root, id)?.with_file_name("scaffold_plugin.py"))?;
     let mut cmd = Command::new("python3");
     cmd.arg("-B").arg(script).args([
@@ -251,5 +260,17 @@ pub fn scaffold(
         Ok(result["report"].clone())
     } else {
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaffold_rejects_flag_like_or_control_display_name() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(scaffold(dir.path(), "codex-local", "demo", "t", "--force", None).is_err());
+        assert!(scaffold(dir.path(), "codex-local", "demo", "t", "ok\nline", None).is_err());
     }
 }

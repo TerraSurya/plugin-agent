@@ -22,7 +22,8 @@ pub mod tokens;
 
 pub use error::{CoreError, CoreResult};
 pub use fs_guard::{
-    atomic_write_bytes, normalize_lexical, validate_relative_path, walk_files_no_symlinks,
+    atomic_write_bytes, normalize_lexical, read_regular_bytes_bounded,
+    read_regular_file_utf8_bounded, validate_relative_path, walk_files_no_symlinks,
 };
 pub use graph::{GraphPreview, SkillGraph};
 pub use injector::{
