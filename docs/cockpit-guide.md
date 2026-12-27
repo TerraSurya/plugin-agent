@@ -84,9 +84,11 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
 | Badge | Meaning |
 | --- | --- |
 | **`Staged`** | Selected in `pa-cockpit`, pending `Apply Sync` (not yet written or matching disk). |
-| **`Synced`** | Written to disk and matching the project's lockfile or local overlay hash. |
-| **`Conflict`** | The emitted file or owned config key on disk was modified locally and diverges from the recorded hash. `pa-cockpit` keeps your local edits safe until resolved. |
+| **`Synced`** | Every required file and configuration key matches its ownership record in the primary folder and every external target. Gateway skills also require their source root on each target. |
+| **`Conflict`** | A local edit differs from the recorded hash on at least one target. A conflict takes precedence over pending writes, even when only a reference or script changed. `pa-cockpit` keeps your local edits safe until resolved. |
 | **`Unsupported`** | The component kind is not supported by the active project's selected target platform (blocked from staging and dry-run). |
+
+After an external edit, open **Diff & Sync** and run **Preview Dry-Run** to refresh the badges. A new external folder or a missing output keeps the component **Staged**. A missing team lock or local overlay record also prevents **All synced**. Check the target heading and path before resolving a conflict.
 
 ---
 

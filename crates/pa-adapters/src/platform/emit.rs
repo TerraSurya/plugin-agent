@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pa_core::{ComponentKind, walk_files_no_symlinks};
 
@@ -23,6 +23,31 @@ pub fn collect_component_emitted_files(
     src_component_file: &Path,
     include_scripts: bool,
 ) -> AdapterResult<Vec<(String, Vec<u8>)>> {
+    component_emission_paths(
+        adapter,
+        kind,
+        component_id,
+        src_component_file,
+        include_scripts,
+    )?
+    .into_iter()
+    .map(|(destination, path)| {
+        fs::read(&path)
+            .map(|bytes| (destination, bytes))
+            .map_err(|source| AdapterError::Io { path, source })
+    })
+    .collect()
+}
+
+/// Enumerates the same destinations and source paths used for injection, so
+/// status checks can discover missing outputs without loading their contents.
+pub fn component_emission_paths(
+    adapter: &dyn PlatformAdapter,
+    kind: ComponentKind,
+    component_id: &str,
+    src_component_file: &Path,
+    include_scripts: bool,
+) -> AdapterResult<Vec<(String, PathBuf)>> {
     if let Some(reason) = adapter.unsupported_reason(kind) {
         return Err(AdapterError::Unavailable {
             id: component_id.to_string(),
@@ -61,12 +86,10 @@ pub fn collect_component_emitted_files(
         });
     }
 
-    let primary_bytes = fs::read(src_component_file).map_err(|source| AdapterError::Io {
-        path: src_component_file.to_path_buf(),
-        source,
-    })?;
-
-    let mut emitted = vec![(to_posix_path(&rel_primary), primary_bytes)];
+    let mut emitted = vec![(
+        to_posix_path(&rel_primary),
+        src_component_file.to_path_buf(),
+    )];
 
     if kind == ComponentKind::Skill
         && let (Some(skill_dir), Some(dest_skill_dir)) =
@@ -88,7 +111,7 @@ fn collect_skill_subdir(
     skill_dir: &Path,
     dest_skill_dir: &Path,
     subdir_name: &str,
-    out: &mut Vec<(String, Vec<u8>)>,
+    out: &mut Vec<(String, PathBuf)>,
 ) -> AdapterResult<()> {
     let sub_root = skill_dir.join(subdir_name);
     let files = walk_files_no_symlinks(&sub_root).map_err(|err| AdapterError::Unavailable {
@@ -107,11 +130,7 @@ fn collect_skill_subdir(
         if skip {
             continue;
         }
-        let bytes = fs::read(&path).map_err(|source| AdapterError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        out.push((to_posix_path(&dest_skill_dir.join(rel_from_skill)), bytes));
+        out.push((to_posix_path(&dest_skill_dir.join(rel_from_skill)), path));
     }
     Ok(())
 }

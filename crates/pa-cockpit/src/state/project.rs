@@ -15,10 +15,10 @@ use pa_core::{
 use crate::config::{self, PersistedProject};
 
 use super::Cockpit;
-use super::sync::check_owned_config_keys_drift;
+
 use super::types::{
     DEFAULT_CONTEXT_LIMIT, InspectedTarget, InventoryOriginFilter, InventoryPlatformFilter,
-    MainView, OverlayModal, SyncStateCache,
+    MainView, OverlayModal, SyncStateCache, TargetDiskState,
 };
 
 /// Returns a concise folder attribution label for a scanned project entry.
@@ -184,161 +184,125 @@ impl ProjectEntry {
         self.cached_lockfile = load_lockfile(&primary_path).ok();
         self.cached_disk_conflicts.clear();
         self.sync_state_cache.disk_conflicts.clear();
-        self.sync_state_cache.present_disk_paths.clear();
-        self.sync_state_cache.synced_gateway_roots.clear();
-        let mut missing_paths = BTreeSet::new();
-
-        if let Some((rel, format)) = adapter_for(self.target_platform)
-            .config_target_for(&primary_path, ComponentKind::McpServer)
-        {
-            let full = primary_path.join(&rel);
-            if let Ok(raw) =
-                pa_core::read_regular_file_utf8_bounded(&full, pa_core::fs_guard::MAX_SKILL_BYTES)
-            {
-                self.sync_state_cache.synced_gateway_roots =
-                    pa_adapters::extract_mcp_gateway_roots(&raw, format);
-            }
-        }
-
-        match self.injection_mode {
-            InjectionMode::TeamCommitted => {
-                for (root, is_primary) in &roots {
-                    let lockfile = if *is_primary {
-                        self.cached_lockfile.as_ref().cloned()
+        self.sync_state_cache.targets.clear();
+        for (root, primary) in roots {
+            let mut target = TargetDiskState::default();
+            let mut files = BTreeMap::new();
+            let mut configs: BTreeMap<String, Vec<OwnedKeyEntry>> = BTreeMap::new();
+            match self.injection_mode {
+                InjectionMode::TeamCommitted => {
+                    let external = if primary {
+                        None
                     } else {
-                        load_lockfile(root).ok()
+                        load_lockfile(&root).ok()
                     };
-                    let Some(lockfile) = lockfile else {
-                        continue;
+                    let lock = if primary {
+                        self.cached_lockfile.as_ref()
+                    } else {
+                        external.as_ref()
                     };
-                    for entry in lockfile.entries.values() {
-                        for (rel_path, expected_hash) in &entry.emitted_files {
-                            let full = root.join(rel_path);
-                            if full.exists() {
-                                if *is_primary {
-                                    self.sync_state_cache
-                                        .present_disk_paths
-                                        .insert(rel_path.clone());
-                                }
-                                if let Ok(bytes) = pa_core::read_regular_bytes_bounded(
-                                    &full,
-                                    pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
-                                ) && sha256_hex(&bytes) != *expected_hash
-                                {
-                                    self.sync_state_cache
-                                        .disk_conflicts
-                                        .insert((root.clone(), rel_path.clone()));
-                                    if *is_primary {
-                                        self.cached_disk_conflicts.insert(rel_path.clone());
-                                    }
-                                }
-                            } else {
-                                missing_paths.insert(rel_path.clone());
-                            }
+                    for entry in lock.into_iter().flat_map(|l| l.entries.values()) {
+                        let owner = Some((entry.source_id.clone(), entry.component_id.clone()));
+                        for (rel, hash) in &entry.emitted_files {
+                            target.owners.insert(rel.clone(), owner.clone());
+                            files.insert(rel.clone(), hash.clone());
                         }
-                        for (rel_path, owned_keys) in &entry.owned_config_keys {
-                            if root.join(rel_path).exists() {
-                                if *is_primary {
-                                    self.sync_state_cache
-                                        .present_disk_paths
-                                        .insert(rel_path.clone());
-                                }
-                            } else {
-                                missing_paths.insert(rel_path.clone());
+                        for (rel, keys) in &entry.owned_config_keys {
+                            for key in keys {
+                                target
+                                    .owners
+                                    .insert(format!("{rel}#{}", key.key_path), owner.clone());
                             }
-                            let mut local_conflicts = BTreeSet::new();
-                            check_owned_config_keys_drift(
-                                root,
-                                rel_path,
-                                owned_keys,
-                                &mut local_conflicts,
-                            );
-                            for c in local_conflicts {
-                                self.sync_state_cache
-                                    .disk_conflicts
-                                    .insert((root.clone(), c.clone()));
-                                if *is_primary {
-                                    self.cached_disk_conflicts.insert(c);
-                                }
-                            }
+                            configs
+                                .entry(rel.clone())
+                                .or_default()
+                                .extend_from_slice(keys);
                         }
                     }
                 }
-            }
-            InjectionMode::LocalOverlay => {
-                for (root, is_primary) in &roots {
-                    let target_key = root.to_string_lossy().into_owned();
-                    let Some(hashes) = self.overlay_hashes.get(&target_key) else {
-                        continue;
-                    };
-                    let mut grouped_keys: BTreeMap<String, Vec<OwnedKeyEntry>> = BTreeMap::new();
-                    for (raw_key, expected_hash) in hashes {
-                        let decoded =
-                            decode_overlay_config_key(raw_key).or_else(|| raw_key.split_once('#'));
-                        if let Some((config_rel, key_path)) = decoded {
-                            if root.join(config_rel).exists() {
-                                if *is_primary {
-                                    self.sync_state_cache
-                                        .present_disk_paths
-                                        .insert(config_rel.to_string());
-                                }
-                            } else {
-                                missing_paths.insert(config_rel.to_string());
-                            }
-                            grouped_keys
-                                .entry(config_rel.to_string())
+                InjectionMode::LocalOverlay => {
+                    let hashes = self
+                        .overlay_hashes
+                        .get(root.to_string_lossy().as_ref())
+                        .or_else(|| {
+                            self.overlay_hashes
+                                .get(pa_core::normalize_lexical(&root).to_string_lossy().as_ref())
+                        });
+                    for (path, hash) in hashes.into_iter().flatten() {
+                        if let Some((rel, key)) = decode_overlay_config_key(path) {
+                            target.owners.insert(format!("{rel}#{key}"), None);
+                            configs
+                                .entry(rel.to_owned())
                                 .or_default()
                                 .push(OwnedKeyEntry {
-                                    key_path: key_path.to_string(),
-                                    value_hash: expected_hash.clone(),
+                                    key_path: key.to_owned(),
+                                    value_hash: hash.clone(),
                                 });
                         } else {
-                            let full = root.join(raw_key);
-                            if full.exists() {
-                                if *is_primary {
-                                    self.sync_state_cache
-                                        .present_disk_paths
-                                        .insert(raw_key.clone());
-                                }
-                                if let Ok(bytes) = pa_core::read_regular_bytes_bounded(
-                                    &full,
-                                    pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
-                                ) && sha256_hex(&bytes) != *expected_hash
-                                {
-                                    self.sync_state_cache
-                                        .disk_conflicts
-                                        .insert((root.clone(), raw_key.clone()));
-                                    if *is_primary {
-                                        self.cached_disk_conflicts.insert(raw_key.clone());
-                                    }
-                                }
-                            } else {
-                                missing_paths.insert(raw_key.clone());
-                            }
-                        }
-                    }
-                    for (config_rel, owned_keys) in grouped_keys {
-                        let mut local_conflicts = BTreeSet::new();
-                        check_owned_config_keys_drift(
-                            root,
-                            &config_rel,
-                            &owned_keys,
-                            &mut local_conflicts,
-                        );
-                        for c in local_conflicts {
-                            self.sync_state_cache
-                                .disk_conflicts
-                                .insert((root.clone(), c.clone()));
-                            if *is_primary {
-                                self.cached_disk_conflicts.insert(c);
-                            }
+                            target.owners.insert(path.clone(), None);
+                            files.insert(path.clone(), hash.clone());
                         }
                     }
                 }
             }
-        }
-        for missing in missing_paths {
-            self.sync_state_cache.present_disk_paths.remove(&missing);
+            let mut conflicts = BTreeSet::new();
+            for (rel, hash) in files {
+                let Ok(full) = pa_core::validate_relative_path(&root, &rel) else {
+                    conflicts.insert(rel);
+                    continue;
+                };
+                if matches!(full.try_exists(), Ok(false)) {
+                    continue;
+                }
+                match pa_core::read_regular_bytes_bounded(
+                    &full,
+                    pa_core::fs_guard::MAX_SKILL_BYTES.saturating_mul(4),
+                ) {
+                    Ok(bytes) if sha256_hex(&bytes) == hash => {
+                        target.verified.insert(rel);
+                    }
+                    _ => {
+                        conflicts.insert(rel);
+                    }
+                }
+            }
+            for (rel, keys) in configs {
+                let format = pa_core::infer_config_format(&rel);
+                // A dry removal plan compares each recorded hash without writing.
+                match pa_core::merge_config_file(&root, &rel, format, &keys, &[], true) {
+                    Ok(report) => {
+                        for change in report.changes {
+                            let path = format!("{rel}#{}", change.key_path);
+                            if change.action == pa_core::SyncActionKind::ConflictLocalModified {
+                                conflicts.insert(path);
+                            } else if change.current_disk_hash.is_some() {
+                                target.verified.insert(path);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        conflicts.extend(keys.iter().map(|k| format!("{rel}#{}", k.key_path)))
+                    }
+                }
+            }
+            if self.injection_strategy == InjectionStrategy::McpGateway
+                && let Some((rel, format)) = adapter_for(self.target_platform)
+                    .config_target_for(&primary_path, ComponentKind::McpServer)
+                && let Ok(full) = pa_core::validate_relative_path(&root, &rel.to_string_lossy())
+                && let Ok(raw) = pa_core::read_regular_file_utf8_bounded(
+                    &full,
+                    pa_core::fs_guard::MAX_SKILL_BYTES,
+                )
+            {
+                target.synced_gateway_roots = pa_adapters::extract_mcp_gateway_roots(&raw, format);
+            }
+            if primary {
+                self.cached_disk_conflicts.clone_from(&conflicts);
+            }
+            self.sync_state_cache
+                .disk_conflicts
+                .extend(conflicts.into_iter().map(|path| (root.clone(), path)));
+            self.sync_state_cache.targets.push(target);
         }
     }
 

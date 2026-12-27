@@ -1,7 +1,7 @@
 //! Sync-state computation, derived cache refresh, config drift check, and multi-target injection.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use pa_adapters::{
     MCP_GATEWAY_SERVER_ID, adapter_for, build_mcp_gateway_config_patch,
@@ -9,25 +9,23 @@ use pa_adapters::{
     expected_mcp_config_key_path,
 };
 use pa_core::{
-    ComponentKind, ComponentOrigin, ComponentSelection, DesiredInjection, InjectionMode,
-    InjectionStrategy, MemberFolderKind, OwnedKeyEntry, SlugCollisionStrategy, SyncActionKind,
-    UpstreamSpec, build_project_manifest, classify_member_folders, decode_overlay_config_key,
-    encode_overlay_config_key, infer_config_format, injector::prepare_multi_target_injection,
-    load_lockfile, merge_config_file, resolve_effective_slug,
+    ComponentKind, ComponentOrigin, ComponentSelection, DesiredInjection, InjectionStrategy,
+    MemberFolderKind, SlugCollisionStrategy, SyncActionKind, UpstreamSpec, build_project_manifest,
+    classify_member_folders, injector::prepare_multi_target_injection, load_lockfile,
+    resolve_effective_slug,
 };
 
 use crate::config;
 
 use super::Cockpit;
 use super::catalog::{is_component_selected, make_selection_key};
-use super::os::has_no_symlink_components;
+
 use super::project::ProjectEntry;
 use super::types::{ComponentSyncState, InspectedTarget, PreviewCache};
 
 impl Cockpit {
     /// Computes whether a component is `NotSelected`, `Staged`, `Synced`, or `Conflict`
     /// relative to the given project's lockfile / overlay hashes and latest sync report.
-    /// Strictly in-memory (zero filesystem syscalls); relies on `refresh_disk_sync_cache()`.
     #[cfg(test)]
     pub fn component_sync_state(
         &self,
@@ -191,206 +189,142 @@ impl Cockpit {
         } else {
             Vec::new()
         };
-        let match_config_key = |rel: &str, key_prefix: &str, raw: &str| {
-            if expected_config_keys.is_empty() {
-                return false;
-            }
-            if let Some(kp) = raw.strip_prefix(key_prefix) {
-                return expected_config_keys.iter().any(|ek| ek == kp);
-            }
-            if let Some((r, kp)) = decode_overlay_config_key(raw) {
-                return r == rel && expected_config_keys.iter().any(|ek| ek == kp);
-            }
-            false
-        };
-
-        if let Some(multi) = &project.last_multi_report
-            && let Some(rel) = expected_rel.as_deref().or(expected_config_rel)
-        {
-            let is_config_patch = expected_rel.is_none() && expected_config_rel.is_some();
-            let key_prefix = format!("{rel}#");
-            let match_key = |path: &str| {
-                if is_config_patch {
-                    match_config_key(rel, key_prefix.as_str(), path)
-                } else {
-                    path == rel
-                }
-            };
-            let mut saw_conflict = false;
-            let mut saw_staged = false;
-            let mut saw_synced = false;
-            for target in &multi.targets {
-                if target.report.skipped_conflicts.iter().any(|p| match_key(p)) {
-                    saw_conflict = true;
-                }
-                for change in &target.report.plan.changes {
-                    if !match_key(&change.relative_path) {
-                        continue;
-                    }
-                    match change.action {
-                        SyncActionKind::ConflictLocalModified => saw_conflict = true,
-                        SyncActionKind::Create | SyncActionKind::Update => {
-                            if !target.report.dry_run
-                                && target.report.written_files.iter().any(|w| w == rel)
-                            {
-                                saw_synced = true;
-                            } else {
-                                saw_staged = true;
-                            }
-                        }
-                        SyncActionKind::Unchanged => saw_synced = true,
-                        SyncActionKind::Remove => {}
-                    }
-                }
-            }
-            if saw_conflict {
-                return ComponentSyncState::Conflict;
-            }
-            if saw_staged {
-                return ComponentSyncState::Staged;
-            }
-            if saw_synced {
-                return ComponentSyncState::Synced;
-            }
+        let cache = &project.sync_state_cache;
+        let skill_dir = expected_rel
+            .as_deref()
+            .filter(|_| kind == Some(ComponentKind::Skill))
+            .and_then(|rel| Path::new(rel).parent());
+        let mut required = BTreeSet::new();
+        if let Some(rel) = &expected_rel {
+            required.insert(rel.clone());
+        }
+        if let Some(rel) = expected_config_rel {
+            required.extend(
+                expected_config_keys
+                    .iter()
+                    .map(|key| format!("{rel}#{key}")),
+            );
         }
 
-        if let Some(rel) = expected_rel.as_deref()
-            && (project.cached_disk_conflicts.contains(rel)
-                || project
-                    .sync_state_cache
-                    .disk_conflicts
-                    .iter()
-                    .any(|(_, p)| p == rel))
+        let mut pending = cache.targets.is_empty();
+        if let Some(dir) = skill_dir {
+            // Include new source files and previously emitted references/scripts.
+            // The directory boundary keeps similarly named skills independent.
+            if let Some((_, root, _, comp)) =
+                self.resolve_component(&make_selection_key(source_id, comp_id))
+            {
+                match pa_adapters::platform::emit::component_emission_paths(
+                    adapter.as_ref(),
+                    comp.kind,
+                    &effective_slug,
+                    &root.join(&comp.relative_path),
+                    true,
+                ) {
+                    Ok(files) => required.extend(files.into_iter().map(|(path, _)| path)),
+                    Err(_) => pending = true,
+                }
+            }
+            for target in &cache.targets {
+                required.extend(
+                    target
+                        .owners
+                        .keys()
+                        .filter(|path| Path::new(path).starts_with(dir))
+                        .cloned(),
+                );
+            }
+        }
+        // A component may own more than one key in a shared configuration.
+        let matches_owner = |(source, id): &(String, String)| {
+            if is_gateway_skill {
+                source == "pa-gateway" && id == MCP_GATEWAY_SERVER_ID
+            } else {
+                source == source_id && id == &effective_slug
+            }
+        };
+        if let Some(rel) = expected_config_rel {
+            let prefix = format!("{rel}#");
+            for target in &cache.targets {
+                for (path, owner) in &target.owners {
+                    if path.starts_with(&prefix) && owner.as_ref().is_some_and(matches_owner) {
+                        required.insert(path.clone());
+                    }
+                }
+            }
+        }
+        let matches_output = |path: &str| {
+            required.contains(path) || skill_dir.is_some_and(|dir| Path::new(path).starts_with(dir))
+        };
+        if cache
+            .disk_conflicts
+            .iter()
+            .any(|(_, path)| matches_output(path))
+            || project
+                .cached_disk_conflicts
+                .iter()
+                .any(|path| matches_output(path))
         {
             return ComponentSyncState::Conflict;
         }
-        if let Some(rel) = expected_config_rel {
-            let key_prefix = format!("{rel}#");
-            if project
-                .cached_disk_conflicts
-                .iter()
-                .any(|c| match_config_key(rel, key_prefix.as_str(), c))
-                || project
-                    .sync_state_cache
-                    .disk_conflicts
+        // A report can add conflicts or pending work. A clean path in the
+        // report cannot establish ownership or completeness on another root.
+        if let Some(multi) = &project.last_multi_report {
+            for target in &multi.targets {
+                if target
+                    .report
+                    .skipped_conflicts
                     .iter()
-                    .any(|(_, c)| match_config_key(rel, key_prefix.as_str(), c))
-            {
-                return ComponentSyncState::Conflict;
-            }
-        }
-
-        if is_gateway_skill {
-            let Some(src_root) = self.source_roots.get(source_id) else {
-                return ComponentSyncState::Staged;
-            };
-            let root_key = src_root.to_string_lossy();
-            let canon_key = std::fs::canonicalize(src_root)
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned());
-            let root_synced = project
-                .sync_state_cache
-                .synced_gateway_roots
-                .contains(root_key.as_ref())
-                || canon_key
-                    .as_deref()
-                    .is_some_and(|c| project.sync_state_cache.synced_gateway_roots.contains(c));
-            if !root_synced {
-                return ComponentSyncState::Staged;
-            }
-        }
-
-        match project.injection_mode {
-            InjectionMode::TeamCommitted => {
-                if let Some(lockfile) = &project.cached_lockfile {
-                    for entry in lockfile.entries.values() {
-                        let matches_entry = if is_gateway_skill {
-                            entry.component_id == MCP_GATEWAY_SERVER_ID
-                        } else {
-                            entry.component_id == effective_slug && entry.source_id == source_id
-                        };
-                        if !matches_entry {
-                            continue;
-                        }
-                        if let Some(rel) = expected_config_rel {
-                            if let Some(keys) = entry.owned_config_keys.get(rel)
-                                && !keys.is_empty()
-                            {
-                                if keys.iter().any(|k| {
-                                    project
-                                        .cached_disk_conflicts
-                                        .contains(&format!("{rel}#{}", k.key_path))
-                                }) {
-                                    return ComponentSyncState::Conflict;
-                                }
-                                return if project.sync_state_cache.present_disk_paths.contains(rel)
-                                {
-                                    ComponentSyncState::Synced
-                                } else {
-                                    ComponentSyncState::Staged
-                                };
-                            }
-                            continue;
-                        }
-                        if let Some(rel) = expected_rel.as_deref()
-                            && !entry.emitted_files.contains_key(rel)
-                        {
-                            continue;
-                        }
-                        if entry
-                            .emitted_files
-                            .keys()
-                            .any(|k| project.cached_disk_conflicts.contains(k))
-                        {
+                    .any(|path| matches_output(path))
+                {
+                    return ComponentSyncState::Conflict;
+                }
+                for change in &target.report.plan.changes {
+                    if !matches_output(&change.relative_path) {
+                        continue;
+                    }
+                    match change.action {
+                        SyncActionKind::ConflictLocalModified => {
                             return ComponentSyncState::Conflict;
                         }
-                        let all_present = !entry.emitted_files.is_empty()
-                            && entry
-                                .emitted_files
-                                .keys()
-                                .all(|k| project.sync_state_cache.present_disk_paths.contains(k));
-                        return if all_present {
-                            ComponentSyncState::Synced
-                        } else {
-                            ComponentSyncState::Staged
-                        };
+                        SyncActionKind::Unchanged => {}
+                        _ => pending |= target.report.dry_run,
                     }
                 }
-                ComponentSyncState::Staged
-            }
-            InjectionMode::LocalOverlay => {
-                let target_key = primary_path.to_string_lossy().into_owned();
-                if let Some(rel) = expected_rel.as_deref()
-                    && project
-                        .overlay_hashes
-                        .get(&target_key)
-                        .is_some_and(|m| m.contains_key(rel))
-                    && project.sync_state_cache.present_disk_paths.contains(rel)
-                {
-                    return ComponentSyncState::Synced;
-                }
-                if let Some(rel) = expected_config_rel {
-                    let key_prefix = format!("{rel}#");
-                    let has_overlay_keys = !expected_config_keys.is_empty()
-                        && project.overlay_hashes.get(&target_key).is_some_and(|m| {
-                            expected_config_keys.iter().all(|ek| {
-                                let encoded = encode_overlay_config_key(rel, ek);
-                                let legacy = format!("{key_prefix}{ek}");
-                                m.contains_key(&encoded)
-                                    || m.contains_key(&legacy)
-                                    || m.keys().any(|raw| {
-                                        decode_overlay_config_key(raw) == Some((rel, ek))
-                                    })
-                            })
-                        });
-                    if has_overlay_keys && project.sync_state_cache.present_disk_paths.contains(rel)
-                    {
-                        return ComponentSyncState::Synced;
-                    }
-                }
-                ComponentSyncState::Staged
             }
         }
+        if pending
+            || required.is_empty()
+            || cache.targets.iter().any(|target| {
+                required.iter().any(|path| {
+                    !target.verified.contains(path)
+                        || !target
+                            .owners
+                            .get(path)
+                            .is_some_and(|owner| owner.as_ref().is_none_or(matches_owner))
+                })
+            })
+        {
+            return ComponentSyncState::Staged;
+        }
+        if is_gateway_skill {
+            let Some(root) = self.source_roots.get(source_id) else {
+                return ComponentSyncState::Staged;
+            };
+            let canonical = std::fs::canonicalize(root).ok();
+            if !cache.targets.iter().all(|target| {
+                target
+                    .synced_gateway_roots
+                    .contains(root.to_string_lossy().as_ref())
+                    || canonical.as_ref().is_some_and(|path| {
+                        target
+                            .synced_gateway_roots
+                            .contains(path.to_string_lossy().as_ref())
+                    })
+            }) {
+                return ComponentSyncState::Staged;
+            }
+        }
+        ComponentSyncState::Synced
     }
 
     /// Zero-I/O cached lookup for `views.rs`.
@@ -429,44 +363,7 @@ impl Cockpit {
         if project.sync_state_cache.component_sync_states.is_empty()
             && !project.selected_ids.is_empty()
         {
-            return self.project_staged_and_conflict_counts(project);
-        }
-        (staged, conflicts)
-    }
-
-    /// Counts how many selected components in `project` are still `Staged` or `Conflict`.
-    pub fn project_staged_and_conflict_counts(&self, project: &ProjectEntry) -> (usize, usize) {
-        let mut staged = 0usize;
-        let mut conflicts = 0usize;
-        let colliding = if self.namespace_colliding_slugs {
-            self.cross_source_collisions_for(project)
-                .into_iter()
-                .map(|c| (c.kind, c.slug))
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        for id in &project.selected_ids {
-            let resolved = self.resolve_component(id);
-            let (source_id, comp_id, kind) = if let Some((_, _, _, c)) = resolved {
-                (c.source_id.as_str(), c.id.as_str(), Some(c.kind))
-            } else if let Some((src, cid)) = id.split_once("::") {
-                (src, cid, None)
-            } else {
-                ("", id.as_str(), None)
-            };
-            match self.component_sync_state_with_collisions(
-                project,
-                source_id,
-                comp_id,
-                kind,
-                &colliding,
-                &[],
-            ) {
-                ComponentSyncState::Staged => staged += 1,
-                ComponentSyncState::Conflict => conflicts += 1,
-                ComponentSyncState::Synced | ComponentSyncState::NotSelected => {}
-            }
+            return (project.selected_ids.len(), 0);
         }
         (staged, conflicts)
     }
@@ -986,53 +883,6 @@ impl Cockpit {
             }
             Err(err) => {
                 self.set_status(format!("Sync failed: {err}"), true);
-            }
-        }
-    }
-}
-
-pub(super) fn check_owned_config_keys_drift(
-    primary_path: &Path,
-    rel_path: &str,
-    keys: &[OwnedKeyEntry],
-    conflicts: &mut BTreeSet<String>,
-) {
-    if keys.is_empty() {
-        return;
-    }
-    let rel = Path::new(rel_path);
-    if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
-        || !has_no_symlink_components(primary_path, rel)
-    {
-        for k in keys {
-            conflicts.insert(format!("{rel_path}#{}", k.key_path));
-        }
-        return;
-    }
-    let full_path = primary_path.join(rel);
-    if !full_path.is_file() {
-        for k in keys {
-            conflicts.insert(format!("{rel_path}#{}", k.key_path));
-        }
-        return;
-    }
-    let format = infer_config_format(rel_path);
-    match merge_config_file(primary_path, rel_path, format, keys, &[], true) {
-        Ok(res) => {
-            for change in res.changes {
-                if change.action == SyncActionKind::ConflictLocalModified
-                    || change.current_disk_hash.is_none()
-                {
-                    conflicts.insert(format!("{rel_path}#{}", change.key_path));
-                }
-            }
-        }
-        Err(_) => {
-            for k in keys {
-                conflicts.insert(format!("{rel_path}#{}", k.key_path));
             }
         }
     }

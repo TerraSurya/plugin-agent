@@ -1113,7 +1113,7 @@ fn component_sync_state_transitions_staged_synced_conflict() {
         app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
         ComponentSyncState::Staged
     );
-    assert_eq!(app.project_staged_and_conflict_counts(proj), (1, 0));
+    assert_eq!(app.cached_project_staged_and_conflict_counts(proj), (1, 0));
 
     // After ApplySync -> Synced
     let _ = app.update(Message::ApplySync);
@@ -1122,7 +1122,7 @@ fn component_sync_state_transitions_staged_synced_conflict() {
         app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
         ComponentSyncState::Synced
     );
-    assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 0));
+    assert_eq!(app.cached_project_staged_and_conflict_counts(proj), (0, 0));
 
     // Modify emitted file on disk -> Conflict
     let emitted_skill = proj_dir.join(".agents/skills/demo-skill/SKILL.md");
@@ -1134,7 +1134,7 @@ fn component_sync_state_transitions_staged_synced_conflict() {
         app.component_sync_state(proj, "local", "demo-skill", Some(ComponentKind::Skill)),
         ComponentSyncState::Conflict
     );
-    assert_eq!(app.project_staged_and_conflict_counts(proj), (0, 1));
+    assert_eq!(app.cached_project_staged_and_conflict_counts(proj), (0, 1));
 
     let _ = fs::remove_dir_all(&ws);
 }

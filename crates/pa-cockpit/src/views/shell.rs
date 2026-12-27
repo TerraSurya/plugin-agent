@@ -16,7 +16,7 @@ use crate::state::{
 use crate::theme;
 
 use super::badges::component_kind_label;
-use super::project::project_pending_changes;
+use super::project::project_diff_label;
 
 pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
     let micro_toolbar = row![
@@ -461,7 +461,6 @@ pub(super) fn project_sidebar_item<'a>(
         return Some(main_btn.into());
     }
 
-    let pending_writes = project_pending_changes(p);
     let total_components = p.selected_ids.len() + p.cached_inventory.native_unmanaged_count();
     let mut sub = column![
         sub_link(
@@ -475,7 +474,7 @@ pub(super) fn project_sidebar_item<'a>(
             Message::OpenProjectSub(idx, MainView::ProjectInjected),
         ),
         sub_link(
-            format!("Pending Diff ({pending_writes})"),
+            format!("Pending {}", project_diff_label(app, p)),
             theme::LINK_BLUE,
             Message::OpenProjectSub(idx, MainView::DiffAndSync),
         ),

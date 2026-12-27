@@ -36,7 +36,24 @@ pub(super) fn no_project_selected_view<'a>() -> Element<'a, Message> {
     .into()
 }
 
-pub(super) fn project_pending_changes(project: &crate::state::ProjectEntry) -> usize {
+pub(super) fn project_diff_label(app: &Cockpit, project: &crate::state::ProjectEntry) -> String {
+    let (staged, conflicts) = app.cached_project_staged_and_conflict_counts(project);
+    if conflicts > 0 {
+        let label = if conflicts == 1 {
+            "conflict"
+        } else {
+            "conflicts"
+        };
+        return format!("Diff ({conflicts} {label})");
+    }
+    let changes = project_pending_changes(project);
+    if changes == 0 && staged > 0 {
+        return format!("Diff ({staged} staged)");
+    }
+    format!("Diff ({changes})")
+}
+
+fn project_pending_changes(project: &crate::state::ProjectEntry) -> usize {
     project
         .last_multi_report
         .as_ref()
@@ -64,8 +81,7 @@ pub(super) fn project_header<'a>(
     project: &'a crate::state::ProjectEntry,
     subtitle: &'a str,
 ) -> Element<'a, Message> {
-    let pending_writes = project_pending_changes(project);
-    let diff_lbl = format!("Diff ({pending_writes})");
+    let diff_lbl = project_diff_label(app, project);
 
     row![
         column![
