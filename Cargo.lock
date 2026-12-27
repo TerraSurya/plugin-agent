@@ -2274,7 +2274,7 @@ dependencies = [
 
 [[package]]
 name = "pa-adapters"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "fluent-uri",
  "jsonschema",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "pa-cli"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "clap",
  "jsonschema",
@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "pa-cockpit"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "iced",
  "pa-adapters",
@@ -2316,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "pa-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
  "serde_json",
