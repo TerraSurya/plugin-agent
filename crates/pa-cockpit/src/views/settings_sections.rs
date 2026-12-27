@@ -21,16 +21,16 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
             member_list = member_list.push(
                 text("No member folders added yet.")
                     .size(11)
-                    .color(theme::FG_SUBTLE),
+                    .color(theme::palette().fg_subtle),
             );
         } else {
             for (m_idx, m_path) in p.member_folders.iter().enumerate() {
                 member_list = member_list.push(
                     row![
-                        icons::icon(icons::FOLDER, 13.0, theme::FG_MUTED),
+                        icons::icon(icons::FOLDER, 13.0, theme::palette().fg_muted),
                         text(m_path)
                             .size(11)
-                            .color(theme::FG_SOFT)
+                            .color(theme::palette().fg_soft)
                             .width(Length::Fill),
                         button(text("Remove").size(10))
                             .padding([3, 8])
@@ -65,14 +65,14 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
         );
 
         column![
-                text(format!("Project: {}", p.name)).size(20).color(theme::FG),
+                text(format!("Project: {}", p.name)).size(20).color(theme::palette().fg),
                 text("Configure pinning, per-project token budget, folders, scope globs, and platform target.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
                 container(
                     column![
                         row![
-                            text("Project name").size(12).color(theme::FG),
+                            text("Project name").size(12).color(theme::palette().fg),
                             Space::new().width(Length::Fill),
                             text_input("project-name", &p.name)
                                 .on_input(Message::ProjectNameChanged)
@@ -85,10 +85,10 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         thin_divider(),
                         row![
                             column![
-                                text("Pin project").size(12).color(theme::FG),
+                                text("Pin project").size(12).color(theme::palette().fg),
                                 text("Keep this project in the Pinned section of the left sidebar.")
                                     .size(11)
-                                    .color(theme::FG_MUTED),
+                                    .color(theme::palette().fg_muted),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
@@ -98,10 +98,10 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         thin_divider(),
                         row![
                             column![
-                                text("Token budget limit").size(12).color(theme::FG),
+                                text("Token budget limit").size(12).color(theme::palette().fg),
                                 text("Per-project Estimated Context Cost limit (does not alter global default).")
                                     .size(11)
-                                    .color(theme::FG_MUTED),
+                                    .color(theme::palette().fg_muted),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
@@ -116,8 +116,8 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         thin_divider(),
                         row![
                             column![
-                                text("Primary folder").size(12).color(theme::FG),
-                                text(&p.primary_folder).size(11).color(theme::FG_MUTED),
+                                text("Primary folder").size(12).color(theme::palette().fg),
+                                text(&p.primary_folder).size(11).color(theme::palette().fg_muted),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
@@ -129,7 +129,7 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         .align_y(Alignment::Center),
                         thin_divider(),
                         row![
-                            text("Injection mode").size(12).color(theme::FG),
+                            text("Injection mode").size(12).color(theme::palette().fg),
                             Space::new().width(Length::Fill),
                             segmented_switcher(vec![
                                 (
@@ -148,10 +148,10 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         thin_divider(),
                         row![
                             column![
-                                text("Zero-file MCP Gateway (pa mcp-gateway)").size(12).color(theme::FG),
+                                text("Zero-file MCP Gateway (pa mcp-gateway)").size(12).color(theme::palette().fg),
                                 text("Emit a single MCP config entry instead of copying SKILL.md files.")
                                     .size(11)
-                                    .color(theme::FG_MUTED),
+                                    .color(theme::palette().fg_muted),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
@@ -163,7 +163,7 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         .align_y(Alignment::Center),
                         thin_divider(),
                         row![
-                            text("Scope globs").size(12).color(theme::FG),
+                            text("Scope globs").size(12).color(theme::palette().fg),
                             Space::new().width(Length::Fill),
                             text_input("crates/**/*.rs", &p.scope_glob)
                                 .on_input(Message::ScopeGlobChanged)
@@ -175,13 +175,13 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         .align_y(Alignment::Center),
                         thin_divider(),
                         column![
-                            text("Member folders").size(12).color(theme::FG),
+                            text("Member folders").size(12).color(theme::palette().fg),
                             member_list,
                         ]
                         .spacing(6),
                         thin_divider(),
                         column![
-                            text("Target platform").size(12).color(theme::FG),
+                            text("Target platform").size(12).color(theme::palette().fg),
                             compact_segmented_switcher(
                                 PlatformTarget::ALL
                                     .iter()
@@ -196,7 +196,7 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         .spacing(6),
                         thin_divider(),
                         row![
-                            text("Remove from Cockpit (keeps disk files)").size(12).color(theme::DANGER_FG),
+                            text("Remove from Cockpit (keeps disk files)").size(12).color(theme::palette().danger_fg),
                             Space::new().width(Length::Fill),
                             button(text("Delete Project").size(11))
                                 .padding([6, 12])
@@ -216,7 +216,7 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
     } else {
         text("Project not found.")
             .size(13)
-            .color(theme::FG_MUTED)
+            .color(theme::palette().fg_muted)
             .into()
     }
 }
@@ -228,7 +228,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
             container(
                 text("No sources registered yet. Add a local folder or Git repository below.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
             )
             .padding([12, 16]),
         );
@@ -238,9 +238,9 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                 src_rows = src_rows.push(thin_divider());
             }
             let (prov_lbl, (p_bg, p_fg)) = match src.provider {
-                ProviderKind::Git => ("Git", theme::PILL_GLOBAL),
-                ProviderKind::Local => ("Local", theme::PILL_LOCAL),
-                _ => ("Other", theme::PILL_LOCAL),
+                ProviderKind::Git => ("Git", theme::palette().pill_global),
+                ProviderKind::Local => ("Local", theme::palette().pill_local),
+                _ => ("Other", theme::palette().pill_local),
             };
             let sha_badge = if !src.enabled {
                 String::from("disabled")
@@ -276,15 +276,20 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                         toggle_switch(src.enabled, Message::ToggleSourceEnabled(src.id.clone())),
                         column![
                             row![
-                                text(&src.id).size(13).color(theme::FG),
+                                text(&src.id).size(13).color(theme::palette().fg),
                                 pill(prov_lbl, p_bg, p_fg, None),
-                                pill(sha_badge, theme::TRACK_BG, theme::FG_MUTED, None),
+                                pill(
+                                    sha_badge,
+                                    theme::palette().track_bg,
+                                    theme::palette().fg_muted,
+                                    None
+                                ),
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
                             text(truncate(&src.location, 48))
                                 .size(11)
-                                .color(theme::FG_MUTED),
+                                .color(theme::palette().fg_muted),
                         ]
                         .spacing(2)
                         .width(Length::Fill),
@@ -295,7 +300,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                         icon_btn(
                             icons::TRASH,
                             13.0,
-                            theme::DANGER_FG,
+                            theme::palette().danger_fg,
                             Message::RemoveSource(src.id.clone()),
                             "Remove source",
                         ),
@@ -310,7 +315,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
 
     let mut add_fields = column![
         row![
-            text("Add Source").size(13).color(theme::FG),
+            text("Add Source").size(13).color(theme::palette().fg),
             Space::new().width(Length::Fill),
             segmented_switcher(vec![
                 (
@@ -398,17 +403,17 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
         .unwrap_or_else(|| String::from("In-memory (no config dir)"));
 
     column![
-            text("Git & Local Sources").size(20).color(theme::FG),
+            text("Git & Local Sources").size(20).color(theme::palette().fg),
             text("Manage local plugin directories, read-only upstream Git caches, and detached standalone skills.")
                 .size(12)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             container(
                 column![
                     setting_row(
                         "Source cache directory",
                         "Upstream Git checkouts remain strictly read-only in Cockpit.",
                         row![
-                            container(text(truncate(&cache_dir_lbl, 34)).size(10).color(theme::FG_SOFT))
+                            container(text(truncate(&cache_dir_lbl, 34)).size(10).color(theme::palette().fg_soft))
                                 .padding([5, 8])
                                 .style(theme::code_box_style),
                             button(text("Open Cache Folder").size(11))
@@ -431,11 +436,11 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                         row![
                             pill(
                                 format!("{} saved", app.standalone_skills.len()),
-                                theme::TRACK_BG,
-                                theme::FG_MUTED,
+                                theme::palette().track_bg,
+                                theme::palette().fg_muted,
                                 None,
                             ),
-                            container(text(truncate(&standalone_dir_lbl, 26)).size(10).color(theme::FG_SOFT))
+                            container(text(truncate(&standalone_dir_lbl, 26)).size(10).color(theme::palette().fg_soft))
                                 .padding([5, 8])
                                 .style(theme::code_box_style),
                             button(text("Open Folder").size(11))
@@ -460,7 +465,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                 .width(Length::Fill)
                 .style(theme::grouped_card_style),
             column![
-                text("Local Source Quick Edit").size(12).color(theme::FG_MUTED),
+                text("Local Source Quick Edit").size(12).color(theme::palette().fg_muted),
                 container(
                     row![
                         text_input("plugins", &app.source_path)

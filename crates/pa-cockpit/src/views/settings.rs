@@ -39,7 +39,11 @@ pub(super) fn settings_modal<'a>(
 
     if matched.general {
         any_match = true;
-        left_col = left_col.push(text("PREFERENCES").size(10).color(theme::FG_SUBTLE));
+        left_col = left_col.push(
+            text("PREFERENCES")
+                .size(10)
+                .color(theme::palette().fg_subtle),
+        );
         left_col = left_col.push(nav_btn(
             icons::SETTINGS,
             "General",
@@ -49,7 +53,11 @@ pub(super) fn settings_modal<'a>(
 
     if !matched.safety.is_empty() {
         any_match = true;
-        left_col = left_col.push(text("INJECTION & SAFETY").size(10).color(theme::FG_SUBTLE));
+        left_col = left_col.push(
+            text("INJECTION & SAFETY")
+                .size(10)
+                .color(theme::palette().fg_subtle),
+        );
         for sec in matched.safety {
             let (ic, label) = match sec {
                 SettingsSection::Defaults => (icons::AGENT_SPARK, "Defaults"),
@@ -63,7 +71,7 @@ pub(super) fn settings_modal<'a>(
 
     if matched.git_cache {
         any_match = true;
-        left_col = left_col.push(text("SYSTEM").size(10).color(theme::FG_SUBTLE));
+        left_col = left_col.push(text("SYSTEM").size(10).color(theme::palette().fg_subtle));
         left_col = left_col.push(nav_btn(
             icons::REFRESH_SHA,
             "Git & Cache",
@@ -73,7 +81,7 @@ pub(super) fn settings_modal<'a>(
 
     if !matched.projects.is_empty() {
         any_match = true;
-        left_col = left_col.push(text("PROJECTS").size(10).color(theme::FG_SUBTLE));
+        left_col = left_col.push(text("PROJECTS").size(10).color(theme::palette().fg_subtle));
         for idx in matched.projects {
             let p = &app.projects[idx];
             left_col = left_col.push(nav_row(
@@ -93,7 +101,7 @@ pub(super) fn settings_modal<'a>(
         left_col = left_col.push(
             text("No matching settings")
                 .size(11)
-                .color(theme::FG_SUBTLE),
+                .color(theme::palette().fg_subtle),
         );
     }
 
@@ -101,7 +109,7 @@ pub(super) fn settings_modal<'a>(
     left_col = left_col.push(
         text("pa-cockpit · MIT / Apache-2.0")
             .size(10)
-            .color(theme::FG_SUBTLE),
+            .color(theme::palette().fg_subtle),
     );
 
     let right_body: Element<'_, Message> = match active {
@@ -116,20 +124,20 @@ pub(super) fn settings_modal<'a>(
             let enabled_sources = app.sources.iter().filter(|s| s.enabled).count();
             let shortcut_row = |keys: &'static str, desc: &'static str| -> Element<'_, Message> {
                 row![
-                    container(text(keys).size(10).color(theme::FG_SOFT))
+                    container(text(keys).size(10).color(theme::palette().fg_soft))
                         .padding([3, 7])
                         .style(theme::code_box_style),
-                    text(desc).size(11).color(theme::FG_MUTED),
+                    text(desc).size(11).color(theme::palette().fg_muted),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center)
                 .into()
             };
             column![
-                text("General").size(20).color(theme::FG),
+                text("General").size(20).color(theme::palette().fg),
                 text("Application metadata, persisted desktop configuration, and 3-pane workspace UI defaults.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
                 container(
                     column![
                         setting_row(
@@ -137,7 +145,7 @@ pub(super) fn settings_modal<'a>(
                             "Compiled pa-cockpit desktop release.",
                             text(env!("CARGO_PKG_VERSION"))
                                 .size(12)
-                                .color(theme::FG_MUTED)
+                                .color(theme::palette().fg_muted)
                                 .into(),
                         ),
                         thin_divider(),
@@ -145,7 +153,7 @@ pub(super) fn settings_modal<'a>(
                             "Persisted config",
                             "XDG configuration file saved atomically on changes.",
                             row![
-                                container(text(truncate(&config_path_lbl, 34)).size(11).color(theme::FG_SOFT))
+                                container(text(truncate(&config_path_lbl, 34)).size(11).color(theme::palette().fg_soft))
                                     .padding([5, 10])
                                     .style(theme::code_box_style),
                                 button(text("Open Config Folder").size(11))
@@ -167,7 +175,7 @@ pub(super) fn settings_modal<'a>(
                                 enabled_sources
                             ))
                             .size(12)
-                            .color(theme::FG_MUTED)
+                            .color(theme::palette().fg_muted)
                             .into(),
                         ),
                     ]
@@ -177,6 +185,23 @@ pub(super) fn settings_modal<'a>(
                 .style(theme::grouped_card_style),
                 container(
                     column![
+                        setting_row(
+                            "Appearance",
+                            "Switch between Dark and Light color palettes from tokens.json.",
+                            segmented_switcher(vec![
+                                (
+                                    "Dark".into(),
+                                    app.theme_mode == crate::config::AppTheme::Dark,
+                                    Message::SetThemeMode(crate::config::AppTheme::Dark),
+                                ),
+                                (
+                                    "Light".into(),
+                                    app.theme_mode == crate::config::AppTheme::Light,
+                                    Message::SetThemeMode(crate::config::AppTheme::Light),
+                                ),
+                            ]),
+                        ),
+                        thin_divider(),
                         setting_row(
                             "Collapse left sidebar",
                             "Hide the left navigation rail to maximize canvas width.",
@@ -212,7 +237,7 @@ pub(super) fn settings_modal<'a>(
                 .width(Length::Fill)
                 .style(theme::grouped_card_style),
                 column![
-                    text("Keyboard Shortcuts").size(13).color(theme::FG),
+                    text("Keyboard Shortcuts").size(13).color(theme::palette().fg),
                     container(
                         column![
                             shortcut_row("Ctrl+B", "Toggle left sidebar"),
@@ -235,16 +260,16 @@ pub(super) fn settings_modal<'a>(
             .into()
         }
         SettingsSection::Defaults => column![
-            text("Defaults").size(20).color(theme::FG),
+            text("Defaults").size(20).color(theme::palette().fg),
             text("Configure default target platform, injection mode, and sync conflict behavior for projects.")
                 .size(12)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             container(
                 column![
-                    text("Default target platform").size(13).color(theme::FG),
+                    text("Default target platform").size(13).color(theme::palette().fg),
                     text("Pre-selected target platform when creating new projects.")
                         .size(11)
-                        .color(theme::FG_MUTED),
+                        .color(theme::palette().fg_muted),
                     compact_segmented_switcher(
                         PlatformTarget::ALL
                             .iter()
@@ -262,7 +287,7 @@ pub(super) fn settings_modal<'a>(
             .width(Length::Fill)
             .style(theme::grouped_card_style),
             column![
-                text("Default Injection Mode").size(13).color(theme::FG),
+                text("Default Injection Mode").size(13).color(theme::palette().fg),
                 row![
                     selectable_mode_card(
                         icons::FOLDER,
@@ -313,7 +338,7 @@ pub(super) fn settings_modal<'a>(
                     container(
                         text("Note: locally modified files are never clobbered during sync regardless of policy.")
                             .size(11)
-                            .color(theme::FG_SUBTLE),
+                            .color(theme::palette().fg_subtle),
                     )
                     .padding([10, 16]),
                 ]
@@ -325,10 +350,10 @@ pub(super) fn settings_modal<'a>(
         .spacing(16)
         .into(),
         SettingsSection::Permissions => column![
-            text("Permissions & Tiers").size(20).color(theme::FG),
+            text("Permissions & Tiers").size(20).color(theme::palette().fg),
             text("Control file-editing boundaries in the right sidebar and approval guardrails for executable components.")
                 .size(12)
-                .color(theme::FG_MUTED),
+                .color(theme::palette().fg_muted),
             container(
                 column![
                     setting_row(
@@ -343,7 +368,7 @@ pub(super) fn settings_modal<'a>(
                     container(
                         text("Read-only cache guarantee: upstream Git source checkouts and symlinks are always read-only.")
                             .size(11)
-                            .color(theme::FG_SUBTLE),
+                            .color(theme::palette().fg_subtle),
                     )
                     .padding([10, 16]),
                     thin_divider(),
@@ -358,13 +383,13 @@ pub(super) fn settings_modal<'a>(
             .width(Length::Fill)
             .style(theme::grouped_card_style),
             column![
-                text("Risk Tier Overview").size(13).color(theme::FG),
+                text("Risk Tier Overview").size(13).color(theme::palette().fg),
                 container(
                     column![
                         setting_row(
                             "Tier 0 · Declarative",
                             "Markdown skills, rules, and instructions with no executable code.",
-                            pill("Auto-allowed", theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, None),
+                            pill("Auto-allowed", theme::palette().pill_local.0, theme::palette().pill_local.1, None),
                         ),
                         thin_divider(),
                         setting_row(
@@ -376,8 +401,8 @@ pub(super) fn settings_modal<'a>(
                                 } else {
                                     "Prompt Disabled"
                                 },
-                                theme::PILL_WARN.0,
-                                theme::PILL_WARN.1,
+                                theme::palette().pill_warn.0,
+                                theme::palette().pill_warn.1,
                                 None,
                             ),
                         ),
@@ -387,8 +412,8 @@ pub(super) fn settings_modal<'a>(
                             "MCP servers and external tools that require explicit per-project opt-in.",
                             pill(
                                 "Always Prompt",
-                                theme::PILL_DANGER.0,
-                                theme::PILL_DANGER.1,
+                                theme::palette().pill_danger.0,
+                                theme::palette().pill_danger.1,
                                 None,
                             ),
                         ),
@@ -410,7 +435,7 @@ pub(super) fn settings_modal<'a>(
                         row![
                             text(format!("Active Project: {}", proj.name))
                                 .size(13)
-                                .color(theme::FG)
+                                .color(theme::palette().fg)
                                 .width(Length::Fill),
                             pill(
                                 format!(
@@ -418,14 +443,14 @@ pub(super) fn settings_modal<'a>(
                                     live_budget.total_active_tokens, proj.budget_limit
                                 ),
                                 if live_budget.over_budget {
-                                    theme::PILL_DANGER.0
+                                    theme::palette().pill_danger.0
                                 } else {
-                                    theme::PILL_TEAM.0
+                                    theme::palette().pill_team.0
                                 },
                                 if live_budget.over_budget {
-                                    theme::PILL_DANGER.1
+                                    theme::palette().pill_danger.1
                                 } else {
-                                    theme::PILL_TEAM.1
+                                    theme::palette().pill_team.1
                                 },
                                 None,
                             ),
@@ -439,7 +464,7 @@ pub(super) fn settings_modal<'a>(
                             live_budget.warnings.len(),
                         ))
                         .size(11)
-                        .color(theme::FG_MUTED),
+                        .color(theme::palette().fg_muted),
                     ]
                     .spacing(6),
                 )
@@ -451,7 +476,7 @@ pub(super) fn settings_modal<'a>(
                 container(
                     text("No active project selected — create or select a project to inspect live token usage.")
                         .size(11)
-                        .color(theme::FG_SUBTLE),
+                        .color(theme::palette().fg_subtle),
                 )
                 .padding(14)
                 .width(Length::Fill)
@@ -460,10 +485,10 @@ pub(super) fn settings_modal<'a>(
             };
 
             column![
-                text("Context Limits").size(20).color(theme::FG),
+                text("Context Limits").size(20).color(theme::palette().fg),
                 text("Tune pre-flight Estimated Context Cost thresholds and lazy-loaded reference accounting.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
                 container(
                     column![
                         setting_row(
@@ -489,7 +514,7 @@ pub(super) fn settings_modal<'a>(
                 .width(Length::Fill)
                 .style(theme::grouped_card_style),
                 column![
-                    text("Built-in Analyzer Thresholds").size(13).color(theme::FG),
+                    text("Built-in Analyzer Thresholds").size(13).color(theme::palette().fg),
                     container(
                         column![
                             setting_row(
@@ -497,8 +522,8 @@ pub(super) fn settings_modal<'a>(
                                 "Triggers OversizedSkillBody warning recommending extraction into references/.",
                                 pill(
                                     format!("{SKILL_BODY_LINE_WARN_THRESHOLD} lines"),
-                                    theme::PILL_WARN.0,
-                                    theme::PILL_WARN.1,
+                                    theme::palette().pill_warn.0,
+                                    theme::palette().pill_warn.1,
                                     None,
                                 ),
                             ),
@@ -508,8 +533,8 @@ pub(super) fn settings_modal<'a>(
                                 "Triggers RouterSkillCandidate warning when many skills are active simultaneously.",
                                 pill(
                                     "8+ skills",
-                                    theme::PILL_GLOBAL.0,
-                                    theme::PILL_GLOBAL.1,
+                                    theme::palette().pill_global.0,
+                                    theme::palette().pill_global.1,
                                     None,
                                 ),
                             ),
@@ -521,7 +546,7 @@ pub(super) fn settings_modal<'a>(
                 ]
                 .spacing(8),
                 column![
-                    text("Live Active Project Summary").size(13).color(theme::FG),
+                    text("Live Active Project Summary").size(13).color(theme::palette().fg),
                     active_summary,
                 ]
                 .spacing(8),
@@ -537,7 +562,7 @@ pub(super) fn settings_modal<'a>(
             icon_btn(
                 icons::CLOSE,
                 16.0,
-                theme::FG_MUTED,
+                theme::palette().fg_muted,
                 Message::CloseOverlay,
                 "Close settings (Esc)",
             ),
@@ -577,8 +602,8 @@ pub(super) fn setting_row<'a>(
     container(
         row![
             column![
-                text(title).size(13).color(theme::FG),
-                text(desc).size(11).color(theme::FG_MUTED),
+                text(title).size(13).color(theme::palette().fg),
+                text(desc).size(11).color(theme::palette().fg_muted),
             ]
             .spacing(2)
             .width(Length::Fill),

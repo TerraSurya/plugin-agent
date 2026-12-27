@@ -34,32 +34,36 @@ pub(super) fn collision_warnings_card<'a>(
     let mut rows = column![].spacing(6);
     rows = rows.push(
         row![
-            icons::icon(icons::WARNING_TRIANGLE, 14.0, theme::TIER1_AMBER),
+            icons::icon(icons::WARNING_TRIANGLE, 14.0, theme::palette().tier1_amber),
             text(format!(
                 "Pre-sync Native Collisions & Shadowing ({})",
                 collisions.len()
             ))
             .size(12)
-            .color(theme::TIER1_AMBER),
+            .color(theme::palette().tier1_amber),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     );
     for w in collisions.iter().take(6) {
         let (tag, bg, fg) = match w.kind {
-            NativeCollisionKind::CatalogOverridesNative => {
-                ("OVERRIDE", theme::PILL_DANGER.0, theme::PILL_DANGER.1)
-            }
-            NativeCollisionKind::MonorepoFolderOverlap => {
-                ("SHADOW", theme::PILL_WARN.0, theme::PILL_WARN.1)
-            }
+            NativeCollisionKind::CatalogOverridesNative => (
+                "OVERRIDE",
+                theme::palette().pill_danger.0,
+                theme::palette().pill_danger.1,
+            ),
+            NativeCollisionKind::MonorepoFolderOverlap => (
+                "SHADOW",
+                theme::palette().pill_warn.0,
+                theme::palette().pill_warn.1,
+            ),
         };
         rows = rows.push(
             row![
                 pill(tag, bg, fg, None),
                 text(&w.message)
                     .size(11)
-                    .color(theme::FG_SOFT)
+                    .color(theme::palette().fg_soft)
                     .width(Length::Fill),
             ]
             .spacing(8)
@@ -73,7 +77,7 @@ pub(super) fn collision_warnings_card<'a>(
                 collisions.len() - 6
             ))
             .size(11)
-            .color(theme::FG_MUTED),
+            .color(theme::palette().fg_muted),
         );
     }
     container(rows)
@@ -104,21 +108,21 @@ pub(super) fn project_injected_view<'a>(
     let mut summary_pills = row![
         pill(
             format!("Platform: {}", project.target_platform.as_str()),
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None,
         ),
         injection_mode_pill(project.injection_mode, true),
         pill(
             format!("Managed: {}", project.selected_ids.len()),
-            theme::PILL_TEAM.0,
-            theme::PILL_TEAM.1,
+            theme::palette().pill_team.0,
+            theme::palette().pill_team.1,
             None,
         ),
         pill(
             format!("Native: {native_count}"),
-            theme::TRACK_BG,
-            theme::FG_SOFT,
+            theme::palette().track_bg,
+            theme::palette().fg_soft,
             None,
         ),
     ]
@@ -127,16 +131,16 @@ pub(super) fn project_injected_view<'a>(
     if collision_count > 0 {
         summary_pills = summary_pills.push(pill(
             format!("{collision_count} collision"),
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         ));
     }
     if !scope_display.is_empty() {
         summary_pills = summary_pills.push(pill(
             format!("Scope: {scope_display}"),
-            theme::TRACK_BG,
-            theme::FG_MUTED,
+            theme::palette().track_bg,
+            theme::palette().fg_muted,
             None,
         ));
     }
@@ -157,7 +161,7 @@ pub(super) fn project_injected_view<'a>(
     let origin_row = row![
         text("Origin:")
             .size(11)
-            .color(theme::FG_SUBTLE)
+            .color(theme::palette().fg_subtle)
             .width(Length::Fixed(58.0)),
         filter_chip(
             "All",
@@ -188,7 +192,7 @@ pub(super) fn project_injected_view<'a>(
     let mut folder_row = row![
         text("Folder:")
             .size(11)
-            .color(theme::FG_SUBTLE)
+            .color(theme::palette().fg_subtle)
             .width(Length::Fixed(58.0)),
         filter_chip(
             "All",
@@ -210,7 +214,7 @@ pub(super) fn project_injected_view<'a>(
     let mut platform_row = row![
         text("Platform:")
             .size(11)
-            .color(theme::FG_SUBTLE)
+            .color(theme::palette().fg_subtle)
             .width(Length::Fixed(58.0)),
         filter_chip(
             "All",
@@ -236,7 +240,7 @@ pub(super) fn project_injected_view<'a>(
     let mut kind_row = row![
         text("Kind:")
             .size(11)
-            .color(theme::FG_SUBTLE)
+            .color(theme::palette().fg_subtle)
             .width(Length::Fixed(58.0)),
         filter_chip(
             "All",
@@ -269,7 +273,7 @@ pub(super) fn project_injected_view<'a>(
     if has_active_filter {
         kind_row = kind_row.push(Space::new().width(Length::Fill));
         kind_row = kind_row.push(
-            button(text("Reset").size(11).color(theme::LINK_BLUE))
+            button(text("Reset").size(11).color(theme::palette().link_blue))
                 .padding([3, 8])
                 .style(theme::ghost_button)
                 .on_press(Message::ResetInventoryFilters),
@@ -333,21 +337,26 @@ pub(super) fn project_injected_view<'a>(
                     .and_then(|c| adapter_for(project.target_platform).unsupported_reason(c.kind));
                 let (code, t_bg, t_fg) = comp.map(|c| component_tile_spec(c.kind)).unwrap_or((
                     "CMP",
-                    theme::TRACK_BG,
-                    theme::FG_MUTED,
+                    theme::palette().track_bg,
+                    theme::palette().fg_muted,
                 ));
                 let desc = comp
                     .map(|c| c.description.as_str())
                     .unwrap_or("Not found in the currently indexed sources.");
 
                 let mut meta_row = row![
-                    text(display_id).size(13).color(theme::FG),
+                    text(display_id).size(13).color(theme::palette().fg),
                     injection_mode_pill(project.injection_mode, false),
-                    pill("Primary", theme::PILL_GLOBAL.0, theme::PILL_GLOBAL.1, None),
+                    pill(
+                        "Primary",
+                        theme::palette().pill_global.0,
+                        theme::palette().pill_global.1,
+                        None
+                    ),
                     pill(
                         format!("Source: {source_id_str}"),
-                        theme::PILL_PLUGIN.0,
-                        theme::PILL_PLUGIN.1,
+                        theme::palette().pill_plugin.0,
+                        theme::palette().pill_plugin.1,
                         None
                     ),
                 ]
@@ -359,8 +368,8 @@ pub(super) fn project_injected_view<'a>(
                 if has_collision {
                     meta_row = meta_row.push(pill(
                         "Collision",
-                        theme::PILL_DANGER.0,
-                        theme::PILL_DANGER.1,
+                        theme::palette().pill_danger.0,
+                        theme::palette().pill_danger.1,
                         None,
                     ));
                 }
@@ -375,8 +384,8 @@ pub(super) fn project_injected_view<'a>(
                 if let Some(sha) = short_sha {
                     meta_row = meta_row.push(pill(
                         format!("@ {sha}"),
-                        theme::TRACK_BG,
-                        theme::FG_MUTED,
+                        theme::palette().track_bg,
+                        theme::palette().fg_muted,
                         None,
                     ));
                 }
@@ -387,15 +396,17 @@ pub(super) fn project_injected_view<'a>(
                             source_tile(code, t_bg, t_fg, 34.0),
                             column![
                                 meta_row,
-                                text(truncate(desc, 72)).size(12).color(theme::FG_MUTED),
+                                text(truncate(desc, 72))
+                                    .size(12)
+                                    .color(theme::palette().fg_muted),
                             ]
                             .spacing(3)
                             .width(Length::Fill),
                             row![
                                 button(
                                     row![
-                                        icons::icon(icons::COPY, 12.0, theme::FG_MUTED),
-                                        text("Copy ID").size(11).color(theme::FG_MUTED),
+                                        icons::icon(icons::COPY, 12.0, theme::palette().fg_muted),
+                                        text("Copy ID").size(11).color(theme::palette().fg_muted),
                                     ]
                                     .spacing(4)
                                     .align_y(Alignment::Center),
@@ -463,11 +474,11 @@ pub(super) fn project_injected_view<'a>(
         };
         container(
             column![
-                icons::icon(icons::PLUGINS_GRID, 22.0, theme::FG_SUBTLE),
-                text(empty_msg).size(13).color(theme::FG),
+                icons::icon(icons::PLUGINS_GRID, 22.0, theme::palette().fg_subtle),
+                text(empty_msg).size(13).color(theme::palette().fg),
                 text("Browse the Plugins catalog to stage components, or add folders containing existing agent configs.")
                     .size(12)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
                 if has_active_filter {
                     button(text("Reset Filters").size(12))
                         .padding([7, 14])
@@ -506,11 +517,13 @@ pub(super) fn project_injected_view<'a>(
 
     let list_section = column![
         row![
-            text("Project Components").size(14).color(theme::FG),
+            text("Project Components")
+                .size(14)
+                .color(theme::palette().fg),
             pill(
                 total_shown.to_string(),
-                theme::TRACK_BG,
-                theme::FG_MUTED,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
                 None,
             ),
             Space::new().width(Length::Fill),
@@ -520,7 +533,7 @@ pub(super) fn project_injected_view<'a>(
                 "Read-only inspection (editing disabled in Settings)"
             })
             .size(11)
-            .color(theme::FG_SUBTLE),
+            .color(theme::palette().fg_subtle),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -560,9 +573,9 @@ pub(super) fn inventory_item_row<'a>(
     let (code, t_bg, t_fg) = component_tile_spec(entry.kind);
     let folder_lbl = folder_attribution_label(&entry.folder_role);
     let (folder_bg, folder_fg) = if matches!(entry.folder_role, FolderRole::Primary) {
-        theme::PILL_GLOBAL
+        theme::palette().pill_global
     } else {
-        (theme::TRACK_BG, theme::FG_MUTED)
+        (theme::palette().track_bg, theme::palette().fg_muted)
     };
     let is_unmanaged = entry.ownership == ComponentOwnership::NativeUnmanaged;
     let is_sensitive_unmanaged = is_unmanaged
@@ -575,13 +588,13 @@ pub(super) fn inventory_item_row<'a>(
     let has_disk_conflict = entry_has_conflict(project, entry);
 
     let mut meta_row = row![
-        text(&entry.id).size(13).color(theme::FG),
+        text(&entry.id).size(13).color(theme::palette().fg),
         ownership_pill(entry.ownership, false),
         pill(folder_lbl, folder_bg, folder_fg, None),
         pill(
             platform_label(entry.platform),
-            theme::TRACK_BG,
-            theme::FG_MUTED,
+            theme::palette().track_bg,
+            theme::palette().fg_muted,
             None,
         ),
     ]
@@ -595,32 +608,37 @@ pub(super) fn inventory_item_row<'a>(
         meta_row = meta_row.push(pill(
             "Unmanaged",
             if entry.risk_tier == RiskTier::Tier2Runtime {
-                theme::PILL_DANGER.0
+                theme::palette().pill_danger.0
             } else {
-                theme::PILL_WARN.0
+                theme::palette().pill_warn.0
             },
             if entry.risk_tier == RiskTier::Tier2Runtime {
-                theme::TIER2_RED
+                theme::palette().tier2_red
             } else {
-                theme::TIER1_AMBER
+                theme::palette().tier1_amber
             },
             None,
         ));
     } else if is_unmanaged {
-        meta_row = meta_row.push(pill("Unmanaged", theme::TRACK_BG, theme::FG_SUBTLE, None));
+        meta_row = meta_row.push(pill(
+            "Unmanaged",
+            theme::palette().track_bg,
+            theme::palette().fg_subtle,
+            None,
+        ));
     }
     if has_collision {
         meta_row = meta_row.push(pill(
             "Collision",
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         ));
     } else if has_disk_conflict {
         meta_row = meta_row.push(pill(
             "Conflict",
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         ));
     }
@@ -643,11 +661,11 @@ pub(super) fn inventory_item_row<'a>(
                 meta_row,
                 text(truncate(&sub_text, 82))
                     .size(11)
-                    .color(theme::FG_MUTED),
+                    .color(theme::palette().fg_muted),
             ]
             .spacing(3)
             .width(Length::Fill),
-            text(tok_label).size(11).color(theme::FG_SUBTLE),
+            text(tok_label).size(11).color(theme::palette().fg_subtle),
         ]
         .spacing(12)
         .align_y(Alignment::Center),

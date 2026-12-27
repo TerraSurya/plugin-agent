@@ -7,8 +7,8 @@ use crate::config;
 use crate::state::Cockpit;
 use crate::state::os::{open_in_file_manager, pick_folder_native, spawn_blocking_task};
 use crate::state::types::{
-    CATALOG_SEARCH_ID, CreateProjectTab, MainView, Message, OverlayModal, PendingInspectorNav,
-    SETTINGS_SEARCH_ID, SIDEBAR_FILTER_ID, SettingsSection,
+    CATALOG_SEARCH_ID, MainView, Message, OverlayModal, PendingInspectorNav, SETTINGS_SEARCH_ID,
+    SIDEBAR_FILTER_ID, SettingsSection,
 };
 
 impl Cockpit {
@@ -299,12 +299,10 @@ impl Cockpit {
                 self.overlay = OverlayModal::Settings(sec);
             }
             Message::OpenCreateProject => {
-                self.create_tab = CreateProjectTab::LocalMachine;
                 self.draft_folders.clear();
                 self.draft_folder_input.clear();
                 self.overlay = OverlayModal::CreateProject;
             }
-            Message::SelectCreateTab(tab) => self.create_tab = tab,
             Message::DraftFolderInputChanged(v) => self.draft_folder_input = v,
             Message::PickDraftFolderNative => {
                 if self.busy_task.is_some() {

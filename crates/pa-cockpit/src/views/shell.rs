@@ -24,7 +24,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         icon_btn(
             icons::CHEVRON_DOWN,
             11.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::OpenWorkspaceMenu,
             "Workspace switcher & quick actions",
         ),
@@ -32,7 +32,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         icon_btn(
             icons::SIDEBAR_TOGGLE,
             14.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::ToggleSidebar,
             "Toggle sidebar (Ctrl+B)",
         ),
@@ -40,9 +40,9 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             icons::ARROW_LEFT,
             14.0,
             if app.nav_back.is_empty() {
-                theme::FG_SUBTLE
+                theme::palette().fg_subtle
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             },
             Message::NavigateBack,
             "Navigate back (Alt+Left)",
@@ -51,9 +51,9 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             icons::ARROW_RIGHT,
             14.0,
             if app.nav_forward.is_empty() {
-                theme::FG_SUBTLE
+                theme::palette().fg_subtle
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             },
             Message::NavigateForward,
             "Navigate forward (Alt+Right)",
@@ -61,7 +61,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         icon_btn(
             icons::SEARCH,
             14.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::FocusSearch,
             "Focus search (Ctrl+K)",
         ),
@@ -71,8 +71,8 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
 
     let new_project_cta = button(
         row![
-            icons::icon(icons::PLUS, 14.0, theme::FG_SOFT),
-            text("New Project").size(13).color(theme::FG_SOFT),
+            icons::icon(icons::PLUS, 14.0, theme::palette().fg_soft),
+            text("New Project").size(13).color(theme::palette().fg_soft),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -175,7 +175,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             } else {
                 "  All projects pinned"
             };
-            proj_list = proj_list.push(text(empty_lbl).size(11).color(theme::FG_SUBTLE));
+            proj_list = proj_list.push(text(empty_lbl).size(11).color(theme::palette().fg_subtle));
         } else {
             let mut shown = 0usize;
             for (idx, p) in unpinned {
@@ -188,7 +188,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                 proj_list = proj_list.push(
                     text("  No matching projects")
                         .size(11)
-                        .color(theme::FG_SUBTLE),
+                        .color(theme::palette().fg_subtle),
                 );
             }
         }
@@ -214,9 +214,9 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         for src in &app.sources {
             let indexed = src.enabled && app.source_indices.contains_key(&src.id);
             let dot_color = if indexed {
-                theme::CAT_SKILLS
+                theme::palette().cat_skills
             } else {
-                theme::FG_SUBTLE
+                theme::palette().fg_subtle
             };
             let sha_text = if !src.enabled {
                 String::from("disabled")
@@ -244,7 +244,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                         icon_btn(
                             icons::REFRESH_SHA,
                             12.0,
-                            theme::FG_SUBTLE,
+                            theme::palette().fg_subtle,
                             action_msg,
                             "Fetch / reload source",
                         ),
@@ -289,24 +289,24 @@ pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
         .unwrap_or(app.status_message.as_str());
     let (dot_color, text_color, bg_color, border_color) = if app.status_is_error {
         (
-            theme::TIER2_RED,
-            theme::DANGER_FG,
-            theme::DANGER_BG,
-            theme::TIER2_RED,
+            theme::palette().tier2_red,
+            theme::palette().danger_fg,
+            theme::palette().danger_bg,
+            theme::palette().tier2_red,
         )
     } else if is_busy {
         (
-            theme::LINK_BLUE,
-            theme::FG_SOFT,
-            theme::ELEVATED,
-            theme::BORDER_STRONG,
+            theme::palette().link_blue,
+            theme::palette().fg_soft,
+            theme::palette().elevated,
+            theme::palette().border_strong,
         )
     } else {
         (
-            theme::CAT_SKILLS,
-            theme::FG_MUTED,
-            theme::CHROME,
-            theme::BORDER_SUBTLE,
+            theme::palette().cat_skills,
+            theme::palette().fg_muted,
+            theme::palette().chrome,
+            theme::palette().border_subtle,
         )
     };
 
@@ -324,7 +324,7 @@ pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
                 icon_btn(
                     icons::CLOSE,
                     12.0,
-                    theme::FG_SUBTLE,
+                    theme::palette().fg_subtle,
                     Message::DismissStatus,
                     "Dismiss status message",
                 ),
@@ -404,7 +404,7 @@ pub(super) fn project_sidebar_item<'a>(
         button(
             text(if is_expanded { "⌄" } else { "›" })
                 .size(11)
-                .color(theme::FG_SUBTLE)
+                .color(theme::palette().fg_subtle)
         )
         .padding([1, 4])
         .style(theme::ghost_button)
@@ -413,17 +413,17 @@ pub(super) fn project_sidebar_item<'a>(
             folder_icon,
             14.0,
             if is_active {
-                theme::FG
+                theme::palette().fg
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             }
         ),
         text(&p.name)
             .size(12)
             .color(if is_active {
-                theme::FG
+                theme::palette().fg
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             })
             .width(Length::Fill),
     ]
@@ -434,14 +434,14 @@ pub(super) fn project_sidebar_item<'a>(
         item_row = item_row.push(icon_btn(
             icons::MORE_VERTICAL,
             13.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::OpenProjectContextMenu(idx),
             "Project actions",
         ));
         item_row = item_row.push(icon_btn(
             icons::PLUS,
             13.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::QuickAddToProject(idx),
             "Stage components from Catalog",
         ));
@@ -465,17 +465,17 @@ pub(super) fn project_sidebar_item<'a>(
     let mut sub = column![
         sub_link(
             "Overview & Folders",
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::OpenProjectSub(idx, MainView::ProjectOverview),
         ),
         sub_link(
             format!("Components ({total_components})"),
-            theme::FG_SUBTLE,
+            theme::palette().fg_subtle,
             Message::OpenProjectSub(idx, MainView::ProjectInjected),
         ),
         sub_link(
             format!("Pending {}", project_diff_label(app, p)),
-            theme::LINK_BLUE,
+            theme::palette().link_blue,
             Message::OpenProjectSub(idx, MainView::DiffAndSync),
         ),
     ]
@@ -497,12 +497,12 @@ pub(super) fn project_sidebar_item<'a>(
                     text(truncate(&label, 20))
                         .size(11)
                         .color(if is_item_inspected {
-                            theme::FG
+                            theme::palette().fg
                         } else {
-                            theme::FG_SOFT
+                            theme::palette().fg_soft
                         })
                         .width(Length::Fill),
-                    text(meta_tag).size(10).color(theme::FG_SUBTLE),
+                    text(meta_tag).size(10).color(theme::palette().fg_subtle),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -524,7 +524,7 @@ pub(super) fn project_sidebar_item<'a>(
             format!("Show {remaining} More")
         };
         sub = sub.push(
-            button(text(more_lbl).size(11).color(theme::FG_SUBTLE))
+            button(text(more_lbl).size(11).color(theme::palette().fg_subtle))
                 .padding([2, 6])
                 .style(theme::ghost_button)
                 .on_press(Message::ToggleProjectShowMore(idx)),
@@ -559,7 +559,7 @@ pub(super) fn section_header<'a>(
     action: Option<(&'static [u8], Message, &'static str)>,
 ) -> Element<'a, Message> {
     let mut r = row![
-        button(text(label).size(11).color(theme::FG_SUBTLE))
+        button(text(label).size(11).color(theme::palette().fg_subtle))
             .padding([3, 4])
             .style(theme::ghost_button)
             .on_press(on_toggle),
@@ -570,7 +570,7 @@ pub(super) fn section_header<'a>(
         r = r.push(icon_btn(
             action_icon,
             13.0,
-            theme::FG_SUBTLE,
+            theme::palette().fg_subtle,
             on_action,
             tip,
         ));
@@ -589,11 +589,17 @@ pub(super) fn nav_row<'a>(
             icons::icon(
                 icon_bytes,
                 15.0,
-                if active { theme::FG } else { theme::FG_MUTED }
+                if active {
+                    theme::palette().fg
+                } else {
+                    theme::palette().fg_muted
+                }
             ),
-            text(label)
-                .size(13)
-                .color(if active { theme::FG } else { theme::FG_MUTED }),
+            text(label).size(13).color(if active {
+                theme::palette().fg
+            } else {
+                theme::palette().fg_muted
+            }),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
@@ -634,7 +640,7 @@ pub(super) fn icon_btn_opt<'a>(
 pub(super) fn thin_divider<'a>() -> Element<'a, Message> {
     rule::horizontal(1)
         .style(|_| rule::Style {
-            color: theme::BORDER_SUBTLE,
+            color: theme::palette().border_subtle,
             radius: 0.0.into(),
             fill_mode: rule::FillMode::Full,
             snap: true,

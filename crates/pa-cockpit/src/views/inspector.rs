@@ -31,11 +31,14 @@ fn inspector_header<'a>(
 ) -> Element<'a, Message> {
     row![
         source_tile(code, tile_bg, tile_fg, 28.0),
-        text(title).size(14).color(theme::FG).width(Length::Fill),
+        text(title)
+            .size(14)
+            .color(theme::palette().fg)
+            .width(Length::Fill),
         icon_btn(
             icons::CLOSE,
             14.0,
-            theme::FG_SUBTLE,
+            theme::palette().fg_subtle,
             Message::CloseInspector,
             "Close inspector (Esc)",
         ),
@@ -48,8 +51,10 @@ fn inspector_header<'a>(
 fn open_containing_folder_button<'a>(dir: std::path::PathBuf) -> Element<'a, Message> {
     button(
         row![
-            icons::icon(icons::FOLDER, 13.0, theme::FG),
-            text("Open Containing Folder").size(12).color(theme::FG),
+            icons::icon(icons::FOLDER, 13.0, theme::palette().fg),
+            text("Open Containing Folder")
+                .size(12)
+                .color(theme::palette().fg),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -73,8 +78,8 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
         top_controls = top_controls.push(
             button(
                 row![
-                    icons::icon(icons::ARROW_LEFT, 12.0, theme::FG_MUTED),
-                    text("Back").size(11).color(theme::FG_MUTED),
+                    icons::icon(icons::ARROW_LEFT, 12.0, theme::palette().fg_muted),
+                    text("Back").size(11).color(theme::palette().fg_muted),
                 ]
                 .spacing(5)
                 .align_y(Alignment::Center),
@@ -90,9 +95,9 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
             icons::DIFF_SPLIT,
             13.0,
             if app.right_sidebar_expanded {
-                theme::LINK_BLUE
+                theme::palette().link_blue
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             },
             Message::ToggleRightSidebarExpanded,
             if app.right_sidebar_expanded {
@@ -104,7 +109,7 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
         .push(icon_btn(
             icons::SIDEBAR_TOGGLE,
             13.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::ToggleRightSidebar,
             "Hide right sidebar (Ctrl+Shift+B)",
         ));
@@ -144,7 +149,7 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
 
 pub(super) fn right_sidebar_missing<'a>(msg: &'a str) -> Element<'a, Message> {
     column![
-        text(msg).size(12).color(theme::FG_MUTED),
+        text(msg).size(12).color(theme::palette().fg_muted),
         button(text("Back to Quick Access").size(11))
             .padding([6, 12])
             .style(theme::secondary_button)
@@ -179,7 +184,7 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
             content = content.push(
                 text("No matches yet — press Enter to open an exact file path.")
                     .size(11)
-                    .color(theme::FG_SUBTLE),
+                    .color(theme::palette().fg_subtle),
             );
         } else {
             let mut list = column![].spacing(4);
@@ -199,14 +204,19 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
                     button(
                         row![
                             column![
-                                text(item.label).size(12).color(theme::FG),
+                                text(item.label).size(12).color(theme::palette().fg),
                                 text(truncate(&item.subtitle, 36))
                                     .size(10)
-                                    .color(theme::FG_SUBTLE),
+                                    .color(theme::palette().fg_subtle),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
-                            pill(item.badge, theme::TRACK_BG, theme::FG_MUTED, None),
+                            pill(
+                                item.badge,
+                                theme::palette().track_bg,
+                                theme::palette().fg_muted,
+                                None
+                            ),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -223,16 +233,16 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
 
     let quick_row = |ic, label: &'static str, trailing: Option<&'static str>, msg: Message| {
         let mut r = row![
-            icons::icon(ic, 14.0, theme::FG_MUTED),
+            icons::icon(ic, 14.0, theme::palette().fg_muted),
             text(label)
                 .size(12)
-                .color(theme::FG_SOFT)
+                .color(theme::palette().fg_soft)
                 .width(Length::Fill),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
         if let Some(t) = trailing {
-            r = r.push(text(t).size(12).color(theme::FG_SUBTLE));
+            r = r.push(text(t).size(12).color(theme::palette().fg_subtle));
         }
         button(r)
             .padding([8, 10])
@@ -277,13 +287,13 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
         content = content.push(
             text("Right-sidebar editing is disabled in Settings → Permissions.")
                 .size(10)
-                .color(theme::FG_SUBTLE),
+                .color(theme::palette().fg_subtle),
         );
     } else {
         content = content.push(
             text("Select any skill, rule, or project file to inspect or edit in place.")
                 .size(10)
-                .color(theme::FG_SUBTLE),
+                .color(theme::palette().fg_subtle),
         );
     }
 
@@ -296,16 +306,16 @@ pub(super) fn dirty_nav_banner<'a>(app: &'a Cockpit) -> Option<Element<'a, Messa
         container(
             column![
                 row![
-                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::TIER1_AMBER),
+                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::palette().tier1_amber),
                     text("Unsaved changes in editor")
                         .size(12)
-                        .color(theme::TIER1_AMBER),
+                        .color(theme::palette().tier1_amber),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
                 text("Save or discard your edits before navigating away.")
                     .size(11)
-                    .color(theme::FG_SOFT),
+                    .color(theme::palette().fg_soft),
                 row![
                     button(text("Save & Continue").size(11))
                         .padding([5, 9])
@@ -347,16 +357,16 @@ pub(super) fn file_ru_section<'a>(
             container(
                 column![
                     row![
-                        icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::TIER2_RED),
+                        icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::palette().tier2_red),
                         text("External file change detected")
                             .size(12)
-                            .color(theme::DANGER_FG),
+                            .color(theme::palette().danger_fg),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
                     text("Disk contents changed after this file was opened.")
                         .size(11)
-                        .color(theme::FG_SOFT),
+                        .color(theme::palette().fg_soft),
                     row![
                         button(text("Reload from Disk").size(11))
                             .padding([5, 9])
@@ -373,7 +383,7 @@ pub(super) fn file_ru_section<'a>(
             )
             .padding(10)
             .width(Length::Fill)
-            .style(theme::modal_style(theme::TIER2_RED)),
+            .style(theme::modal_style(theme::palette().tier2_red)),
         );
     }
 
@@ -385,21 +395,21 @@ pub(super) fn file_ru_section<'a>(
                 "Read-Only"
             },
             if file.editable {
-                theme::PILL_TEAM.0
+                theme::palette().pill_team.0
             } else {
-                theme::TRACK_BG
+                theme::palette().track_bg
             },
             if file.editable {
-                theme::PILL_TEAM.1
+                theme::palette().pill_team.1
             } else {
-                theme::FG_MUTED
+                theme::palette().fg_muted
             },
             None,
         ),
         pill(
             &file.source_label,
-            theme::PILL_GLOBAL.0,
-            theme::PILL_GLOBAL.1,
+            theme::palette().pill_global.0,
+            theme::palette().pill_global.1,
             None
         ),
     ]
@@ -409,8 +419,8 @@ pub(super) fn file_ru_section<'a>(
     if file.dirty {
         status_row = status_row.push(pill(
             "Unsaved",
-            theme::PILL_WARN.0,
-            theme::PILL_WARN.1,
+            theme::palette().pill_warn.0,
+            theme::palette().pill_warn.1,
             None,
         ));
     }
@@ -420,7 +430,7 @@ pub(super) fn file_ru_section<'a>(
             file.line_count, file.token_count
         ))
         .size(10)
-        .color(theme::FG_SUBTLE),
+        .color(theme::palette().fg_subtle),
     );
     section = section.push(status_row);
 
@@ -456,7 +466,7 @@ pub(super) fn file_ru_section<'a>(
             toolbar = toolbar.push(
                 button(
                     row![
-                        icons::icon(icons::ROLLBACK, 11.0, theme::FG_MUTED),
+                        icons::icon(icons::ROLLBACK, 11.0, theme::palette().fg_muted),
                         text("Revert").size(11),
                     ]
                     .spacing(4)
@@ -482,7 +492,7 @@ pub(super) fn file_ru_section<'a>(
         section = section.push(toolbar);
     } else if let Some(reason) = &file.read_only_reason {
         section = section.push(
-            container(text(reason).size(11).color(theme::FG_MUTED))
+            container(text(reason).size(11).color(theme::palette().fg_muted))
                 .padding([7, 10])
                 .width(Length::Fill)
                 .style(theme::code_box_style),
@@ -493,10 +503,10 @@ pub(super) fn file_ru_section<'a>(
         section = section.push(
             container(
                 row![
-                    icons::icon(icons::WARNING_TRIANGLE, 12.0, theme::TIER1_AMBER),
+                    icons::icon(icons::WARNING_TRIANGLE, 12.0, theme::palette().tier1_amber),
                     text(format!("SKILL.md frontmatter: {err}"))
                         .size(11)
-                        .color(theme::TIER1_AMBER),
+                        .color(theme::palette().tier1_amber),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -517,10 +527,14 @@ pub(super) fn file_ru_section<'a>(
             .into()
     } else {
         scrollable(
-            container(text(file.content.text()).size(12).color(theme::FG_SOFT))
-                .padding(10)
-                .width(Length::Fill)
-                .style(theme::code_box_style),
+            container(
+                text(file.content.text())
+                    .size(12)
+                    .color(theme::palette().fg_soft),
+            )
+            .padding(10)
+            .width(Length::Fill)
+            .style(theme::code_box_style),
         )
         .height(Length::Fill)
         .into()
@@ -545,9 +559,9 @@ pub(super) fn catalog_inspector_panel<'a>(
         active_project.and_then(|p| adapter_for(p.target_platform).unsupported_reason(comp.kind));
     let (code, t_bg, t_fg) = component_tile_spec(comp.kind);
     let (risk_lbl, (r_bg, r_fg)) = match comp.risk_tier {
-        RiskTier::Tier0Declarative => ("Tier 0 · Text", theme::PILL_LOCAL),
-        RiskTier::Tier1Executable => ("Tier 1 · Script", theme::PILL_WARN),
-        RiskTier::Tier2Runtime => ("Tier 2 · Runtime", theme::PILL_DANGER),
+        RiskTier::Tier0Declarative => ("Tier 0 · Text", theme::palette().pill_local),
+        RiskTier::Tier1Executable => ("Tier 1 · Script", theme::palette().pill_warn),
+        RiskTier::Tier2Runtime => ("Tier 2 · Runtime", theme::palette().pill_danger),
     };
     let deps_count = app.preview_cache.inspected_component_deps;
     let sha_short = source_sha
@@ -558,14 +572,14 @@ pub(super) fn catalog_inspector_panel<'a>(
         pill(risk_lbl, r_bg, r_fg, None),
         pill(
             &comp.source_id,
-            theme::PILL_PLUGIN.0,
-            theme::PILL_PLUGIN.1,
+            theme::palette().pill_plugin.0,
+            theme::palette().pill_plugin.1,
             None
         ),
         pill(
             format!("@ {sha_short}"),
-            theme::TRACK_BG,
-            theme::FG_MUTED,
+            theme::palette().track_bg,
+            theme::palette().fg_muted,
             None
         ),
     ]
@@ -582,13 +596,13 @@ pub(super) fn catalog_inspector_panel<'a>(
         badges,
         text(truncate(&comp.description, 140))
             .size(12)
-            .color(theme::FG_MUTED),
+            .color(theme::palette().fg_muted),
         text(format!(
             "Path: {} · Transitive deps: {deps_count}",
             comp.relative_path.to_string_lossy()
         ))
         .size(10)
-        .color(theme::FG_SUBTLE),
+        .color(theme::palette().fg_subtle),
     ]
     .spacing(8);
 
@@ -596,8 +610,8 @@ pub(super) fn catalog_inspector_panel<'a>(
         body_col = body_col.push(
             container(
                 row![
-                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::TIER1_AMBER),
-                    text(reason).size(11).color(theme::TIER1_AMBER),
+                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::palette().tier1_amber),
+                    text(reason).size(11).color(theme::palette().tier1_amber),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -674,9 +688,9 @@ pub(super) fn inventory_inspector_panel<'a>(
     let (code, t_bg, t_fg) = component_tile_spec(entry.kind);
     let folder_lbl = folder_attribution_label(&entry.folder_role);
     let (folder_bg, folder_fg) = if matches!(entry.folder_role, FolderRole::Primary) {
-        theme::PILL_GLOBAL
+        theme::palette().pill_global
     } else {
-        (theme::TRACK_BG, theme::FG_MUTED)
+        (theme::palette().track_bg, theme::palette().fg_muted)
     };
     let collisions = project
         .map(|p| entry_collisions(p, entry))
@@ -695,8 +709,8 @@ pub(super) fn inventory_inspector_panel<'a>(
             pill(folder_lbl, folder_bg, folder_fg, None),
             pill(
                 platform_label(entry.platform),
-                theme::TRACK_BG,
-                theme::FG_MUTED,
+                theme::palette().track_bg,
+                theme::palette().fg_muted,
                 None,
             ),
             risk_tier_pill(entry.risk_tier),
@@ -707,7 +721,7 @@ pub(super) fn inventory_inspector_panel<'a>(
             entry.relative_path, entry.token_estimate.total_tokens
         ))
         .size(10)
-        .color(theme::FG_SUBTLE),
+        .color(theme::palette().fg_subtle),
     ]
     .spacing(8);
 
@@ -719,9 +733,9 @@ pub(super) fn inventory_inspector_panel<'a>(
             ))
     {
         let accent = if entry.risk_tier == RiskTier::Tier2Runtime {
-            theme::TIER2_RED
+            theme::palette().tier2_red
         } else {
-            theme::TIER1_AMBER
+            theme::palette().tier1_amber
         };
         let notice = if entry.risk_tier == RiskTier::Tier2Runtime {
             "Unmanaged Tier 2 external server/runtime config — review carefully."
@@ -747,11 +761,11 @@ pub(super) fn inventory_inspector_panel<'a>(
         let mut warn_col = column![
             text(format!("COLLISION WARNINGS ({})", collisions.len()))
                 .size(10)
-                .color(theme::TIER1_AMBER),
+                .color(theme::palette().tier1_amber),
         ]
         .spacing(3);
         for w in collisions.iter().take(2) {
-            warn_col = warn_col.push(text(&w.message).size(10).color(theme::FG_SOFT));
+            warn_col = warn_col.push(text(&w.message).size(10).color(theme::palette().fg_soft));
         }
         body_col = body_col.push(
             container(warn_col)
@@ -787,10 +801,15 @@ pub(super) fn file_path_inspector_panel<'a>(
         .unwrap_or_else(|| path.to_path_buf());
 
     let mut body_col = column![
-        inspector_header("FIL", theme::PILL_LOCAL.0, theme::PILL_LOCAL.1, file_name),
+        inspector_header(
+            "FIL",
+            theme::palette().pill_local.0,
+            theme::palette().pill_local.1,
+            file_name
+        ),
         text(path.display().to_string())
             .size(10)
-            .color(theme::FG_SUBTLE),
+            .color(theme::palette().fg_subtle),
     ]
     .spacing(8);
 

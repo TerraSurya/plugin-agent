@@ -32,7 +32,7 @@ pub(super) fn dependency_recommendation_banner(
             .padding([5, 10])
             .style(theme::primary_button)
             .on_press(Message::StageRecommendedDependencies),
-        button(text("Dismiss").size(11).color(theme::FG_MUTED))
+        button(text("Dismiss").size(11).color(theme::palette().fg_muted))
             .padding([5, 10])
             .style(theme::ghost_button)
             .on_press(Message::DismissDependencyRecommendations),
@@ -41,8 +41,8 @@ pub(super) fn dependency_recommendation_banner(
     if rec.over_budget {
         actions = actions.push(pill(
             "Over Budget",
-            theme::PILL_DANGER.0,
-            theme::PILL_DANGER.1,
+            theme::palette().pill_danger.0,
+            theme::palette().pill_danger.1,
             None,
         ));
     }
@@ -51,19 +51,19 @@ pub(super) fn dependency_recommendation_banner(
             row![
                 text(format!("Recommended dependencies for '{}'", rec.root_id))
                     .size(13)
-                    .color(theme::FG),
+                    .color(theme::palette().fg),
                 Space::new().width(Length::Fill),
                 text(format!("+~{} tok · {budget_note}", rec.incremental_tokens))
                     .size(11)
                     .color(if rec.over_budget {
-                        theme::TIER2_RED
+                        theme::palette().tier2_red
                     } else {
-                        theme::FG_MUTED
+                        theme::palette().fg_muted
                     }),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            text(dep_list).size(11).color(theme::FG_SOFT),
+            text(dep_list).size(11).color(theme::palette().fg_soft),
             actions,
         ]
         .spacing(8),
@@ -89,7 +89,7 @@ pub(super) fn cross_source_collision_banner(
         lines = lines.push(
             text(format!("• {} ({map_hint})", col.message))
                 .size(11)
-                .color(theme::FG_SOFT),
+                .color(theme::palette().fg_soft),
         );
     }
     let btn_label = if namespacing_enabled {
@@ -107,14 +107,14 @@ pub(super) fn cross_source_collision_banner(
                         "COLLISION"
                     },
                     if namespacing_enabled {
-                        theme::PILL_GLOBAL.0
+                        theme::palette().pill_global.0
                     } else {
-                        theme::PILL_DANGER.0
+                        theme::palette().pill_danger.0
                     },
                     if namespacing_enabled {
-                        theme::PILL_GLOBAL.1
+                        theme::palette().pill_global.1
                     } else {
-                        theme::PILL_DANGER.1
+                        theme::palette().pill_danger.1
                     },
                     None,
                 ),
@@ -123,7 +123,7 @@ pub(super) fn cross_source_collision_banner(
                     collisions.len()
                 ))
                 .size(13)
-                .color(theme::FG),
+                .color(theme::palette().fg),
                 Space::new().width(Length::Fill),
                 button(text(btn_label).size(11))
                     .padding([5, 10])

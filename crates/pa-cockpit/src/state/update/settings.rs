@@ -14,6 +14,11 @@ impl Cockpit {
     pub(super) fn handle_settings_msg(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::SettingsSearchChanged(v) => self.settings_search = v,
+            Message::SetThemeMode(mode) => {
+                self.theme_mode = mode;
+                crate::theme::set_theme(mode);
+                self.persist();
+            }
             Message::SetDefaultMode(m) => {
                 self.default_mode = m;
                 self.persist();

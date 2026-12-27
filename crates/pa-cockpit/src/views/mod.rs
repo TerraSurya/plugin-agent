@@ -83,8 +83,8 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
             .push(
                 button(
                     row![
-                        icons::icon(icons::SIDEBAR_TOGGLE, 14.0, theme::FG_MUTED),
-                        text("Sidebar").size(12).color(theme::FG_MUTED),
+                        icons::icon(icons::SIDEBAR_TOGGLE, 14.0, theme::palette().fg_muted),
+                        text("Sidebar").size(12).color(theme::palette().fg_muted),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -97,9 +97,9 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
                 icons::ARROW_LEFT,
                 14.0,
                 if app.nav_back.is_empty() {
-                    theme::FG_SUBTLE
+                    theme::palette().fg_subtle
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 },
                 Message::NavigateBack,
                 "Navigate back (Alt+Left)",
@@ -108,9 +108,9 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
                 icons::ARROW_RIGHT,
                 14.0,
                 if app.nav_forward.is_empty() {
-                    theme::FG_SUBTLE
+                    theme::palette().fg_subtle
                 } else {
-                    theme::FG_MUTED
+                    theme::palette().fg_muted
                 },
                 Message::NavigateForward,
                 "Navigate forward (Alt+Right)",
@@ -121,7 +121,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
         top_bar_row = top_bar_row.push(icon_btn(
             icons::SIDEBAR_TOGGLE,
             14.0,
-            theme::FG_MUTED,
+            theme::palette().fg_muted,
             Message::ToggleRightSidebar,
             "Open right sidebar (Ctrl+Shift+B)",
         ));
@@ -129,7 +129,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
     top_bar_row = top_bar_row.push(icon_btn(
         icons::MORE_VERTICAL,
         14.0,
-        theme::FG_MUTED,
+        theme::palette().fg_muted,
         Message::OpenWorkspaceMenu,
         "Workspace actions",
     ));
