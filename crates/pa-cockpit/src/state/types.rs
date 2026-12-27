@@ -210,7 +210,16 @@ impl Default for PreviewCache {
 pub struct SyncStateCache {
     pub component_sync_states: BTreeMap<String, ComponentSyncState>,
     pub disk_conflicts: BTreeSet<(PathBuf, String)>,
-    pub present_disk_paths: BTreeSet<String>,
+    pub targets: Vec<TargetDiskState>,
+}
+
+/// One entry per required root, including roots without any ownership records.
+#[derive(Debug, Clone, Default)]
+pub struct TargetDiskState {
+    /// Paths and config keys use the same spelling as the sync plan.
+    /// Team entries identify their source and component. Overlays store hashes only.
+    pub owners: BTreeMap<String, Option<(String, String)>>,
+    pub verified: BTreeSet<String>,
     pub synced_gateway_roots: BTreeSet<String>,
 }
 

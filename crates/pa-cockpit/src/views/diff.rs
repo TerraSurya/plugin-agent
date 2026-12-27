@@ -72,11 +72,8 @@ pub(super) fn diff_sync_view<'a>(
             } else {
                 format!("paths: {}", target_res.effective_scopes.join(", "))
             };
-            target_cards = target_cards.push(diff_target_card(
-                heading,
-                scope_lbl,
-                &target_res.report.plan.changes,
-            ));
+            target_cards =
+                target_cards.push(diff_target_card(heading, scope_lbl, &target_res.report));
         }
     } else if let Some(rep) = &project.last_report {
         for p in &rep.excluded_overlay_paths {
@@ -89,7 +86,7 @@ pub(super) fn diff_sync_view<'a>(
             } else {
                 format!("paths: {}", project.scope_glob.trim())
             },
-            &rep.plan.changes,
+            rep,
         ));
     } else {
         if project.injection_mode == InjectionMode::LocalOverlay {
@@ -187,8 +184,9 @@ pub(super) fn diff_sync_view<'a>(
 pub(super) fn diff_target_card<'a>(
     heading: String,
     scope_lbl: String,
-    plan_changes: &'a [pa_core::PlannedFileChange],
+    report: &'a pa_core::InjectionReport,
 ) -> Element<'a, Message> {
+    let plan_changes = &report.plan.changes;
     let mut rows = column![].spacing(0);
     if plan_changes.is_empty() {
         rows = rows.push(
@@ -205,6 +203,10 @@ pub(super) fn diff_target_card<'a>(
                 rows = rows.push(thin_divider());
             }
             let (badge, (bg, fg)) = match ch.action {
+                SyncActionKind::Create | SyncActionKind::Update if !report.dry_run => {
+                    ("WRITTEN", theme::PILL_TEAM)
+                }
+                SyncActionKind::Remove if !report.dry_run => ("REMOVED", theme::PILL_TEAM),
                 SyncActionKind::Create | SyncActionKind::Update => ("WRITE", theme::PILL_GLOBAL),
                 SyncActionKind::Remove => ("REMOVE", theme::PILL_WARN),
                 SyncActionKind::ConflictLocalModified => ("CONFLICT", theme::PILL_DANGER),

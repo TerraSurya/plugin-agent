@@ -1946,7 +1946,7 @@ fn issue_144_mcp_config_attribution_is_scoped_per_server_key() {
         ComponentSyncState::Staged
     );
 
-    // last_multi_report: conflict on mcp-a must NOT mark mcp-b as Conflict.
+    // An unchanged report alone cannot prove that mcp-b exists or is managed.
     app.projects[0].last_multi_report = Some(pa_core::MultiTargetInjectionReport {
         dry_run: true,
         targets: vec![pa_core::TargetSyncResult {
@@ -1997,10 +1997,41 @@ fn issue_144_mcp_config_attribution_is_scoped_per_server_key() {
             "mcp-b",
             Some(ComponentKind::McpServer)
         ),
+        ComponentSyncState::Staged
+    );
+    // With a verified key, the conflict on mcp-a must not affect mcp-b.
+    let val_b = r#"{"command":"echo"}"#;
+    fs::write(
+        proj_dir.join(".mcp.json"),
+        format!(r#"{{"mcpServers":{{"mcp-a":{val_a},"mcp-b":{val_b}}}}}"#),
+    )
+    .unwrap();
+    let key_b = pa_core::encode_overlay_config_key(".mcp.json", "/mcpServers/mcp-b");
+    let hash_b = pa_core::canonical_value_hash(pa_core::ConfigFormat::Json, val_b).unwrap();
+    let root = proj_dir.to_string_lossy();
+    app.projects[0]
+        .overlay_hashes
+        .get_mut(root.as_ref())
+        .unwrap()
+        .insert(key_b.clone(), hash_b);
+    app.projects[0].refresh_disk_sync_cache();
+    assert_eq!(
+        app.component_sync_state(
+            &app.projects[0],
+            "local",
+            "mcp-b",
+            Some(ComponentKind::McpServer)
+        ),
         ComponentSyncState::Synced
     );
 
     // cached_disk_conflicts: conflict on mcp-a must NOT mark mcp-b (or gateway skill) as Conflict.
+    app.projects[0]
+        .overlay_hashes
+        .get_mut(root.as_ref())
+        .unwrap()
+        .remove(&key_b);
+    app.projects[0].refresh_disk_sync_cache();
     app.projects[0].last_multi_report = None;
     app.projects[0]
         .cached_disk_conflicts
@@ -2182,4 +2213,177 @@ fn issue_144_member_folder_add_refreshes_disk_sync_and_non_active_caches() {
             .any(|(_, id, rel)| id == "src-b--dup" && rel.contains("/src-b--dup/")),
         "compute_desired_collision_targets must prefix colliding slugs when namespacing is enabled: {after_targets:?}"
     );
+}
+
+fn badge_fixture(tmp: &TempDir, mode: InjectionMode) -> Cockpit {
+    let src = tmp.path().join("source");
+    let skill = write_skill(&src, "alpha", "Badge test");
+    let refs = skill.parent().unwrap().join("references");
+    fs::create_dir_all(&refs).unwrap();
+    fs::write(refs.join("deep.md"), "original").unwrap();
+    for folder in ["primary", "external"] {
+        fs::create_dir_all(tmp.path().join(folder).join(".git/info")).unwrap();
+    }
+    let mut app = boot_isolated(tmp.path());
+    app.sources = vec![SourceConfig {
+        id: "local".into(),
+        provider: ProviderKind::Local,
+        location: src.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    }];
+    let mut project = ProjectEntry::new(
+        "Badges",
+        tmp.path().join("primary").to_string_lossy(),
+        false,
+    );
+    project.injection_mode = mode;
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project.selected_ids.insert("local::alpha".into());
+    app.projects.push(project);
+    app.active_project_idx = 0;
+    app.reload_all_sources();
+    app
+}
+
+fn assert_badge(app: &Cockpit, expected: ComponentSyncState) {
+    let p = &app.projects[0];
+    assert_eq!(
+        app.cached_component_sync_state(p, "local", "alpha"),
+        expected
+    );
+    assert_eq!(
+        app.cached_project_staged_and_conflict_counts(p),
+        (
+            usize::from(expected == ComponentSyncState::Staged),
+            usize::from(expected == ComponentSyncState::Conflict)
+        )
+    );
+}
+
+#[test]
+fn issue_224_all_targets_require_ownership_and_complete_outputs() {
+    use ComponentSyncState::{Staged, Synced};
+    for mode in [InjectionMode::TeamCommitted, InjectionMode::LocalOverlay] {
+        let tmp = TempDir::new("224-targets");
+        let mut app = badge_fixture(&tmp, mode);
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+        let external = tmp.path().join("external");
+        let _ = app.update(Message::MemberFolderPicked(Some(
+            external.to_string_lossy().into_owned(),
+        )));
+        assert_badge(&app, Staged);
+        app.run_injection(true);
+        assert_badge(&app, Staged);
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+        fs::remove_file(external.join(".claude/skills/alpha/references/deep.md")).unwrap();
+        let mut app = boot_isolated(tmp.path());
+        assert_badge(&app, Staged);
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+        match mode {
+            InjectionMode::TeamCommitted => {
+                fs::remove_file(external.join(".plugin-agent/lock.json")).unwrap()
+            }
+            InjectionMode::LocalOverlay => {
+                app.projects[0]
+                    .overlay_hashes
+                    .remove(external.to_str().unwrap());
+            }
+        }
+        app.projects[0].refresh_disk_sync_cache();
+        app.refresh_derived_caches();
+        assert_badge(&app, Staged);
+    }
+}
+
+#[test]
+fn issue_224_external_reference_conflict_beats_clean_and_pending_files() {
+    use ComponentSyncState::{Conflict, Synced};
+    for mode in [InjectionMode::TeamCommitted, InjectionMode::LocalOverlay] {
+        let tmp = TempDir::new("224-conflict");
+        let mut app = badge_fixture(&tmp, mode);
+        let ext = tmp.path().join("external");
+        let _ = app.update(Message::MemberFolderPicked(Some(
+            ext.to_string_lossy().into_owned(),
+        )));
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+        let rel = ".claude/skills/alpha/references/deep.md";
+        fs::write(ext.join(rel), "local edit").unwrap();
+        let mut app = boot_isolated(tmp.path());
+        assert_badge(&app, Conflict);
+        fs::remove_file(tmp.path().join("primary").join(rel)).unwrap();
+        app.run_injection(true);
+        let report = app.projects[0].last_multi_report.as_ref().unwrap();
+        assert!(
+            report
+                .targets
+                .iter()
+                .any(|t| !t.is_primary && t.report.skipped_conflicts.iter().any(|p| p == rel))
+        );
+        assert_badge(&app, Conflict);
+        app.run_injection(false);
+        assert_badge(&app, Conflict);
+        assert_eq!(fs::read_to_string(ext.join(rel)).unwrap(), "local edit");
+        fs::write(ext.join(rel), "original").unwrap();
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+    }
+}
+
+#[test]
+fn issue_224_each_external_config_key_contributes_to_the_badge() {
+    use ComponentSyncState::{Conflict, Staged, Synced};
+    for mode in [InjectionMode::TeamCommitted, InjectionMode::LocalOverlay] {
+        let tmp = TempDir::new("224-keys");
+        let mut app = badge_fixture(&tmp, mode);
+        let src = tmp.path().join("source");
+        fs::write(src.join("plugin-source.json"), r#"{"name":"fixture","components":[{"id":"alpha","kind":"mcp-server","path":"servers.json"}]}"#).unwrap();
+        fs::write(
+            src.join("servers.json"),
+            r#"{"mcpServers":{"first":{"command":"echo","args":[]},"second":{"command":"echo","args":[]}}}"#,
+        )
+        .unwrap();
+        app.reload_all_sources();
+        let ext = tmp.path().join("external");
+        let _ = app.update(Message::MemberFolderPicked(Some(
+            ext.to_string_lossy().into_owned(),
+        )));
+        app.run_injection(false);
+        assert_badge(&app, Synced);
+        let path = ext.join(".mcp.json");
+        let first_only = r#"{"mcpServers":{"first":{"command":"echo","args":[]}}}"#;
+        fs::write(&path, first_only).unwrap();
+        let mut app = boot_isolated(tmp.path());
+        assert_badge(&app, Staged);
+        app.run_injection(true);
+        assert_badge(&app, Staged);
+        fs::write(&path, first_only.replace("echo", "modified")).unwrap();
+        app.run_injection(true);
+        assert_badge(&app, Conflict);
+    }
+}
+
+#[test]
+fn issue_224_gateway_requires_the_selected_source_in_each_target() {
+    use ComponentSyncState::{Staged, Synced};
+    let tmp = TempDir::new("224-gateway");
+    let mut app = badge_fixture(&tmp, InjectionMode::TeamCommitted);
+    let ext = tmp.path().join("external");
+    let _ = app.update(Message::MemberFolderPicked(Some(
+        ext.to_string_lossy().into_owned(),
+    )));
+    app.projects[0].injection_strategy = InjectionStrategy::McpGateway;
+    app.run_injection(false);
+    assert_badge(&app, Synced);
+    // Simulate a verified external gateway that serves only another source.
+    let cache = &mut app.projects[0].sync_state_cache;
+    assert_eq!(cache.targets.len(), 2);
+    cache.targets[1].synced_gateway_roots.clear();
+    app.refresh_derived_caches();
+    assert_badge(&app, Staged);
 }
