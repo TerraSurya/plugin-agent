@@ -100,6 +100,36 @@ pub struct InjectionReport {
     pub updated_lockfile: ProjectLockfile,
 }
 
+impl InjectionReport {
+    /// Whole-file ownership for this target after a successful overlay sync.
+    /// The plan contains the hashes of the actual scoped bytes for this target.
+    /// Config keys are handled separately by the key-level merge.
+    pub fn overlay_file_hashes(&self, desired: &[DesiredInjection]) -> BTreeMap<String, String> {
+        let paths: BTreeSet<_> = desired
+            .iter()
+            .filter(|item| item.mode == InjectionMode::LocalOverlay)
+            .map(|item| item.target_rel_path.as_str())
+            .collect();
+        self.plan
+            .changes
+            .iter()
+            .filter(|change| paths.contains(change.relative_path.as_str()))
+            .filter_map(|change| {
+                let hash = match change.action {
+                    SyncActionKind::Create | SyncActionKind::Update => change.desired_hash.as_ref(),
+                    SyncActionKind::Unchanged if change.previous_hash.is_some() => {
+                        change.desired_hash.as_ref()
+                    }
+                    // Matching user files stay unmanaged. The caller retains any
+                    // existing overlay record for conflicts, including failed removals.
+                    _ => None,
+                }?;
+                Some((change.relative_path.clone(), hash.clone()))
+            })
+            .collect()
+    }
+}
+
 /// Option B2 hybrid classification of a member folder relative to `primary_folder`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemberFolderKind {
@@ -1077,6 +1107,8 @@ pub fn apply_project_injection_with_patches(
         .filter(|d| {
             d.mode == InjectionMode::LocalOverlay
                 && !untracked_preexisting.contains(d.target_rel_path.as_str())
+                && (!skipped_set.contains(d.target_rel_path.as_str())
+                    || previous_overlay_hashes.contains_key(&d.target_rel_path))
         })
         .map(|d| d.target_rel_path.clone())
         .collect();

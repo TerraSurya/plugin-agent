@@ -1921,3 +1921,80 @@ fn issue_205_budget_parity_external_drift_gateway_roots_and_utf8_truncate() {
         ComponentSyncState::Staged
     );
 }
+
+#[test]
+fn overlay_ownership_is_independent_for_matching_and_new_targets() {
+    let cfg = TempConfigGuard::new("overlay-ownership");
+    let base = cfg.path.parent().unwrap();
+    let src = base.join("source");
+    let primary = base.join("primary");
+    let member = base.join("member");
+    let rel = ".claude/skills/demo/SKILL.md";
+    let body = "---\nname: demo\ndescription: Demo\n---\nOriginal\n";
+    let upstream = src.join("skills/demo/SKILL.md");
+    write_test_file(&upstream, body);
+    write_test_file(&primary.join(rel), body);
+    let mcp = r#"{"mcpServers":{"custom":{"command":"echo","args":[]}}}"#;
+    write_test_file(&primary.join(".mcp.json"), mcp);
+    write_test_file(&src.join("mcp/custom.json"), mcp);
+    write_test_file(
+        &src.join("plugin-source.json"),
+        r#"{
+        "name":"fixture","version":"1.0.0","description":"Fixture",
+        "targets":{"claude-code":{}},
+        "components":[
+            {"id":"demo","kind":"skill","path":"skills/demo/SKILL.md"},
+            {"id":"custom","kind":"mcp-server","path":"mcp/custom.json","platforms":["claude-code"]}
+        ]
+    }"#,
+    );
+    for folder in [&primary, &member] {
+        fs::create_dir_all(folder.join(".git/info")).unwrap();
+    }
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    app.sources.push(SourceConfig {
+        id: "local".into(),
+        provider: ProviderKind::Local,
+        location: src.to_string_lossy().into_owned(),
+        git_ref: None,
+        enabled: true,
+        pinned_sha: None,
+    });
+    let mut project = crate::state::ProjectEntry::new("demo", primary.to_string_lossy(), false);
+    project.injection_mode = InjectionMode::LocalOverlay;
+    project.target_platform = PlatformTarget::ClaudeCode;
+    project
+        .member_folders
+        .push(member.to_string_lossy().into_owned());
+    project
+        .selected_ids
+        .insert(make_selection_key("local", "demo"));
+    project
+        .selected_ids
+        .insert(make_selection_key("local", "custom"));
+    app.projects.push(project);
+    app.reload_all_sources();
+    app.run_injection(false);
+    assert_eq!(fs::read_to_string(member.join(rel)).unwrap(), body);
+    assert_eq!(app.projects[0].overlay_hashes.len(), 1);
+    assert!(app.projects[0].overlay_hashes[member.to_str().unwrap()].contains_key(rel));
+    let config_key = pa_core::encode_overlay_config_key(".mcp.json", "/mcpServers/custom");
+    assert!(app.projects[0].overlay_hashes[member.to_str().unwrap()].contains_key(&config_key));
+    let changed = body.replace("Original", "Updated");
+    fs::write(upstream, &changed).unwrap();
+    app.reload_all_sources();
+    app.run_injection(false);
+    assert_eq!(fs::read_to_string(primary.join(rel)).unwrap(), body);
+    assert_eq!(fs::read_to_string(member.join(rel)).unwrap(), changed);
+    app.projects[0].selected_ids.clear();
+    app.run_injection(false);
+    assert!(app.projects[0].overlay_hashes.is_empty());
+    assert!(!member.join(rel).exists());
+    assert_eq!(fs::read_to_string(primary.join(".mcp.json")).unwrap(), mcp);
+    assert!(
+        !fs::read_to_string(member.join(".mcp.json"))
+            .unwrap()
+            .contains("custom")
+    );
+    assert_eq!(fs::read_to_string(primary.join(rel)).unwrap(), body);
+}
