@@ -179,6 +179,16 @@ fn scans_primary_subfolder_external_and_all_platforms() {
         find(&primary, ".agents/skills/team-skill/SKILL.md").ownership,
         ComponentOwnership::ManagedTeam
     );
+    // Shared `.agents/*` directories must stay platform-neutral instead of favoring Antigravity.
+    assert_eq!(
+        find(&primary, ".agents/skills/team-skill/SKILL.md").platform,
+        None
+    );
+    assert_eq!(find(&primary, ".agents/rules/local-rule.md").platform, None);
+    assert_eq!(
+        find(&primary, ".codex/rules/style.md").platform,
+        Some(PlatformTarget::Codex)
+    );
     assert_eq!(
         find(&primary, ".mcp.json").ownership,
         ComponentOwnership::ManagedTeam
