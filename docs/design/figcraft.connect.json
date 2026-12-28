@@ -5,113 +5,217 @@
       "component": "LeftSidebarRail",
       "language": "raw",
       "name": "sidebar_rail",
-      "template": "sidebar_rail(&self.active_nav, &self.projects, self.active_project.as_deref())",
+      "template": "sidebar_rail(app)",
       "source": "crates/pa-cockpit/src/views/shell.rs",
-      "notes": "Antigravity-style 252px dark-slate (#111214) navigation rail with + New Project CTA, primary nav, collapsible tree sections, and pinned Settings footer."
+      "notes": "Navigation, projects, sources and Settings."
     },
     {
       "component": "SegmentedSwitcher",
       "language": "raw",
       "name": "segmented_switcher",
-      "template": "segmented_switcher(&items, active_index, Message::SwitchSubTab)",
+      "template": "segmented_switcher(items)",
       "source": "crates/pa-cockpit/src/controls.rs",
-      "notes": "Pill segmented control for Catalog | Installed and Overview | Injected | Diff (N)."
+      "notes": "Labels, selected flags and actions in display order."
     },
     {
       "component": "ToggleSwitch",
       "language": "raw",
       "name": "toggle_switch",
-      "template": "toggle_switch(enabled, Message::ToggleSetting)",
+      "template": "toggle_switch(enabled, on_toggle)",
       "source": "crates/pa-cockpit/src/controls.rs",
-      "notes": "Modern pill switch (#3B82F6 ON / #2A2C32 OFF) replacing v1 [x]/[ ] buttons."
+      "notes": "Thumb contrast proposal tracked in #242."
     },
     {
       "component": "ModeCard/Selected",
       "language": "raw",
       "name": "selectable_mode_card",
-      "template": "selectable_mode_card(icon, title, desc, selected, on_press)",
+      "template": "selectable_mode_card(icon_bytes, title, desc, selected, on_press)",
       "source": "crates/pa-cockpit/src/controls.rs",
-      "notes": "2-column selectable mode card for Team-Committed vs Local Overlay defaults."
+      "notes": "Project injection mode."
     },
     {
       "component": "CatalogItemExample",
       "language": "raw",
-      "name": "catalog_grid_item",
-      "template": "catalog_grid_item(entry, on_inspect, on_quick_add)",
+      "name": "catalog_item_cell",
+      "template": "catalog_item_cell(app, comp)",
       "source": "crates/pa-cockpit/src/views/catalog.rs",
-      "notes": "Borderless 2-column catalog item: 36x36 rounded tile, title, optional badge, 1-line truncated description, single right action (+ or more)."
+      "notes": "Catalog selection and staging."
     },
     {
       "component": "DenseRowExample",
       "language": "raw",
-      "name": "dense_skill_row",
-      "template": "dense_skill_row(entry, on_inspect, on_menu)",
-      "source": "crates/pa-cockpit/src/views/catalog.rs",
-      "notes": "1-line dense accordion row under Skills & Rules / Custom Agents / MCP Servers / Hooks."
+      "name": "accordion_section",
+      "template": "accordion_section(app, title, count, open, on_toggle, items)",
+      "source": "crates/pa-cockpit/src/views/installed.rs",
+      "notes": "Example row in an installed group."
     },
     {
       "component": "GroupedFolderCard",
       "language": "raw",
-      "name": "folders_card",
-      "template": "folders_card(&project.folders, Message::AddFolder, Message::RemoveFolder)",
+      "name": "project_workspace_view",
+      "template": "project_workspace_view(app, budget, breakdown)",
       "source": "crates/pa-cockpit/src/views/project.rs",
-      "notes": "Grouped rounded card with Primary/Member rows and integrated full-width + Add Folder footer (native folder picker)."
+      "notes": "Folder management in the project overview."
     },
     {
       "component": "TokenBreakdownPreview",
       "language": "raw",
-      "name": "estimated_context_cost_card",
-      "template": "summarize_budget(&estimates, limit)",
+      "name": "summarize_budget",
+      "template": "summarize_budget(estimates, budget_limit)",
       "source": "crates/pa-core/src/tokens.rs",
-      "notes": "Pre-flight Estimated Context Cost card (NOT live AI usage): Rules bar + stacked multi-segment bar (Skills/MCP/Hooks) + expandable per-file breakdown rows."
+      "notes": "Base projection before additional costs. No live usage."
     },
     {
       "component": "ProjectContextMenu",
       "language": "raw",
       "name": "project_context_menu",
-      "template": "project_context_menu(&project, is_pinned)",
-      "source": "crates/pa-cockpit/src/views/shell.rs",
-      "notes": "Floating popover (#18191C, r=10) anchored to hovered project row ⋮ icon: Pin/Unpin, Copy Name, Project Settings, Show in File Manager, Delete Project."
+      "template": "project_context_menu(app, idx)",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
+      "notes": "Actions for a single sidebar project."
     },
     {
       "component": "CreateProjectModal",
       "language": "raw",
       "name": "create_project_modal",
-      "template": "create_project_modal(&self.draft_folders, self.create_tab)",
+      "template": "create_project_modal(app)",
       "source": "crates/pa-cockpit/src/views/modals.rs",
-      "notes": "Minimal 460px Create Project modal with Local Machine | Remote (Planned · Discussion #58) segmented tabs and full-width + Add Folder native picker."
+      "notes": "Pick a local folder or paste and add a path."
     },
     {
       "component": "RightInspectorDrawer",
       "language": "raw",
-      "name": "inspector_drawer",
-      "template": "inspector_drawer(selected_item, &graph_preview, &budget)",
+      "name": "right_sidebar_pane",
+      "template": "right_sidebar_pane(app)",
       "source": "crates/pa-cockpit/src/views/inspector.rs",
-      "notes": "360px contextual right drawer showing 3-tier token cost, transitive dependencies, paths: frontmatter, and SHA pin."
+      "notes": "Contextual inspector and quick access."
     },
     {
       "component": "Modal_Tier1_Approval",
       "language": "raw",
-      "name": "tier1_approval_modal",
-      "template": "tier1_approval_modal(&pending_script, Message::ApproveTier1, Message::CancelModal)",
+      "name": "risk_modal",
+      "template": "risk_modal(viewport_w, badge, accent, title, body, item_id, confirm_label, on_confirm)",
       "source": "crates/pa-cockpit/src/views/modals.rs",
-      "notes": "Explicit approval gate before writing executable scripts or hooks (zero auto-exec)."
+      "notes": "Explicit approval. The overlay supplies the tier and action."
     },
     {
       "component": "Modal_Tier2_Bootstrap",
       "language": "raw",
-      "name": "tier2_bootstrap_modal",
-      "template": "tier2_bootstrap_modal(&runtime_spec, Message::BootstrapTier2, Message::CancelModal)",
+      "name": "risk_modal",
+      "template": "risk_modal(viewport_w, badge, accent, title, body, item_id, confirm_label, on_confirm)",
       "source": "crates/pa-cockpit/src/views/modals.rs",
-      "notes": "Explicit approval gate for non-vendored external runtimes with env allowlist and isolated cache dir."
+      "notes": "Explicit approval. The overlay supplies the tier and action."
     },
     {
       "component": "SettingsModal_920x640",
       "language": "raw",
       "name": "settings_modal",
-      "template": "settings_modal(&self.settings, &self.projects, self.active_settings_section)",
+      "template": "settings_modal(app, active)",
       "source": "crates/pa-cockpit/src/views/settings.rs",
-      "notes": "2-column floating overlay modal (920x640) matching Antigravity Desktop Settings structure."
+      "notes": "Section navigation and selected preferences."
+    },
+    {
+      "component": "CockpitShell",
+      "language": "raw",
+      "name": "root_view",
+      "template": "root_view(app)",
+      "source": "crates/pa-cockpit/src/views/mod.rs",
+      "notes": "Desktop workspace under the Settings overlay."
+    },
+    {
+      "component": "PluginsManage",
+      "language": "raw",
+      "name": "view",
+      "template": "view(app)",
+      "source": "crates/pa-cockpit/src/views/install.rs",
+      "notes": "Global OpenCode declarations are read-only."
+    },
+    {
+      "component": "InstalledAccordion",
+      "language": "raw",
+      "name": "plugins_installed_view",
+      "template": "plugins_installed_view(app)",
+      "source": "crates/pa-cockpit/src/views/installed.rs",
+      "notes": "Installed groups and filtering."
+    },
+    {
+      "component": "ProjectInventory",
+      "language": "raw",
+      "name": "project_injected_view",
+      "template": "project_injected_view(app, _budget)",
+      "source": "crates/pa-cockpit/src/views/inventory.rs",
+      "notes": "Origin, folder, platform and kind filters."
+    },
+    {
+      "component": "DiffAndSync",
+      "language": "raw",
+      "name": "diff_sync_view",
+      "template": "diff_sync_view(app, _budget)",
+      "source": "crates/pa-cockpit/src/views/diff.rs",
+      "notes": "Target preview with inline conflicts. Matrix options are planned."
+    },
+    {
+      "component": "GitAndCacheEntry",
+      "language": "raw",
+      "name": "git_cache_settings_section",
+      "template": "git_cache_settings_section(app)",
+      "source": "crates/pa-cockpit/src/views/settings_sections.rs",
+      "notes": "The menu opens the Git and cache settings panel."
+    },
+    {
+      "component": "OwnershipBadge",
+      "language": "raw",
+      "name": "ownership_pill",
+      "template": "ownership_pill(ownership, long_native)",
+      "source": "crates/pa-cockpit/src/views/badges.rs",
+      "notes": "Source ownership, separate from platform."
+    },
+    {
+      "component": "DependencyNotice",
+      "language": "raw",
+      "name": "dependency_recommendation_banner",
+      "template": "dependency_recommendation_banner(rec)",
+      "source": "crates/pa-cockpit/src/views/banners.rs",
+      "notes": "Missing dependencies and projected cost."
+    },
+    {
+      "component": "GroupStageModal",
+      "language": "raw",
+      "name": "group_stage_modal",
+      "template": "group_stage_modal(viewport_w, preview)",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
+      "notes": "Review compatible candidates before staging."
+    },
+    {
+      "component": "WorkspaceOverflowMenu",
+      "language": "raw",
+      "name": "workspace_overflow_menu",
+      "template": "workspace_overflow_menu(app)",
+      "source": "crates/pa-cockpit/src/views/modals.rs",
+      "notes": "Workspace actions and inspector visibility."
+    },
+    {
+      "component": "StatusToastBar",
+      "language": "raw",
+      "name": "status_toast_bar",
+      "template": "status_toast_bar(app)",
+      "source": "crates/pa-cockpit/src/views/shell.rs",
+      "notes": "Progress and dismissible results."
+    },
+    {
+      "component": "FileEditor",
+      "language": "raw",
+      "name": "file_ru_section",
+      "template": "file_ru_section(app, file)",
+      "source": "crates/pa-cockpit/src/views/inspector.rs",
+      "notes": "Edit an eligible file, then save or resolve a dirty navigation request."
+    },
+    {
+      "component": "ProjectRail",
+      "language": "raw",
+      "name": "sidebar_rail",
+      "template": "sidebar_rail(app)",
+      "source": "crates/pa-cockpit/src/views/shell.rs",
+      "notes": "Current project navigation."
     }
   ]
 }
