@@ -59,6 +59,7 @@ Use the [CI workflow](.github/workflows/ci.yml) as the reference. `builders` and
 
 ```bash
 bash tools/check-workspace.sh
+python3 tools/check-design.py
 cargo build --locked -p pa-cli
 export PATH="$PWD/target/debug:$PATH"
 python3 -m unittest discover -s tests -v
@@ -79,9 +80,13 @@ Check [plugin placement](docs/plugin-placement.md) first. Run native application
 
 ```bash
 cargo fmt --all -- --check
+cargo fetch --locked --target x86_64-unknown-linux-gnu
+python3 tools/linux-notices.py "$(mktemp -d)"
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
+
+The `rust` job generates the same Linux dependency notices as release packaging on every PR to `main`. Fetch the locked Linux dependencies before running the offline generator. If it reports a missing license, review that crate and version before adding a supplement.
 
 ### Workflow dependencies
 
