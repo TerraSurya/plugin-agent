@@ -1,26 +1,46 @@
-# Design System v2.1 (`plugin-agent.figcraft`)
+# Plugin Agent Design System v3.0
 
-Single-file FigCraft Source of Truth for **all** `plugin-agent` UI/UX (`pa-cockpit` desktop app, in-app icons, Option A hybrid monochrome tokens, reusable Iced `0.14` components, safety modals, and post-`v0.1.0` concepts).
+Open [plugin-agent.figcraft](plugin-agent.figcraft) in FigCraft Desktop. This is the editable master for the v0.9.0 Cockpit design work in [#241](https://github.com/TerraSurya/plugin-agent/issues/241). The Linux examples use [v0.8.1](../releases/v0.8.1.md) as their behavioral baseline. The design version is independent of the Cargo version.
 
-> Aligned with **9 live Google Antigravity Desktop visual references** documented in [Issue #56](https://github.com/TerraSurya/plugin-agent/issues/56). Remote Workspace tab RFC is tracked in [Discussion #58](https://github.com/TerraSurya/plugin-agent/discussions/58).
+## Find a screen
 
-## Files
-- `plugin-agent.figcraft` — Canonical lossless working file (open in FigCraft Desktop).
-- `tokens.json` — Exported `Core Surfaces & Ink`, `Semantic & Category Accents`, and `Layout & Metrics` variable collections (`Dark` / `Light` modes).
-- `figcraft.connect.json` — **14 Code Connect mappings** linking v2.1 components to `crates/pa-cockpit/src/` and `crates/pa-core/src/`.
-- `assets/icons/*.svg` — **30 in-app monochrome UI icons + `app-icon.svg`** strictly for `pa-cockpit` (`iced::widget::svg`), *not* `dwlux` DE system/tray icons.
+| Page | Contents |
+| --- | --- |
+| 00 · Cover & Design Docs | Start here for the design rules, scope and desktop references from [#56](https://github.com/TerraSurya/plugin-agent/issues/56). |
+| 01 · Foundations & Tokens | Dark and Light palette sheets, seven text styles and layout metrics. |
+| 02 · Assets, Icons & Components | App mark, 28 interface icons, five platform badges, shared controls, local folder entry, group staging, workspace menu, status toast and dependency notice. |
+| 03 · Screens (Cockpit & Surfaces) | Ten 1280 × 800 desktop frames. Screens 01–06 cover Catalog, Installed, project overview, Diff & Sync, Settings and project creation. Screens 07 and 10 show the same OpenCode inventory in Dark and Light. Screens 08 and 09 cover project components and the file editor. |
+| 04 · Prototype & Flows | Five storyboards. A–C cover project setup, staging and sync. D covers global registration, adoption, rollback and reconciliation on supported hosts. E covers inspecting and editing a project file. |
+| 05 · Handoff, Modals & Specs | Risk approvals, inline conflict example, folder picker and path input, project removal, edge states, risk labels, command palette and a separate dwlux concept. |
 
-## Page Blueprint
-1. **`00 - Cover & Design Docs`** — Antigravity-aligned v2.1 cover + embedded Markdown rules & 9 reference specs (`design_documents`).
-2. **`01 - Foundations & Tokens`** — 4-level surface hierarchy (`#111214` rail / `#000000` inset canvas / `#08090B` grouped cards / `#141519` controls), subtle category accents, 7 registered Text Styles, layout metrics.
-3. **`02 - Assets, Icons & Components`** — `pa-cockpit` brand mark (`16`–`128px`), **30 in-app vector icons**, source & platform tiles, full UI kit components (`ProjectContextMenu`, `CreateProjectModal`, stacked `Estimated Context Cost` bar + expanded breakdown).
-4. **`03 - Screens (Cockpit & Surfaces)`** — 6 desktop `1280×800` screens (`Plugins Catalog`, `Plugins Installed`, `Project Workspace`, `Diff & Inspector Drawer`, `Settings Modal`, `Project Context Menu & Create Project`) + `v0.2.0`/`v0.3.0` placeholders + conceptual `dwlux` popup reference.
-5. **`04 - Prototype & Flows`** — 3 end-to-end user flows (`Onboarding & Context Menu`, `Browse & Inject`, `Safety & Atomic Sync`).
-6. **`05 - Handoff, Modals & Specs`** — Tier 1/2/Conflict modals, `CreateProjectModal` (Empty & Selected), `Modal_Delete_Project_Confirm`, Empty/Offline/High-Cost edge states, and Iced `0.14` implementation spec.
+In page 03's prototype, start **Plugins and inventory** and switch between Catalog, Installed and Manage. Start **Inspect a project file**, choose **Inspect** on the first row and use **Back** to return. These links navigate sample frames. The editor illustrates a dirty navigation prompt. In the app, resolve unsaved changes before leaving.
 
-## Quick CLI Checks
+Use [Cockpit's guide](../cockpit-guide.md) for actual controls. A platform badge indicates a project target. Global management depends on the [host capability table](../plugin-inventory.md). OpenCode only lists declarations. Keep duplicate scopes visible and check load status in OpenCode. Cursor has no global management tab.
+
+## Handoff and planned work
+
+- [tokens.json](tokens.json) contains 81 local variables in three collections. Each mode includes all 48 fields of [Palette](../../crates/pa-cockpit/src/theme.rs) as 54 colors. Each of the six pill pairs has separate background and foreground values. Map snake case to kebab case under `color/`, `cat_*` to `category/*`, `pill_*` to `pill/*-bg` and `pill/*-fg`, and the risk colors to `status/tier1` and `status/tier2`.
+- The proposed `color/switch-thumb`, `color/fg-subtle-aa` and `color/disabled-text` roles are separate from the current runtime palette. [#242](https://github.com/TerraSurya/plugin-agent/issues/242) owns implementation and contrast verification. Check thumb contrast on both tracks and text on each intended background. Narrow layouts and focus recovery are tracked in [#284](https://github.com/TerraSurya/plugin-agent/issues/284).
+- The Explorer filters (#247), command palette (#249), multi-target matrix (#250), TokenMeter thresholds and risk badges (#252) illustrate future work. Context counts are estimates. Risk labels never grant permission to execute.
+- [figcraft.connect.json](figcraft.connect.json) links 27 components to Rust functions. A template names the arguments in declaration order. Where a row is rendered inside a larger view, the link opens its owning function. The [SVG assets](assets/icons/) correspond to [icons.rs](../../crates/pa-cockpit/src/icons.rs).
+
+## Verify a change
+
+Use FigCraft CLI 0.21.0 or a compatible version from the repository root. Save any Desktop edits before publishing mappings. Publishing updates the master in place. Inspect the resulting diff and reopen the file before committing.
+
 ```bash
-figcraft-cli info docs/design/plugin-agent.figcraft --json
-figcraft-cli connect publish docs/design/plugin-agent.figcraft --mappings docs/design/figcraft.connect.json --no-system-fonts
-figcraft-cli render --no-system-fonts --page "03 - Screens (Cockpit & Surfaces)" --out /tmp/v2_1_screens.png docs/design/plugin-agent.figcraft
+set -euo pipefail
+file=docs/design/plugin-agent.figcraft
+out=$(mktemp -d)
+figcraft-cli connect publish "$file" --mappings docs/design/figcraft.connect.json --no-system-fonts
+figcraft-cli info "$file" --json > "$out/info.json"
+jq -e '.missingFonts == [] and (.pages | length) == 6' "$out/info.json"
+jq -r '.pages[].name' "$out/info.json" | while IFS= read -r page; do
+  figcraft-cli render --no-system-fonts --page "$page" --out "$out/$page.png" "$file"
+done
+printf '%s\n' '[{"command":"variable.export","params":{"format":"json"}}]' > "$out/export.json"
+figcraft-cli run --no-system-fonts --in "$file" "$out/export.json" | jq -r .result.text > "$out/tokens.json"
+diff -u docs/design/tokens.json "$out/tokens.json"
 ```
+
+Review page 03 at full size in Desktop. Compare the spacing, typography and status labels on screens 07 and 10. Follow the two prototype routes and inspect both the empty and populated Create Project examples on page 05. Record visual approval separately from the automated checks.
