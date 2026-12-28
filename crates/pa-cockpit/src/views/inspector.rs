@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use iced::widget::{
-    Space, button, column, container, row, scrollable, text, text_editor, text_input,
-};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, scrollable, text, text_editor, text_input};
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{ComponentKind, ComponentOwnership, FolderRole, NativeComponentEntry, RiskTier};
@@ -67,12 +66,7 @@ fn open_containing_folder_button<'a>(dir: std::path::PathBuf) -> Element<'a, Mes
 }
 
 pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
-    let pane_w = if app.right_sidebar_expanded {
-        (app.viewport_size.0 * 0.40).clamp(360.0, 540.0)
-    } else {
-        (app.viewport_size.0 * 0.28).clamp(260.0, 360.0)
-    };
-
+    let pane_w = app.editor_width();
     let mut top_controls = row![].spacing(6).align_y(Alignment::Center);
     if app.inspected_id.is_some() {
         top_controls = top_controls.push(
@@ -91,21 +85,25 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
     }
     top_controls = top_controls
         .push(Space::new().width(Length::Fill))
-        .push(icon_btn(
-            icons::DIFF_SPLIT,
-            13.0,
-            if app.right_sidebar_expanded {
-                theme::palette().link_blue
-            } else {
-                theme::palette().fg_muted
-            },
-            Message::ToggleRightSidebarExpanded,
-            if app.right_sidebar_expanded {
-                "Restore right sidebar width"
-            } else {
-                "Expand right sidebar width"
-            },
-        ))
+        .push(
+            (app.viewport_size.0 >= crate::state::DESKTOP && !app.files_visible()).then(|| {
+                icon_btn(
+                    icons::DIFF_SPLIT,
+                    13.0,
+                    if app.right_sidebar_expanded {
+                        theme::palette().link_blue
+                    } else {
+                        theme::palette().fg_muted
+                    },
+                    Message::ToggleRightSidebarExpanded,
+                    if app.right_sidebar_expanded {
+                        "Restore right sidebar width"
+                    } else {
+                        "Expand right sidebar width"
+                    },
+                )
+            }),
+        )
         .push(icon_btn(
             icons::SIDEBAR_TOGGLE,
             13.0,
@@ -133,8 +131,15 @@ pub(super) fn right_sidebar_pane<'a>(app: &'a Cockpit) -> Element<'a, Message> {
         Some(InspectedTarget::FilePath(path)) => file_path_inspector_panel(app, path),
     };
 
-    let pane_content = column![top_controls, body].spacing(12).height(Length::Fill);
-
+    let mut pane_content = column![top_controls, body].spacing(8).height(Length::Fill);
+    if app.files_visible() {
+        let files = super::files::browser(app);
+        if pane_w >= 556. {
+            pane_content = column![row![pane_content, files].spacing(12).height(Length::Fill)];
+        } else {
+            pane_content = column![files];
+        }
+    }
     container(pane_content)
         .padding([12, 16])
         .width(Length::Fixed(pane_w))
@@ -173,10 +178,6 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
     .style(theme::search_input);
 
     let mut content = column![Space::new().height(Length::Fixed(18.0)), search_input,].spacing(12);
-
-    if let Some(banner) = dirty_nav_banner(app) {
-        content = content.push(banner);
-    }
 
     if !app.right_search_query.trim().is_empty() {
         let results = app.right_search_results();
@@ -251,7 +252,7 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
             .on_press(msg)
     };
 
-    let quick_access = column![
+    let mut quick_access = column![
         quick_row(
             icons::SKILL_DOC,
             "Open File",
@@ -260,13 +261,13 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
         ),
         quick_row(
             icons::DIFF_SPLIT,
-            "Terminal · Dry-Run Diff",
+            "Diff & Sync",
             None,
             Message::OpenDiffView,
         ),
         quick_row(
             icons::PLUGINS_GRID,
-            "Browser · Catalog",
+            "Catalog",
             None,
             Message::OpenPluginsCatalog,
         ),
@@ -279,9 +280,22 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
     ]
     .spacing(2);
 
-    content = content
-        .push(quick_access)
-        .push(Space::new().height(Length::Fill));
+    if app.active_project().is_some() {
+        use crate::state::WorkspaceAction::*;
+        for (label, action) in [
+            ("Open README", Readme),
+            ("Open AGENTS.md", Agents),
+            ("Open in Terminal", Terminal),
+        ] {
+            quick_access = quick_access.push(quick_row(
+                icons::FOLDER,
+                label,
+                None,
+                Message::QuickAction(action),
+            ));
+        }
+    }
+    content = content.push(quick_access);
 
     if !app.allow_sidebar_file_edits {
         content = content.push(
@@ -297,49 +311,63 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
         );
     }
 
-    content.height(Length::Fill).into()
+    scrollable(content)
+        .id("quick-scroll")
+        .height(Length::Fill)
+        .into()
 }
 
-pub(super) fn dirty_nav_banner<'a>(app: &'a Cockpit) -> Option<Element<'a, Message>> {
-    app.pending_inspector_nav.as_ref()?;
-    Some(
-        container(
-            column![
-                row![
-                    icons::icon(icons::WARNING_TRIANGLE, 13.0, theme::palette().tier1_amber),
-                    text("Unsaved changes in editor")
-                        .size(12)
-                        .color(theme::palette().tier1_amber),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                text("Save or discard your edits before navigating away.")
-                    .size(11)
-                    .color(theme::palette().fg_soft),
-                row![
-                    button(text("Save & Continue").size(11))
-                        .padding([5, 9])
-                        .style(theme::primary_button)
-                        .on_press(Message::ConfirmPendingSaveAndContinue),
-                    button(text("Discard Changes").size(11))
-                        .padding([5, 9])
-                        .style(theme::danger_button)
-                        .on_press(Message::ConfirmPendingDiscardAndContinue),
-                    button(text("Cancel").size(11))
-                        .padding([5, 8])
-                        .style(theme::ghost_button)
-                        .on_press(Message::CancelPendingNav),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(8),
-        )
-        .padding(10)
-        .width(Length::Fill)
-        .style(theme::warn_banner_style(8.0))
-        .into(),
+pub(super) fn dirty_dialog(app: &Cockpit) -> Element<'_, Message> {
+    let mut prompt = column![
+        text("Unsaved changes").size(18),
+        text("Save this draft before continuing? Discard Changes reloads the disk version.")
+            .size(13),
+    ]
+    .spacing(12);
+    if let Some(err) = &app.panes.save_failure {
+        prompt = prompt.push(
+            button(
+                text(format!(
+                    "{} Select to return to the draft.",
+                    truncate(err, 180)
+                ))
+                .size(12),
+            )
+            .id("save-error")
+            .style(theme::secondary_button)
+            .on_press(Message::CancelPendingNav),
+        );
+    }
+    prompt = prompt.push(
+        row![
+            button("Cancel")
+                .id("cancel")
+                .style(theme::secondary_button)
+                .on_press(Message::CancelPendingNav),
+            button("Discard Changes")
+                .id("discard")
+                .style(theme::danger_button)
+                .on_press(Message::ConfirmPendingDiscardAndContinue),
+            button("Save & Continue")
+                .id("continue")
+                .style(theme::primary_button)
+                .on_press(Message::ConfirmPendingSaveAndContinue)
+        ]
+        .spacing(8)
+        .wrap(),
+    );
+    container(
+        container(prompt)
+            .padding(20)
+            .max_width(540)
+            .style(theme::modal_style(theme::palette().border_strong)),
     )
+    .center(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(iced::Background::Color(theme::palette().backdrop)),
+        ..Default::default()
+    })
+    .into()
 }
 
 pub(super) fn file_ru_section<'a>(
@@ -347,10 +375,6 @@ pub(super) fn file_ru_section<'a>(
     file: &'a InspectedFileState,
 ) -> Element<'a, Message> {
     let mut section = column![].spacing(8).height(Length::Fill);
-
-    if let Some(banner) = dirty_nav_banner(app) {
-        section = section.push(banner);
-    }
 
     if file.external_conflict {
         section = section.push(
@@ -387,118 +411,80 @@ pub(super) fn file_ru_section<'a>(
         );
     }
 
-    let mut status_row = row![
-        pill(
-            if file.editable {
-                "Editable"
-            } else {
-                "Read-Only"
-            },
-            if file.editable {
-                theme::palette().pill_team.0
-            } else {
-                theme::palette().track_bg
-            },
-            if file.editable {
-                theme::palette().pill_team.1
-            } else {
-                theme::palette().fg_muted
-            },
-            None,
-        ),
-        pill(
-            &file.source_label,
-            theme::palette().pill_global.0,
-            theme::palette().pill_global.1,
-            None
-        ),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-
-    if file.dirty {
-        status_row = status_row.push(pill(
-            "Unsaved",
-            theme::palette().pill_warn.0,
-            theme::palette().pill_warn.1,
-            None,
-        ));
-    }
-    status_row = status_row.push(Space::new().width(Length::Fill)).push(
-        text(format!(
-            "{} lines · ~{} tok",
-            file.line_count, file.token_count
-        ))
-        .size(10)
-        .color(theme::palette().fg_subtle),
-    );
-    section = section.push(status_row);
-
+    let mut controls = row![].spacing(6).align_y(Alignment::Center);
+    let mut footer = row![].spacing(6).align_y(Alignment::Center);
     if file.editable {
-        let can_save = file.dirty && file.validation_error.is_none();
-        let mut toolbar = row![
-            segmented_switcher(vec![
-                (
-                    "Preview".into(),
-                    !file.edit_mode,
-                    if file.edit_mode {
-                        Message::ToggleEditMode
-                    } else {
-                        Message::Noop
-                    },
-                ),
-                (
-                    "Edit".into(),
-                    file.edit_mode,
-                    if file.edit_mode {
-                        Message::Noop
-                    } else {
-                        Message::ToggleEditMode
-                    },
-                ),
-            ]),
-            Space::new().width(Length::Fill),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-
-        if file.dirty {
-            toolbar = toolbar.push(
+        controls = controls.push(segmented_switcher(vec![
+            (
+                "Preview".into(),
+                !file.edit_mode,
+                if file.edit_mode {
+                    Message::ToggleEditMode
+                } else {
+                    Message::Noop
+                },
+            ),
+            (
+                "Source".into(),
+                file.edit_mode,
+                if file.edit_mode {
+                    Message::Noop
+                } else {
+                    Message::ToggleEditMode
+                },
+            ),
+        ]));
+        footer = footer
+            .push(
+                text(if file.dirty { "Unsaved" } else { "Saved" })
+                    .size(12)
+                    .color(theme::palette().fg_muted),
+            )
+            .push(Space::new().width(Length::Fill))
+            .push(
                 button(
                     row![
-                        icons::icon(icons::ROLLBACK, 11.0, theme::palette().fg_muted),
-                        text("Revert").size(11),
+                        icons::icon(icons::ROLLBACK, 12., theme::palette().fg_muted),
+                        text("Revert").size(12)
                     ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
+                    .spacing(4),
                 )
-                .padding([5, 10])
                 .style(theme::secondary_button)
-                .on_press(Message::RevertInspectedFile),
+                .on_press_maybe(file.dirty.then_some(Message::RevertInspectedFile)),
+            )
+            .push(
+                button(text("Save · Ctrl+S").size(12))
+                    .style(theme::primary_button)
+                    .on_press_maybe(
+                        (file.dirty && file.validation_error.is_none() && !file.external_conflict)
+                            .then_some(Message::SaveInspectedFile),
+                    ),
             );
-        }
-
-        let mut save_btn = button(text("Save").size(11))
-            .padding([5, 12])
-            .style(if can_save {
-                theme::primary_button
-            } else {
-                theme::secondary_button
-            });
-        if can_save {
-            save_btn = save_btn.on_press(Message::SaveInspectedFile);
-        }
-        toolbar = toolbar.push(save_btn);
-        section = section.push(toolbar);
-    } else if let Some(reason) = &file.read_only_reason {
-        section = section.push(
-            container(text(reason).size(11).color(theme::palette().fg_muted))
-                .padding([7, 10])
-                .width(Length::Fill)
-                .style(theme::code_box_style),
+    } else {
+        controls = controls.push(text("Read-only preview").size(12));
+        footer = footer.push(
+            text(file.read_only_reason.as_deref().unwrap_or("Read-only"))
+                .size(11)
+                .color(theme::palette().fg_muted),
         );
     }
-
+    if app.active_project().is_some() {
+        controls = controls.push(Space::new().width(Length::Fill)).push(
+            button(text("Files").size(12))
+                .id("files-toggle")
+                .style(theme::segmented_item_button(app.files_visible()))
+                .on_press(Message::ToggleFiles),
+        );
+    }
+    section = section.push(controls);
+    section = section.push(
+        text(format!(
+            "{} · {} lines · ~{} tok",
+            file.source_label, file.line_count, file.token_count
+        ))
+        .size(10)
+        .color(theme::palette().fg_muted),
+    );
     if let Some(err) = &file.validation_error {
         section = section.push(
             container(
@@ -519,6 +505,8 @@ pub(super) fn file_ru_section<'a>(
 
     let body_box: Element<'_, Message> = if file.editable && file.edit_mode {
         text_editor(&file.content)
+            .id(iced::widget::Id::new("document"))
+            .font(iced::Font::MONOSPACE)
             .on_action(Message::EditorAction)
             .height(Length::Fill)
             .padding(10)
@@ -529,6 +517,7 @@ pub(super) fn file_ru_section<'a>(
         scrollable(
             container(
                 text(file.content.text())
+                    .font(iced::Font::MONOSPACE)
                     .size(12)
                     .color(theme::palette().fg_soft),
             )
@@ -540,7 +529,7 @@ pub(super) fn file_ru_section<'a>(
         .into()
     };
 
-    section = section.push(body_box);
+    section = section.push(body_box).push(footer);
     section.into()
 }
 
@@ -593,7 +582,7 @@ pub(super) fn catalog_inspector_panel<'a>(
 
     let mut body_col = column![
         inspector_header(code, t_bg, t_fg, &comp.id),
-        badges,
+        badges.wrap(),
         text(truncate(&comp.description, 140))
             .size(12)
             .color(theme::palette().fg_muted),
@@ -800,18 +789,45 @@ pub(super) fn file_path_inspector_panel<'a>(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| path.to_path_buf());
 
-    let mut body_col = column![
-        inspector_header(
-            "FIL",
-            theme::palette().pill_local.0,
-            theme::palette().pill_local.1,
-            file_name
-        ),
-        text(path.display().to_string())
-            .size(10)
-            .color(theme::palette().fg_subtle),
+    let mut tabs = row![
+        button(text(truncate(file_name, 24)).size(12))
+            .tab(Message::CycleFocus)
+            .id("file-tab")
+            .style(theme::segmented_item_button(true))
+            .on_press(Message::Noop),
+        icon_btn(
+            icons::CLOSE,
+            14.,
+            theme::palette().fg_muted,
+            Message::CloseInspector,
+            "Close file"
+        )
     ]
-    .spacing(8);
+    .spacing(4)
+    .align_y(Alignment::Center);
+    if let Some(prev) = &app.panes.previous
+        && prev != path
+        && let Some(name) = prev.file_name().and_then(|s| s.to_str())
+    {
+        tabs = tabs.push(
+            button(text(truncate(name, 16)).size(11))
+                .tab(Message::CycleFocus)
+                .style(theme::ghost_button)
+                .on_press(Message::OpenWorkspaceFile(prev.clone())),
+        );
+    }
+    let relative = app
+        .active_project()
+        .and_then(|p| path.strip_prefix(p.primary_path()).ok())
+        .unwrap_or(path);
+    let mut body_col = column![
+        tabs.wrap(),
+        text(truncate(&relative.display().to_string(), 85))
+            .font(iced::Font::MONOSPACE)
+            .size(11)
+            .color(theme::palette().fg_subtle)
+    ]
+    .spacing(6);
 
     if let Some(file) = &app.inspected_file {
         body_col = body_col.push(file_ru_section(app, file));

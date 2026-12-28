@@ -100,6 +100,7 @@ pub enum InspectedTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingInspectorNav {
+    Revert,
     InspectTarget(InspectedTarget),
     OpenProjectItem {
         project_idx: usize,
@@ -236,6 +237,16 @@ impl CategoryBreakdown {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    CycleFocus(bool),
+    SaveShortcut,
+    ToggleFiles,
+    FileFilter(String),
+    OpenWorkspaceFile(PathBuf),
+    BrowseFolder(PathBuf),
+    QuickAction(super::WorkspaceAction),
+    RailMenu,
+    RenameProject,
+    DraftNameChanged(String),
     // Navigation & Sidebar
     Noop,
     WindowResized(f32, f32),
@@ -254,6 +265,7 @@ pub enum Message {
     QuickAddToProject(usize),
     OpenProjectSub(usize, MainView),
     ToggleSidebar,
+    ToggleSidebarDefault,
     ToggleRightSidebar,
     ToggleRightSidebarExpanded,
     ToggleSidebarFilter,

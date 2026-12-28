@@ -20,6 +20,12 @@ struct TempConfigGuard {
 }
 
 impl TempConfigGuard {
+    fn folder(&self, name: &str) -> String {
+        let path = self.path.parent().unwrap().join(name);
+        fs::create_dir_all(&path).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
     fn new(label: &str) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -83,7 +89,7 @@ fn persists_and_reloads_cockpit_config() {
     let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
 
     let _ = app.update(Message::OpenCreateProject);
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-persist-a".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-persist-a")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
 
@@ -166,12 +172,12 @@ fn switches_views_and_manages_pinned_projects() {
 
     // Create two test projects
     let _ = app.update(Message::OpenCreateProject);
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-one".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-proj-one")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
 
     let _ = app.update(Message::OpenCreateProject);
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-proj-two".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-proj-two")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
 
@@ -225,17 +231,17 @@ fn creates_project_via_modal_and_computes_stacked_context_cost() {
     let _ = app.update(Message::OpenCreateProject);
     assert_eq!(app.overlay, OverlayModal::CreateProject);
 
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-v21-demo".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-v21-demo")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::DraftFolderInputChanged(
-        "/tmp/pa-v21-member".into(),
+        cfg.folder("pa-v21-member"),
     ));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
 
     let created = app.active_project().expect("created project");
     assert_eq!(created.name, "pa-v21-demo");
-    assert_eq!(created.member_folders, vec!["/tmp/pa-v21-member"]);
+    assert_eq!(created.member_folders, vec![cfg.folder("pa-v21-member")]);
     assert_eq!(app.view, MainView::ProjectOverview);
 
     // Toggle breakdown accordion & run dry-run
@@ -477,12 +483,12 @@ fn quick_add_copy_budget_and_project_injected_view() {
     );
 
     // Create two projects
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-one".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-ctrl-one")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
 
     let _ = app.update(Message::OpenCreateProject);
-    let _ = app.update(Message::DraftFolderInputChanged("/tmp/pa-ctrl-two".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("pa-ctrl-two")));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
     assert_eq!(app.active_project_idx, 1);
@@ -1051,7 +1057,7 @@ fn settings_search_filters_sections() {
     let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
     let _ = app.update(Message::OpenCreateProject);
     let _ = app.update(Message::DraftFolderInputChanged(
-        "/tmp/pa-alpha-proj".into(),
+        cfg.folder("pa-alpha-proj"),
     ));
     let _ = app.update(Message::AddDraftFolderFromInput);
     let _ = app.update(Message::ConfirmCreateProject);
@@ -1083,9 +1089,9 @@ fn set_active_project_switches_target_without_leaving_catalog() {
     let cfg = TempConfigGuard::new("switch-target-catalog");
     let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
 
-    for folder in ["/tmp/pa-cat-proj-a", "/tmp/pa-cat-proj-b"] {
+    for folder in [cfg.folder("pa-cat-proj-a"), cfg.folder("pa-cat-proj-b")] {
         let _ = app.update(Message::OpenCreateProject);
-        let _ = app.update(Message::DraftFolderInputChanged(folder.into()));
+        let _ = app.update(Message::DraftFolderInputChanged(folder));
         let _ = app.update(Message::AddDraftFolderFromInput);
         let _ = app.update(Message::ConfirmCreateProject);
     }
@@ -1196,19 +1202,19 @@ fn viewport_resize_toast_dismiss_and_async_folder_picked() {
 
     let _ = app.update(Message::OpenCreateProject);
     let _ = app.update(Message::DraftFolderPicked(Some(
-        "/tmp/pa-async-proj".into(),
+        cfg.folder("pa-async-proj"),
     )));
-    assert_eq!(app.draft_folders, vec!["/tmp/pa-async-proj"]);
+    assert_eq!(app.draft_folders, vec![cfg.folder("pa-async-proj")]);
     assert!(!app.status_dismissed);
     assert!(app.busy_task.is_none());
 
     let _ = app.update(Message::ConfirmCreateProject);
     let _ = app.update(Message::MemberFolderPicked(Some(
-        "/tmp/pa-async-sub".into(),
+        cfg.folder("pa-async-sub"),
     )));
     assert_eq!(
         app.active_project().expect("active").member_folders,
-        vec!["/tmp/pa-async-sub"]
+        vec![cfg.folder("pa-async-sub")]
     );
 
     let before_cache = crate::icons::cache_len_for_test();
@@ -2224,14 +2230,14 @@ fn create_project_feedback_handles_blank_duplicate_and_cancelled_folder_selectio
     let _ = app.update(Message::AddDraftFolderFromInput);
     assert!(app.form_feedback.as_deref().unwrap().contains("path"));
     for _ in 0..2 {
-        let _ = app.update(Message::DraftFolderInputChanged("workspace".into()));
+        let _ = app.update(Message::DraftFolderInputChanged(cfg.folder("workspace")));
         let _ = app.update(Message::AddDraftFolderFromInput);
     }
-    assert_eq!(app.draft_folders, ["workspace"]);
+    assert_eq!(app.draft_folders, [cfg.folder("workspace")]);
     assert_eq!(app.overlay, OverlayModal::CreateProject);
     assert!(app.form_feedback.as_deref().unwrap().contains("already"));
     let _ = app.update(Message::CloseOverlay);
     let _ = app.update(Message::DraftFolderPicked(Some("late".into())));
     assert!(app.form_feedback.is_none());
-    assert_eq!(app.draft_folders, ["workspace"]);
+    assert_eq!(app.draft_folders, [cfg.folder("workspace")]);
 }

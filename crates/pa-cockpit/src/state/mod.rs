@@ -10,6 +10,8 @@ mod sources;
 mod sync;
 mod types;
 mod update;
+mod workspace;
+pub use workspace::{DESKTOP, Panes, SPLIT, WorkspaceAction, budget_hint};
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -35,6 +37,8 @@ use sources::{default_sources, first_local_source_path};
 
 #[derive(Debug)]
 pub struct Cockpit {
+    pub panes: Panes,
+    pub draft_name: String,
     pub install: install::Form,
     pub config_path: Option<PathBuf>,
     pub cache_root: Option<PathBuf>,
@@ -254,6 +258,8 @@ impl Cockpit {
             cache_root,
             sources,
             view: MainView::PluginsCatalog,
+            panes: Panes::default(),
+            draft_name: String::new(),
             install: install::Form::new(default_platform),
             nav_back: Vec::new(),
             nav_forward: Vec::new(),

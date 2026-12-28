@@ -550,6 +550,10 @@ impl Cockpit {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("new-project")
                 .to_string();
+            let name = match self.draft_name.trim() {
+                "" => name,
+                custom => custom.to_owned(),
+            };
             let mut entry = ProjectEntry::new(&name, primary, false);
             entry.injection_mode = self.default_mode;
             entry.injection_strategy = self.default_strategy;

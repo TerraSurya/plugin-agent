@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::focus::button;
 use iced::widget::{
-    Space, button, column, container, mouse_area, row, rule, scrollable, text, text_input, tooltip,
+    Space, column, container, mouse_area, row, rule, scrollable, text, text_input, tooltip,
 };
 use iced::{Alignment, Color, Element, Length};
 use pa_core::ProviderKind;
@@ -25,8 +26,8 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             icons::CHEVRON_DOWN,
             11.0,
             theme::palette().fg_muted,
-            Message::OpenWorkspaceMenu,
-            "Workspace switcher & quick actions",
+            Message::RailMenu,
+            "Workspace actions",
         ),
         Space::new().width(Length::Fill),
         icon_btn(
@@ -218,7 +219,10 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
             } else {
                 theme::palette().fg_subtle
             };
-            let sha_text = if !src.enabled {
+            let fetching = app.in_flight_git_fetches.contains(&src.id);
+            let sha_text = if fetching {
+                String::from("Fetching...")
+            } else if !src.enabled {
                 String::from("disabled")
             } else if let Some(idx) = app.source_indices.get(&src.id) {
                 if let Some(sha) = idx.commit_sha.as_deref() {
@@ -241,11 +245,11 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
                     row![
                         container(dot_label(dot_color, format!("{} · {sha_text}", src.id)))
                             .width(Length::Fill),
-                        icon_btn(
+                        icon_btn_opt(
                             icons::REFRESH_SHA,
                             12.0,
                             theme::palette().fg_subtle,
-                            action_msg,
+                            (!fetching).then_some(action_msg),
                             "Fetch / reload source",
                         ),
                     ]
@@ -258,7 +262,11 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
         scroll_col = scroll_col.push(src_col);
     }
 
-    col = col.push(scrollable(scroll_col).height(Length::Fill));
+    col = col.push(
+        scrollable(container(scroll_col).padding(iced::Padding::default().right(10)))
+            .id("rail-scroll")
+            .height(Length::Fill),
+    );
 
     // Pinned Settings footer (status/toast lives in the main canvas strip so it stays visible when collapsed)
     col = col.push(nav_row(
@@ -278,7 +286,7 @@ pub(super) fn sidebar_rail(app: &Cockpit) -> Element<'_, Message> {
 }
 
 pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
-    if app.status_dismissed || (app.status_message.trim().is_empty() && app.busy_task.is_none()) {
+    if (app.status_dismissed || app.status_message.trim().is_empty()) && app.busy_task.is_none() {
         return None;
     }
 
@@ -287,7 +295,7 @@ pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
         .busy_task
         .as_deref()
         .unwrap_or(app.status_message.as_str());
-    let (dot_color, text_color, bg_color, border_color) = if app.status_is_error {
+    let (dot_color, text_color, bg_color, border_color) = if app.status_is_error && !is_busy {
         (
             theme::palette().tier2_red,
             theme::palette().danger_fg,
@@ -321,13 +329,13 @@ pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
                     .size(11)
                     .color(text_color)
                     .width(Length::Fill),
-                icon_btn(
+                (!is_busy).then(|| icon_btn(
                     icons::CLOSE,
                     12.0,
                     theme::palette().fg_subtle,
                     Message::DismissStatus,
                     "Dismiss status message",
-                ),
+                )),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -434,6 +442,11 @@ pub(super) fn project_sidebar_item<'a>(
     .padding([5, 6])
     .width(Length::Fill)
     .style(theme::nav_item_button(is_active))
+    .id(if is_active {
+        "active-project"
+    } else {
+        "project-row"
+    })
     .on_press(Message::SelectProject(idx));
     let mut item_row = row![expand, select].align_y(Alignment::Center);
 

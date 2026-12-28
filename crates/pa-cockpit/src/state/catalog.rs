@@ -543,6 +543,7 @@ impl Cockpit {
             self.set_status("Create a project before injecting components.", true);
             self.draft_folders.clear();
             self.draft_folder_input.clear();
+            self.draft_name.clear();
             self.overlay = OverlayModal::CreateProject;
             return;
         }
@@ -586,6 +587,7 @@ impl Cockpit {
     pub(super) fn handle_request_stage_group(&mut self, group_key: String) {
         if self.projects.is_empty() {
             self.set_status("Create a project before staging a group.", false);
+            self.draft_name.clear();
             self.overlay = OverlayModal::CreateProject;
             return;
         }

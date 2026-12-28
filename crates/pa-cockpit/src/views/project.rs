@@ -1,6 +1,7 @@
 //! Project overview workspace, folder targets, stacked token cost chart, and gateway savings banner.
 
-use iced::widget::{Space, button, column, container, row, text};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::adapter_for;
 use pa_core::{BudgetWarning, InjectionStrategy, MemberFolderKind};
@@ -8,9 +9,7 @@ use pa_core::{BudgetWarning, InjectionStrategy, MemberFolderKind};
 use crate::config::expand_tilde;
 use crate::controls::{dot_label, pill, progress_bar, segmented_switcher, stacked_progress_bar};
 use crate::icons;
-use crate::state::{
-    BreakdownCategory, CategoryBreakdown, Cockpit, MainView, Message, SettingsSection,
-};
+use crate::state::{BreakdownCategory, CategoryBreakdown, Cockpit, MainView, Message};
 use crate::theme;
 
 use super::badges::{injection_mode_pill, sync_state_pill, unsupported_pill};
@@ -85,16 +84,32 @@ pub(super) fn project_header<'a>(
 ) -> Element<'a, Message> {
     let diff_lbl = project_diff_label(app, project);
     let missing = app.missing_selection(project);
-    let header = row![
+    let name: Element<'_, Message> = if app.panes.rename {
+        iced::widget::text_input("Project name", &project.name)
+            .id(iced::widget::Id::new("rename"))
+            .padding(5)
+            .size(15)
+            .on_input(Message::ProjectNameChanged)
+            .on_submit(Message::RenameProject)
+            .style(theme::plain_input)
+            .into()
+    } else {
+        text(&project.name)
+            .size(19)
+            .color(theme::palette().fg)
+            .width(Length::Fill)
+            .into()
+    };
+    let header = column![
         column![
             row![
-                text(&project.name).size(22).color(theme::palette().fg),
+                name,
                 icon_btn(
                     icons::EDIT_PENCIL,
                     14.0,
                     theme::palette().fg_subtle,
-                    Message::OpenSettings(SettingsSection::Project(app.active_project_idx)),
-                    "Project settings",
+                    Message::RenameProject,
+                    "Rename project",
                 ),
             ]
             .spacing(8)
@@ -103,30 +118,34 @@ pub(super) fn project_header<'a>(
         ]
         .spacing(2)
         .width(Length::Fill),
-        segmented_switcher(vec![
-            (
-                "Overview".into(),
-                app.view == MainView::ProjectOverview,
-                Message::OpenProjectSub(app.active_project_idx, MainView::ProjectOverview),
-            ),
-            (
-                "Components".into(),
-                app.view == MainView::ProjectInjected,
-                Message::OpenProjectSub(app.active_project_idx, MainView::ProjectInjected),
-            ),
-            (
-                diff_lbl,
-                app.view == MainView::DiffAndSync,
-                Message::OpenProjectSub(app.active_project_idx, MainView::DiffAndSync),
-            ),
-        ]),
-        button(text("Apply Sync").size(12))
-            .padding([7, 14])
-            .style(theme::primary_button)
-            .on_press_maybe(missing.is_none().then_some(Message::ApplySync)),
+        row![
+            segmented_switcher(vec![
+                (
+                    "Overview".into(),
+                    app.view == MainView::ProjectOverview,
+                    Message::OpenProjectSub(app.active_project_idx, MainView::ProjectOverview),
+                ),
+                (
+                    "Components".into(),
+                    app.view == MainView::ProjectInjected,
+                    Message::OpenProjectSub(app.active_project_idx, MainView::ProjectInjected),
+                ),
+                (
+                    diff_lbl,
+                    app.view == MainView::DiffAndSync,
+                    Message::OpenProjectSub(app.active_project_idx, MainView::DiffAndSync),
+                ),
+            ]),
+            button(text("Apply Sync").size(12))
+                .padding([7, 14])
+                .style(theme::primary_button)
+                .on_press_maybe(missing.is_none().then_some(Message::ApplySync)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .wrap()
     ]
-    .spacing(10)
-    .align_y(Alignment::Center);
+    .spacing(8);
 
     if let Some(key) = missing {
         column![
@@ -506,7 +525,7 @@ pub(super) fn project_workspace_view<'a>(
                 row![
                     button(
                         column![
-                            item_row,
+                            item_row.wrap(),
                             text(truncate(desc, 88))
                                 .size(12)
                                 .color(theme::palette().fg_muted),
@@ -533,7 +552,7 @@ pub(super) fn project_workspace_view<'a>(
 
     let skills_section = column![
         row![
-            text("Skills").size(14).color(theme::palette().fg),
+            text("Components").size(14).color(theme::palette().fg),
             pill(
                 project.selected_ids.len().to_string(),
                 theme::palette().track_bg,

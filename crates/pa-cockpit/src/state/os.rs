@@ -91,3 +91,17 @@ pub(crate) fn open_in_file_manager(_path: &Path) -> bool {
 pub(crate) fn open_in_file_manager(path: &Path) -> bool {
     Command::new("xdg-open").arg(path).spawn().is_ok()
 }
+
+pub(super) fn open_terminal(root: &Path) -> bool {
+    // The project path is passed as the working directory, never as shell input.
+    [
+        "xdg-terminal-exec",
+        "x-terminal-emulator",
+        "foot",
+        "kitty",
+        "alacritty",
+        "xterm",
+    ]
+    .into_iter()
+    .any(|program| Command::new(program).current_dir(root).spawn().is_ok())
+}

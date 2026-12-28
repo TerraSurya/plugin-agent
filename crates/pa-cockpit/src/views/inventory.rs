@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use iced::widget::{Space, button, column, container, row, text};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use pa_adapters::adapter_for;
 use pa_core::{
@@ -107,7 +108,7 @@ pub(super) fn project_injected_view<'a>(
 
     let mut summary_pills = row![
         pill(
-            format!("Platform: {}", project.target_platform.as_str()),
+            format!("Platform: {}", project.target_platform.label()),
             theme::palette().pill_global.0,
             theme::palette().pill_global.1,
             None,
@@ -144,7 +145,7 @@ pub(super) fn project_injected_view<'a>(
             None,
         ));
     }
-    summary_pills = summary_pills.push(Space::new().width(Length::Fill));
+
     summary_pills = summary_pills.push(
         button(text("Browse Catalog").size(12))
             .padding([6, 12])
@@ -152,7 +153,7 @@ pub(super) fn project_injected_view<'a>(
             .on_press(Message::OpenPluginsCatalog),
     );
 
-    let summary_bar = container(summary_pills)
+    let summary_bar = container(summary_pills.wrap())
         .padding([12, 16])
         .width(Length::Fill)
         .style(theme::grouped_card_style);
@@ -178,7 +179,6 @@ pub(super) fn project_injected_view<'a>(
             app.inventory_origin_filter == InventoryOriginFilter::Native,
             Message::SetInventoryOriginFilter(InventoryOriginFilter::Native),
         ),
-        Space::new().width(Length::Fill),
         filter_chip(
             "Conflicts only",
             app.inventory_conflicts_only,
@@ -226,7 +226,7 @@ pub(super) fn project_injected_view<'a>(
     .align_y(Alignment::Center);
     for target in PlatformTarget::ALL {
         platform_row = platform_row.push(filter_chip(
-            target.as_str(),
+            target.label(),
             app.inventory_platform_filter == InventoryPlatformFilter::Platform(target),
             Message::SetInventoryPlatformFilter(InventoryPlatformFilter::Platform(target)),
         ));
@@ -271,7 +271,6 @@ pub(super) fn project_injected_view<'a>(
         || app.inventory_kind_filter.is_some()
         || app.inventory_conflicts_only;
     if has_active_filter {
-        kind_row = kind_row.push(Space::new().width(Length::Fill));
         kind_row = kind_row.push(
             button(text("Reset").size(11).color(theme::palette().link_blue))
                 .padding([3, 8])
@@ -280,10 +279,18 @@ pub(super) fn project_injected_view<'a>(
         );
     }
 
-    let filter_card = container(column![origin_row, folder_row, platform_row, kind_row].spacing(6))
-        .padding([10, 14])
-        .width(Length::Fill)
-        .style(theme::grouped_card_style);
+    let filter_card = container(
+        column![
+            origin_row.wrap(),
+            folder_row.wrap(),
+            platform_row.wrap(),
+            kind_row.wrap()
+        ]
+        .spacing(6),
+    )
+    .padding([10, 14])
+    .width(Length::Fill)
+    .style(theme::grouped_card_style);
 
     // Build unified rows: Managed selections + Disk inventory entries (deduped)
     let primary_path = expand_tilde(project.primary_folder.trim());
@@ -395,7 +402,7 @@ pub(super) fn project_injected_view<'a>(
                         row![
                             source_tile(code, t_bg, t_fg, 34.0),
                             column![
-                                meta_row,
+                                meta_row.wrap(),
                                 text(truncate(desc, 72))
                                     .size(12)
                                     .color(theme::palette().fg_muted),
@@ -658,7 +665,7 @@ pub(super) fn inventory_item_row<'a>(
         row![
             source_tile(code, t_bg, t_fg, 34.0),
             column![
-                meta_row,
+                meta_row.wrap(),
                 text(truncate(&sub_text, 82))
                     .size(11)
                     .color(theme::palette().fg_muted),

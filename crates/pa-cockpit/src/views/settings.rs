@@ -1,6 +1,7 @@
 //! Global settings modal shell and General / Defaults / Permissions / Token Limits sections.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length};
 use pa_core::{InjectionMode, InjectionStrategy, PlatformTarget, SKILL_BODY_LINE_WARN_THRESHOLD};
 
@@ -149,7 +150,7 @@ pub(super) fn settings_modal<'a>(
                                 .into(),
                         ),
                         thin_divider(),
-                        setting_row(
+                        stacked_setting(
                             "Persisted config",
                             "XDG configuration file saved atomically on changes.",
                             row![
@@ -162,7 +163,7 @@ pub(super) fn settings_modal<'a>(
                                     .on_press(Message::OpenConfigFolder),
                             ]
                             .spacing(8)
-                            .align_y(Alignment::Center)
+                            .align_y(Alignment::Center).wrap()
                             .into(),
                         ),
                         thin_divider(),
@@ -205,7 +206,7 @@ pub(super) fn settings_modal<'a>(
                         setting_row(
                             "Collapse left sidebar",
                             "Hide the left navigation rail to maximize canvas width.",
-                            toggle_switch(app.sidebar_collapsed, Message::ToggleSidebar),
+                            toggle_switch(app.sidebar_collapsed, Message::ToggleSidebarDefault),
                         ),
                         thin_divider(),
                         setting_row(
@@ -243,6 +244,7 @@ pub(super) fn settings_modal<'a>(
                             shortcut_row("Ctrl+B", "Toggle left sidebar"),
                             shortcut_row("Ctrl+Shift+B / Ctrl+\\", "Toggle right sidebar"),
                             shortcut_row("Ctrl+K / Ctrl+F", "Focus catalog or settings search"),
+                            shortcut_row("Ctrl+S", "Save the current draft"),
                             shortcut_row("Ctrl+N", "Create new project"),
                             shortcut_row("Ctrl+,", "Toggle Settings modal"),
                             shortcut_row("Alt+Left / Alt+Right", "Navigate workspace history"),
@@ -493,7 +495,7 @@ pub(super) fn settings_modal<'a>(
                     column![
                         setting_row(
                             "Reference context limit",
-                            "Used for pre-flight Estimated Context Cost progress bars and default new-project budget (minimum 500 tokens).",
+                            crate::state::budget_hint(&app.budget_limit_input).unwrap_or("Used for pre-flight Estimated Context Cost progress bars and default new-project budget (minimum 500 tokens)."),
                             text_input("20000", &app.budget_limit_input)
                                 .on_input(Message::BudgetLimitChanged)
                                 .padding([6, 10])
@@ -572,7 +574,11 @@ pub(super) fn settings_modal<'a>(
         right_panel = right_panel.push(super::banners::form_feedback(message));
     }
     let right_panel = right_panel
-        .push(scrollable(right_body).height(Length::Fill))
+        .push(
+            scrollable(container(right_body).padding(iced::Padding::default().right(14)))
+                .id("settings-body")
+                .height(Length::Fill),
+        )
         .spacing(6)
         .padding([20, 28]);
 
@@ -581,11 +587,15 @@ pub(super) fn settings_modal<'a>(
     let nav_w = (modal_w * 0.25).clamp(160.0, 228.0);
     container(
         row![
-            container(scrollable(left_col).height(Length::Fill))
-                .padding([16, 14])
-                .width(Length::Fixed(nav_w))
-                .height(Length::Fill)
-                .style(theme::settings_left_nav_style),
+            container(
+                scrollable(container(left_col).padding(iced::Padding::default().right(12)))
+                    .id("settings-nav")
+                    .height(Length::Fill)
+            )
+            .padding([16, 14])
+            .width(Length::Fixed(nav_w))
+            .height(Length::Fill)
+            .style(theme::settings_left_nav_style),
             container(right_panel)
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -617,5 +627,23 @@ pub(super) fn setting_row<'a>(
         .align_y(Alignment::Center),
     )
     .padding([12, 16])
+    .into()
+}
+
+pub(super) fn stacked_setting<'a>(
+    title: &'a str,
+    desc: &'a str,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    container(
+        column![
+            text(title).size(13).color(theme::palette().fg),
+            text(desc).size(11).color(theme::palette().fg_muted),
+            control
+        ]
+        .spacing(6),
+    )
+    .padding([12, 16])
+    .width(Length::Fill)
     .into()
 }

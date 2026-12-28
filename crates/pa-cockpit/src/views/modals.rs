@@ -1,8 +1,7 @@
 //! Overlay dispatcher, workspace overflow, project context, create-project, group-stage, and confirmation modals.
 
-use iced::widget::{
-    Space, button, column, container, mouse_area, row, scrollable, text, text_input,
-};
+use crate::focus::button;
+use iced::widget::{Space, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length};
 
 use crate::controls::pill;
@@ -63,7 +62,7 @@ pub(super) fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
     let backdrop: Element<'_, Message> = if is_context_menu {
         // Anchor project popover near the sidebar rail without a harsh full-screen dim.
         let top_offset = (app.viewport_size.1 * 0.24).clamp(120.0, 220.0);
-        let left_offset = if app.sidebar_collapsed {
+        let left_offset = if !app.rail_visible() && !app.panes.projects {
             16.0
         } else {
             ((app.viewport_size.0 * 0.22).clamp(210.0, 252.0) - 24.0).max(16.0)
@@ -86,17 +85,16 @@ pub(super) fn overlay_view(app: &Cockpit) -> Element<'_, Message> {
             })
             .into()
     } else if is_workspace_menu {
-        let right_offset = if app.right_sidebar_open {
-            let pane_w = if app.right_sidebar_expanded {
-                (app.viewport_size.0 * 0.40).clamp(360.0, 540.0)
-            } else {
-                (app.viewport_size.0 * 0.28).clamp(260.0, 360.0)
-            };
-            pane_w + 24.0
+        let right_offset = if app.editor_visible() && !app.panes.menu_left {
+            app.editor_width() + 32.
         } else {
-            24.0
+            24.
         };
-        container(row![Space::new().width(Length::Fill), absorbed_content])
+        let mut menu = row![];
+        if !app.panes.menu_left {
+            menu = menu.push(Space::new().width(Length::Fill));
+        }
+        container(menu.push(absorbed_content))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(iced::Padding {
@@ -147,7 +145,7 @@ pub(super) fn workspace_overflow_menu<'a>(app: &'a Cockpit) -> Element<'a, Messa
         .into()
     };
 
-    let right_lbl = if app.right_sidebar_open {
+    let right_lbl = if app.editor_visible() {
         "Hide Right Sidebar"
     } else {
         "Show Right Sidebar"
@@ -157,11 +155,7 @@ pub(super) fn workspace_overflow_menu<'a>(app: &'a Cockpit) -> Element<'a, Messa
         column![
             menu_item(icons::DIFF_SPLIT, "Preview Dry-Run", Message::ComputeDryRun),
             menu_item(icons::UPLOAD_SYNC, "Apply Atomic Sync", Message::ApplySync,),
-            menu_item(
-                icons::REFRESH_SHA,
-                "Refresh Inventory",
-                Message::ReloadSource,
-            ),
+            menu_item(icons::REFRESH_SHA, "Reload Sources", Message::ReloadSource,),
             menu_item(icons::DIFF_SPLIT, "Open Diff & Sync", Message::OpenDiffView),
             thin_divider(),
             menu_item(
@@ -352,6 +346,11 @@ pub(super) fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
         folders_col = folders_col.push(super::banners::form_feedback(message));
     }
     let body: Element<'_, Message> = column![
+        text_input("Project name (defaults to folder name)", &app.draft_name)
+            .size(12)
+            .padding(8)
+            .style(theme::plain_input)
+            .on_input(Message::DraftNameChanged),
         text("Select Local Folder(s)")
             .size(12)
             .color(theme::palette().fg),
@@ -360,7 +359,7 @@ pub(super) fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
     .spacing(8)
     .into();
 
-    let footer = if app.draft_folders.is_empty() {
+    let footer = if app.draft_folders.is_empty() && app.draft_folder_input.trim().is_empty() {
         row![
             text("Local multi-folder workspaces")
                 .size(10)

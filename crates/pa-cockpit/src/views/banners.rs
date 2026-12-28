@@ -1,6 +1,7 @@
 //! Shared dependency-recommendation and cross-source collision banners.
 
-use iced::widget::{Space, button, column, container, row, text};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::controls::pill;
