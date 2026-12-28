@@ -5,12 +5,12 @@ use pa_adapters::plugins::{
     Support, capabilities,
     plan::{
         self, Status,
-        lifecycle::{Operation, State},
+        lifecycle::{Operation, ReconcileResolution, State},
     },
 };
 use pa_core::{
     InjectionMode::{LocalOverlay, TeamCommitted},
-    PlatformTarget::{Antigravity, ClaudeCode, Codex},
+    PlatformTarget::{self, Antigravity, ClaudeCode, Codex, Cursor, OpenCode},
 };
 
 use super::{catalog::plugins_header, shell::thin_divider};
@@ -18,32 +18,27 @@ use crate::{
     controls::{pill, segmented_switcher_maybe},
     state::{
         Cockpit, MainView, Message,
-        install::{Action, Form, Intent, Review},
+        install::{Action, Form, Intent, Pending, Review},
     },
     theme,
 };
 
+fn hosts(form: &Form) -> impl Iterator<Item = PlatformTarget> {
+    let project_scope = form.mode.is_some();
+    [Codex, Antigravity, ClaudeCode, OpenCode, Cursor]
+        .into_iter()
+        .filter(move |&host| project_scope || capabilities(host).inventory == Support::Supported)
+}
+
 pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
     let form = &app.install;
-    let hosts = if form.mode.is_some() {
-        &[
-            Codex,
-            Antigravity,
-            ClaudeCode,
-            pa_core::PlatformTarget::OpenCode,
-            pa_core::PlatformTarget::Cursor,
-        ][..]
-    } else {
-        &[Codex, Antigravity, ClaudeCode][..]
-    };
     let targets = segmented_switcher_maybe(
-        hosts
-            .iter()
-            .map(|&host| {
+        hosts(form)
+            .map(|host| {
                 (
                     host.label().into(),
                     form.target == host,
-                    (!form.busy).then_some(Message::Install(Action::Host(host))),
+                    (form.pending.is_none()).then_some(Message::Install(Action::Host(host))),
                 )
             })
             .collect(),
@@ -59,7 +54,7 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             (
                 label.into(),
                 form.mode == mode,
-                (!form.busy).then_some(Message::Install(Action::Scope(mode))),
+                (form.pending.is_none()).then_some(Message::Install(Action::Scope(mode))),
             )
         })
         .collect(),
@@ -158,17 +153,22 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             .into();
     }
 
+    if capabilities(form.target).inventory != Support::Supported {
+        return page.push(text("Global plugin inventory is unavailable for this platform. Choose Project or Local Overlay.")).into();
+    }
     page = page.push(global_fields(form));
     if let Some(result) = &form.result {
         page = page.push(match result {
             Ok(review) => report(form, review),
+            Err(reason) if !form.can_manage() => {
+                text(reason).color(theme::palette().danger_fg).into()
+            }
             Err(reason) => problem(reason),
         });
     }
     if let Some(list) = &form.inventory {
         let mut entries =
-            column![text(format!("Native registrations  ·  {}", list.installed.len())).size(16)]
-                .spacing(10);
+            column![text(inventory_heading(form, list.installed.len())).size(16)].spacing(10);
         for (i, entry) in list.installed.iter().enumerate() {
             let (bg, fg) = if entry.duplicate {
                 theme::palette().pill_warn
@@ -184,32 +184,35 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
             } else {
                 "Unmanaged"
             };
-            entries = entries.push(thin_divider()).push(
-                row![
-                    column![
-                        text(&entry.plugin.id).size(14),
-                        text(format!(
-                            "{}  •  {}  •  {}",
-                            entry.plugin.version.as_deref().unwrap_or("Unknown version"),
-                            enabled(entry.enabled),
-                            entry.scope.as_deref().unwrap_or("Scope not reported")
-                        ))
-                        .size(12)
-                        .color(theme::palette().fg_muted)
-                    ]
-                    .spacing(4)
-                    .width(Length::Fill),
-                    pill(label, bg, fg, None),
+            let mut registration = row![
+                column![
+                    text(&entry.plugin.id).size(14),
+                    text(format!(
+                        "{}  •  {}  •  {}",
+                        entry.plugin.version.as_deref().unwrap_or("Unknown version"),
+                        enabled(entry.enabled),
+                        entry.scope.as_deref().unwrap_or("Scope not reported")
+                    ))
+                    .size(12)
+                    .color(theme::palette().fg_muted)
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                pill(label, bg, fg, None)
+            ];
+            if form.can_manage() {
+                registration = registration.push(
                     button(text("Select").size(12))
                         .padding([6, 10])
                         .style(theme::secondary_button)
                         .on_press_maybe(
-                            (!form.busy).then_some(Message::Install(Action::Select(i)))
-                        )
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            );
+                            (form.pending.is_none()).then_some(Message::Install(Action::Select(i))),
+                        ),
+                );
+            }
+            entries = entries
+                .push(thin_divider())
+                .push(registration.spacing(12).align_y(Alignment::Center));
         }
         page = page.push(
             container(entries)
@@ -219,6 +222,15 @@ pub(super) fn view(app: &Cockpit) -> Element<'_, Message> {
         );
     }
     page.into()
+}
+
+fn inventory_heading(form: &Form, count: usize) -> String {
+    match (form.can_manage(), count) {
+        (false, 0) => "No package declarations found".into(),
+        (false, _) => format!("Configured packages  ·  {count}"),
+        (true, 0) => "No registered plugins found".into(),
+        (true, _) => format!("Native registrations  ·  {count}"),
+    }
 }
 
 fn problem(reason: &str) -> Element<'_, Message> {
@@ -248,6 +260,37 @@ fn enabled(value: Option<bool>) -> &'static str {
 
 fn global_fields(form: &Form) -> Element<'_, Message> {
     let caps = capabilities(form.target);
+    let header = row![
+        text(if form.can_manage() {
+            "User profile"
+        } else {
+            "Read-only inventory"
+        })
+        .size(18),
+        Space::new().width(Length::Fill),
+        button(
+            text(if form.pending == Some(Pending::List) {
+                "Listing…"
+            } else {
+                "List installed"
+            })
+            .size(13)
+        )
+        .style(theme::secondary_button)
+        .padding([7, 12])
+        .on_press_maybe(form.can_list().then_some(Message::Install(Action::Refresh)))
+    ]
+    .align_y(Alignment::Center);
+    if !form.can_manage() {
+        let hint = "Shows packages declared for the user and the launch directory. Check load status and make changes in OpenCode.";
+        return container(
+            column![header, text(hint).size(13).color(theme::palette().fg_soft)].spacing(12),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(theme::grouped_card_style)
+        .into();
+    }
     let mut intents = vec![Intent::Install, Intent::Adopt];
     for (op, support) in [
         (Operation::Enable, caps.enable),
@@ -270,7 +313,9 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
         }))
         .style(theme::segmented_item_button(selected))
         .padding([6, 12])
-        .on_press_maybe((!form.busy).then_some(Message::Install(Action::Intent(intent))))
+        .on_press_maybe(
+            (form.pending.is_none()).then_some(Message::Install(Action::Intent(intent))),
+        )
         .into()
     }))
     .spacing(3)
@@ -279,15 +324,7 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
         .padding(2)
         .style(theme::segmented_track_style);
     let mut body = column![
-        row![
-            text("User profile").size(18),
-            Space::new().width(Length::Fill),
-            button(text("List installed").size(13))
-                .style(theme::secondary_button)
-                .padding([7, 12])
-                .on_press_maybe((!form.busy).then_some(Message::Install(Action::Refresh)))
-        ]
-        .align_y(Alignment::Center),
+        header,
         text(match form.intent {
 Intent::Adopt=>"Record ownership of one existing registration without changing its enabled state.",
 Intent::Manage(Operation::Rollback)=>"Reverse the last supported change. Restoring a package requires the original source.",
@@ -306,18 +343,20 @@ Intent::Install=>"Applies across projects for this user. Preview a change before
             (
                 "Registered marketplace".into(),
                 !form.package,
-                (!form.busy).then_some(Message::Install(Action::Package(false))),
+                (form.pending.is_none()).then_some(Message::Install(Action::Package(false))),
             ),
             (
                 "Local setup".into(),
                 form.package,
-                (!form.busy).then_some(Message::Install(Action::Package(true))),
+                (form.pending.is_none()).then_some(Message::Install(Action::Package(true))),
             ),
         ]))
     }
     let input = |hint, value, action: fn(String) -> Action| {
         text_input(hint, value)
-            .on_input_maybe((!form.busy).then_some(move |s| Message::Install(action(s))))
+            .on_input_maybe(
+                (form.pending.is_none()).then_some(move |s| Message::Install(action(s))),
+            )
             .on_submit_maybe(form.ready().then_some(Message::Install(Action::Preview)))
             .size(14)
             .padding(10)
@@ -337,14 +376,21 @@ Intent::Install=>"Applies across projects for this user. Preview a change before
             fields.push(input(hint, &form.source, Action::Source).width(Length::FillPortion(3)));
     }
     fields = fields.push(
-        button(text(if form.busy { "Working…" } else { "Preview" }).size(14))
-            .padding([10, 16])
-            .style(if form.ready() {
-                theme::primary_button
-            } else {
-                theme::secondary_button
+        button(
+            text(match form.pending {
+                Some(Pending::Preview) => "Previewing…",
+                Some(Pending::Apply) => "Applying…",
+                _ => "Preview",
             })
-            .on_press_maybe(form.ready().then_some(Message::Install(Action::Preview))),
+            .size(14),
+        )
+        .padding([10, 16])
+        .style(if form.ready() {
+            theme::primary_button
+        } else {
+            theme::secondary_button
+        })
+        .on_press_maybe(form.ready().then_some(Message::Install(Action::Preview))),
     );
     container(body.push(fields))
         .padding(16)
@@ -358,6 +404,14 @@ fn describe(state: &State) -> String {
         "Absent".into()
     } else {
         format!("{} · {}", state.version, enabled(state.enabled))
+    }
+}
+
+fn resolution_label(resolution: ReconcileResolution) -> &'static str {
+    match resolution {
+        ReconcileResolution::AdoptObserved => "Record the observed change",
+        ReconcileResolution::AbortPending => "Cancel the pending change",
+        ReconcileResolution::ClearUnverified => "Remove the unverified receipt",
     }
 }
 
@@ -411,7 +465,7 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
             )
         }
         Review::Reconcile(p) => {
-            let summary = format!("{:?}", p.resolution);
+            let summary = resolution_label(p.resolution).to_owned();
             (
                 "Reconcile",
                 &p.profile,
@@ -523,4 +577,43 @@ fn report<'a>(form: &Form, review: &'a Review) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::grouped_card_style)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inventory_matches_the_visible_host_and_scope() {
+        let mut form = Form {
+            target: OpenCode,
+            ..Form::default()
+        };
+        assert_eq!(
+            hosts(&form).any(|host| host == OpenCode),
+            cfg!(target_os = "linux")
+        );
+        assert!(!hosts(&form).any(|host| host == Cursor));
+        assert_eq!(inventory_heading(&form, 0), "No package declarations found");
+        assert_eq!(inventory_heading(&form, 2), "Configured packages  ·  2");
+        form.mode = Some(TeamCommitted);
+        assert!(hosts(&form).any(|host| host == Cursor));
+        assert!(hosts(&form).any(|host| host == OpenCode));
+    }
+
+    #[test]
+    fn review_describes_the_recovery_action() {
+        assert_eq!(
+            resolution_label(ReconcileResolution::ClearUnverified),
+            "Remove the unverified receipt"
+        );
+        assert_eq!(
+            resolution_label(ReconcileResolution::AdoptObserved),
+            "Record the observed change"
+        );
+        assert_eq!(
+            resolution_label(ReconcileResolution::AbortPending),
+            "Cancel the pending change"
+        );
+    }
 }

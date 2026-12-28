@@ -3,7 +3,7 @@
 use super::{Message, os::spawn_blocking_task};
 use iced::Task;
 use pa_adapters::plugins::{
-    self, Inventory,
+    self, Inventory, Support,
     plan::{
         self, Plan, Source, Status,
         lifecycle::{self, Operation},
@@ -61,6 +61,13 @@ impl Review {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    List,
+    Preview,
+    Apply,
+}
+
 #[derive(Debug)]
 pub struct Form {
     pub target: PlatformTarget,
@@ -69,7 +76,7 @@ pub struct Form {
     pub plugin: String,
     pub source: String,
     pub package: bool,
-    pub busy: bool,
+    pub pending: Option<Pending>,
     pub inventory: Option<Arc<Inventory>>,
     pub result: Option<Result<Arc<Review>, String>>,
     pub verified: bool,
@@ -84,7 +91,7 @@ impl Default for Form {
             plugin: String::new(),
             source: String::new(),
             package: false,
-            busy: false,
+            pending: None,
             inventory: None,
             result: None,
             verified: false,
@@ -105,14 +112,24 @@ pub enum Action {
     Select(usize),
     Preview,
     Apply(String),
-    Finished(Result<Arc<Review>, String>, bool),
+    Finished(Result<Arc<Review>, String>),
     Listed(Result<Arc<Inventory>, String>),
 }
 
 impl Form {
-    pub fn ready(&self) -> bool {
+    pub fn can_list(&self) -> bool {
         self.mode.is_none()
-            && !self.busy
+            && self.pending.is_none()
+            && plugins::capabilities(self.target).inventory == Support::Supported
+    }
+
+    pub fn can_manage(&self) -> bool {
+        self.mode.is_none() && plugins::capabilities(self.target).install == Support::Supported
+    }
+
+    pub fn ready(&self) -> bool {
+        self.can_manage()
+            && self.pending.is_none()
             && !self.plugin.trim().is_empty()
             && (matches!(self.intent, Intent::Manage(_) | Intent::Reconcile)
                 || !self.source.trim().is_empty())
@@ -126,12 +143,15 @@ impl Form {
     }
 
     fn review(&mut self, approval: Option<String>) -> Task<Message> {
-        self.busy = true;
+        self.pending = Some(if approval.is_some() {
+            Pending::Apply
+        } else {
+            Pending::Preview
+        });
         self.inventory = None;
         let host = self.target;
         let id = self.plugin.trim().to_owned();
         let intent = self.intent;
-        let apply = approval.is_some();
         let trimmed_source = self.source.trim();
         let source = if self.package {
             Source::Package(crate::config::expand_tilde(trimmed_source))
@@ -163,14 +183,13 @@ impl Form {
                             Err("Operation interrupted. Preview again to check the host.".into())
                         })
                         .map(Arc::new),
-                    apply,
                 ))
             },
         )
     }
 
     pub(super) fn sync_host_if_idle(&mut self, target: PlatformTarget) {
-        if !self.busy && self.target != target {
+        if self.pending.is_none() && self.target != target {
             self.change_host(target);
         }
     }
@@ -180,23 +199,30 @@ impl Form {
         self.package = target == Antigravity;
         self.source.clear();
         self.inventory = None;
+        self.result = None;
+        self.verified = false;
         self.intent = Intent::Install;
     }
 
     pub(super) fn update(&mut self, action: Action) -> Task<Message> {
-        if self.busy {
-            match action {
-                Action::Finished(result, apply) => {
-                    self.verified = apply && result.is_ok();
+        if let Some(pending) = self.pending {
+            match (pending, action) {
+                (Pending::Apply | Pending::Preview, Action::Finished(result)) => {
+                    self.verified = pending == Pending::Apply && result.is_ok();
                     self.result = Some(result);
                 }
-                Action::Listed(result) => match result {
+                (Pending::List, Action::Listed(result)) => match result {
                     Ok(entries) => self.inventory = Some(entries),
                     Err(reason) => self.result = Some(Err(reason)),
                 },
                 _ => return Task::none(),
             }
-            self.busy = false;
+            self.pending = None;
+            return Task::none();
+        }
+        if !self.can_manage()
+            && !matches!(action, Action::Host(_) | Action::Scope(_) | Action::Refresh)
+        {
             return Task::none();
         }
         if let Action::Apply(token) = &action
@@ -257,9 +283,9 @@ impl Form {
                     };
                 }
             }
-            Action::Refresh if self.mode.is_none() => {
+            Action::Refresh if self.can_list() => {
                 self.inventory = None;
-                self.busy = true;
+                self.pending = Some(Pending::List);
                 let host = self.target;
                 return spawn_blocking_task(
                     move || plugins::discover(host, false),
@@ -326,14 +352,53 @@ mod tests {
     }
 
     #[test]
+    fn project_handoff_drops_the_previous_host_review() {
+        let mut form = preview(plan::Action::Install, Status::Preview);
+        form.verified = true;
+        form.sync_host_if_idle(PlatformTarget::OpenCode);
+        assert!(form.result.is_none() && !form.verified);
+    }
+
+    #[test]
+    fn opencode_global_inventory_cannot_preview_or_apply_changes() {
+        let mut form = Form {
+            target: PlatformTarget::OpenCode,
+            plugin: "demo".into(),
+            source: "team".into(),
+            ..Form::default()
+        };
+        for intent in [
+            Intent::Install,
+            Intent::Adopt,
+            Intent::Reconcile,
+            Intent::Manage(Operation::Remove),
+        ] {
+            let _ = form.update(Action::Intent(intent));
+            assert!(!form.ready());
+            let _ = form.update(Action::Preview);
+            let _ = form.update(Action::Apply("stale".into()));
+            assert!(form.pending.is_none() && form.approval().is_none());
+        }
+        assert_eq!(form.can_list(), cfg!(target_os = "linux"));
+        form.pending = Some(Pending::List);
+        let _ = form.update(Action::Finished(Err("stale".into())));
+        assert_eq!(form.pending, Some(Pending::List));
+        assert!(!form.can_list());
+        form.pending = None;
+        let _ = form.update(Action::Scope(Some(InjectionMode::LocalOverlay)));
+        assert!(!form.can_list());
+        assert_eq!(form.target, PlatformTarget::OpenCode);
+    }
+
+    #[test]
     fn only_the_current_review_can_be_confirmed() {
         let mut form = preview(plan::Action::Install, Status::Preview);
         let token = form.approval().unwrap();
         let _ = form.update(Action::Apply("stale".into()));
-        assert!(!form.busy);
+        assert!(form.pending.is_none());
         let _ = form.update(Action::Plugin("another".into()));
         let _ = form.update(Action::Apply(token));
-        assert!(!form.busy && form.result.is_none());
+        assert!(form.pending.is_none() && form.result.is_none());
         assert!(
             preview(plan::Action::AlreadyManaged, Status::Preview)
                 .approval()
@@ -366,12 +431,12 @@ mod tests {
         assert!(form.result.is_none());
         let _ = form.update(Action::Source(String::new()));
         assert!(form.ready());
-        form.busy = true;
+        form.pending = Some(Pending::Apply);
         let _ = form.update(Action::Scope(Some(InjectionMode::LocalOverlay)));
         let _ = form.update(Action::Host(Codex));
         assert_eq!(form.target, ClaudeCode);
         assert!(form.mode.is_none() && !form.ready());
-        let _ = form.update(Action::Finished(Err("denied".into()), true));
-        assert!(!form.busy && !form.verified && form.approval().is_none());
+        let _ = form.update(Action::Finished(Err("denied".into())));
+        assert!(form.pending.is_none() && !form.verified && form.approval().is_none());
     }
 }
