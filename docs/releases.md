@@ -76,6 +76,8 @@ git push origin "refs/tags/$tag"
 
 ## Release Scope & Rust Binaries
 
+The [v0.8.0 release notes](releases/v0.8.0.md) explain how to replace the retired Python builder commands, inspect OpenCode registrations on Linux and switch Cockpit themes.
+
 The [v0.7.2 release notes](releases/v0.7.2.md) cover local overlay ownership, multi-folder recovery, target selection, Claude Code marketplace checks and Cockpit status reports.
 
 The [v0.7.1 release notes](releases/v0.7.1.md) explain how to recover interrupted plugin updates and describe the workspace safety and Cockpit fixes.

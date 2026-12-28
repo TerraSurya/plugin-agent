@@ -169,7 +169,7 @@ Every discovered component is classified into one of three risk tiers (Discussio
 
 ## 7. Settings Menu (`Ctrl+,`)
 
-In **General → Appearance**, choose **Dark** (default) or **Light**. Cockpit applies the palette immediately and saves the choice for the next launch. This switch is available in builds that include [#237](https://github.com/TerraSurya/plugin-agent/pull/237).
+In Cockpit [v0.8.0](releases/v0.8.0.md) or later, open **General → Appearance** and choose **Dark** (default) or **Light**. Cockpit applies the palette immediately and saves the choice for the next launch.
 
 - **General:** App version, XDG config path (`Open Config Folder`), workspace summary, left/right sidebar visibility and expanded width defaults, `SKILL.md` frontmatter save validation toggle, and keyboard shortcuts reference.
 - **Defaults:** Default target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`), default injection mode (`Local Overlay` / `Team-Committed`), default **Zero-file MCP Gateway** strategy (`pa mcp-gateway`), and sync conflict policy (`Ask` highlights drifted files as needing review; `Keep Local` keeps local edits quietly).
