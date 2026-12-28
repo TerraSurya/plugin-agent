@@ -1,6 +1,6 @@
 # Inspect native plugin registrations
 
-Use `pa` v0.7.0 or later on Linux for Codex, Antigravity and Claude Code. OpenCode inventory requires a build with [#236](https://github.com/TerraSurya/plugin-agent/pull/236) or later. Put the trusted host CLI on PATH and run the query from the directory whose context you want to inspect. Use `pa catalog` for packages in a source checkout.
+Use `pa` v0.7.0 or later on Linux for Codex, Antigravity and Claude Code. OpenCode inventory requires [v0.8.0](releases/v0.8.0.md) or later. Put the trusted host CLI on PATH and run the query from the directory whose context you want to inspect. Use `pa catalog` for packages in a source checkout.
 
 ```sh
 pa plugins capabilities
