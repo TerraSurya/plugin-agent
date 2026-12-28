@@ -12,7 +12,7 @@ On Linux with Cockpit v0.7.0 or later, open **Plugins → Manage**. Choose the s
 | Scope | Destination | How to proceed |
 | --- | --- | --- |
 | Global Platform | Current user of Codex, Claude Code or Antigravity across projects | Choose a native operation and preview it. No registered project is required. |
-| Global Platform → OpenCode (builds with the OpenCode tab) | User configuration and the directory where Cockpit was launched | Choose **List installed** to inspect [package declarations](plugin-inventory.md#inspect-opencode-configuration). Use OpenCode for changes. |
+| Global Platform → OpenCode ([v0.8.1](releases/v0.8.1.md) or later) | User configuration and the directory where Cockpit was launched | Choose **List installed** to inspect [package declarations](plugin-inventory.md#inspect-opencode-configuration). Use OpenCode for changes. |
 | Project | Active workspace and its shared files | Stage components in Catalog. **Save & review sync** saves the target and mode in Cockpit and opens Sync & Diff. |
 | Local Overlay | Active workspace with private files and Git exclusions | Review the exclusions and proposed writes in Sync & Diff. |
 

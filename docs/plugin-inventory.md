@@ -28,7 +28,7 @@ On Linux, `pa plugins list --target opencode --json` reads `opencode debug confi
 
 Read `installed` as configured entries. The adapter reports `enabled: null` and `managed: false`. Check [what OpenCode actually loads](global-plugin-verification.md#opencode-workspace-or-sdk-package) separately. Marketplace offers, adoption and managed changes through Cockpit or `pa` are unavailable.
 
-In builds with the OpenCode tab, **Plugins → Manage → Global Platform → OpenCode → List installed** shows the same read-only inventory as the CLI. Launch Cockpit from the directory you want to inspect. Selecting a project in the sidebar does not change that directory. Both interfaces preserve package version ranges such as `@team/tool@^1.2.3`, omit local paths, URLs and plugin options, and report malformed plugin lists as errors.
+Starting with [v0.8.1](releases/v0.8.1.md), **Plugins → Manage → Global Platform → OpenCode → List installed** shows the same read-only inventory as the CLI. Launch Cockpit from the directory you want to inspect. Selecting a project in the sidebar does not change that directory. Both interfaces preserve package version ranges such as `@team/tool@^1.2.3`, omit local paths, URLs and plugin options, and report malformed plugin lists as errors.
 
 ## Choose a scope or migrate an existing setup
 
