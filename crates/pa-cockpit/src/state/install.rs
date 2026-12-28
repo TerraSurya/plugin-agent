@@ -82,15 +82,26 @@ pub struct Form {
     pub verified: bool,
 }
 
-impl Default for Form {
-    fn default() -> Self {
+impl Form {
+    pub(super) fn global_host(
+        target: PlatformTarget,
+        preference: PlatformTarget,
+    ) -> PlatformTarget {
+        [target, preference]
+            .into_iter()
+            .find(|&host| plugins::capabilities(host).inventory == Support::Supported)
+            .unwrap_or(Codex)
+    }
+
+    pub(crate) fn new(preference: PlatformTarget) -> Self {
+        let target = Self::global_host(preference, Codex);
         Self {
-            target: Codex,
+            target,
             mode: None,
             intent: Intent::Install,
             plugin: String::new(),
             source: String::new(),
-            package: false,
+            package: target == Antigravity,
             pending: None,
             inventory: None,
             result: None,
@@ -204,7 +215,7 @@ impl Form {
         self.intent = Intent::Install;
     }
 
-    pub(super) fn update(&mut self, action: Action) -> Task<Message> {
+    pub(super) fn update(&mut self, preference: PlatformTarget, action: Action) -> Task<Message> {
         if let Some(pending) = self.pending {
             match (pending, action) {
                 (Pending::Apply | Pending::Preview, Action::Finished(result)) => {
@@ -245,8 +256,8 @@ impl Form {
             Action::Host(host) => self.change_host(host),
             Action::Scope(mode) => {
                 self.mode = mode;
-                if mode.is_none() && plugins::capabilities(self.target).executable.is_none() {
-                    self.change_host(Codex)
+                if mode.is_none() {
+                    self.sync_host_if_idle(Self::global_host(self.target, preference));
                 }
             }
             Action::Intent(intent) => {
@@ -306,17 +317,17 @@ impl Form {
 }
 #[test]
 fn changing_source_clears_the_previous_preview() {
-    let mut form = Form::default();
-    let _ = form.update(Action::Plugin("sample".into()));
-    let _ = form.update(Action::Source("team".into()));
+    let mut form = Form::new(Codex);
+    let _ = form.update(Codex, Action::Plugin("sample".into()));
+    let _ = form.update(Codex, Action::Source("team".into()));
     assert!(form.ready());
     form.result = Some(Err("old error".into()));
-    let _ = form.update(Action::Host(ClaudeCode));
+    let _ = form.update(Codex, Action::Host(ClaudeCode));
     assert!(!form.ready() && form.result.is_none() && !form.package);
-    let _ = form.update(Action::Source("team".into()));
-    let _ = form.update(Action::Package(true));
+    let _ = form.update(Codex, Action::Source("team".into()));
+    let _ = form.update(Codex, Action::Package(true));
     assert!(form.package && form.source.is_empty());
-    let _ = form.update(Action::Host(Antigravity));
+    let _ = form.update(Codex, Action::Host(Antigravity));
     assert!(form.package && form.plugin == "sample");
 }
 
@@ -347,7 +358,7 @@ mod tests {
             source: "package".into(),
             package: true,
             result: Some(Ok(Arc::new(Review::Installation(plan)))),
-            ..Form::default()
+            ..Form::new(Codex)
         }
     }
 
@@ -365,7 +376,7 @@ mod tests {
             target: PlatformTarget::OpenCode,
             plugin: "demo".into(),
             source: "team".into(),
-            ..Form::default()
+            ..Form::new(Codex)
         };
         for intent in [
             Intent::Install,
@@ -373,19 +384,19 @@ mod tests {
             Intent::Reconcile,
             Intent::Manage(Operation::Remove),
         ] {
-            let _ = form.update(Action::Intent(intent));
+            let _ = form.update(Codex, Action::Intent(intent));
             assert!(!form.ready());
-            let _ = form.update(Action::Preview);
-            let _ = form.update(Action::Apply("stale".into()));
+            let _ = form.update(Codex, Action::Preview);
+            let _ = form.update(Codex, Action::Apply("stale".into()));
             assert!(form.pending.is_none() && form.approval().is_none());
         }
         assert_eq!(form.can_list(), cfg!(target_os = "linux"));
         form.pending = Some(Pending::List);
-        let _ = form.update(Action::Finished(Err("stale".into())));
+        let _ = form.update(Codex, Action::Finished(Err("stale".into())));
         assert_eq!(form.pending, Some(Pending::List));
         assert!(!form.can_list());
         form.pending = None;
-        let _ = form.update(Action::Scope(Some(InjectionMode::LocalOverlay)));
+        let _ = form.update(Codex, Action::Scope(Some(InjectionMode::LocalOverlay)));
         assert!(!form.can_list());
         assert_eq!(form.target, PlatformTarget::OpenCode);
     }
@@ -394,10 +405,10 @@ mod tests {
     fn only_the_current_review_can_be_confirmed() {
         let mut form = preview(plan::Action::Install, Status::Preview);
         let token = form.approval().unwrap();
-        let _ = form.update(Action::Apply("stale".into()));
+        let _ = form.update(Codex, Action::Apply("stale".into()));
         assert!(form.pending.is_none());
-        let _ = form.update(Action::Plugin("another".into()));
-        let _ = form.update(Action::Apply(token));
+        let _ = form.update(Codex, Action::Plugin("another".into()));
+        let _ = form.update(Codex, Action::Apply(token));
         assert!(form.pending.is_none() && form.result.is_none());
         assert!(
             preview(plan::Action::AlreadyManaged, Status::Preview)
@@ -419,7 +430,7 @@ mod tests {
         );
         form.verified = true;
         assert!(form.approval().is_none());
-        let _ = form.update(Action::UseMarketplace);
+        let _ = form.update(Codex, Action::UseMarketplace);
         assert_eq!(form.source, "pa-sample");
         assert!(form.ready() && !form.package && form.approval().is_none());
     }
@@ -427,16 +438,16 @@ mod tests {
     #[test]
     fn operation_changes_invalidate_reviews_and_pending_jobs_cannot_be_retargeted() {
         let mut form = preview(plan::Action::Install, Status::Preview);
-        let _ = form.update(Action::Intent(Intent::Manage(Operation::Rollback)));
+        let _ = form.update(Codex, Action::Intent(Intent::Manage(Operation::Rollback)));
         assert!(form.result.is_none());
-        let _ = form.update(Action::Source(String::new()));
+        let _ = form.update(Codex, Action::Source(String::new()));
         assert!(form.ready());
         form.pending = Some(Pending::Apply);
-        let _ = form.update(Action::Scope(Some(InjectionMode::LocalOverlay)));
-        let _ = form.update(Action::Host(Codex));
+        let _ = form.update(Codex, Action::Scope(Some(InjectionMode::LocalOverlay)));
+        let _ = form.update(Codex, Action::Host(Codex));
         assert_eq!(form.target, ClaudeCode);
         assert!(form.mode.is_none() && !form.ready());
-        let _ = form.update(Action::Finished(Err("denied".into())));
+        let _ = form.update(Codex, Action::Finished(Err("denied".into())));
         assert!(form.pending.is_none() && !form.verified && form.approval().is_none());
     }
 }

@@ -175,7 +175,7 @@ pub(super) fn bundle_tile<'a>(
     action_icon: &'static [u8],
     on_action: Message,
 ) -> Element<'a, Message> {
-    button(
+    let body = button(
         row![
             source_tile(code, bg, fg, 36.0),
             column![
@@ -196,21 +196,26 @@ pub(super) fn bundle_tile<'a>(
             ]
             .spacing(2)
             .width(Length::Fill),
-            icon_btn(
-                action_icon,
-                14.0,
-                theme::palette().fg_muted,
-                on_action,
-                "Refresh or configure source",
-            ),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
     )
     .padding([8, 6])
-    .width(Length::FillPortion(1))
+    .width(Length::Fill)
     .style(theme::borderless_row_button(false))
-    .on_press(on_press)
+    .on_press(on_press);
+    row![
+        body,
+        icon_btn(
+            action_icon,
+            14.0,
+            theme::palette().fg_muted,
+            on_action,
+            "Refresh or configure source",
+        ),
+    ]
+    .align_y(Alignment::Center)
+    .width(Length::FillPortion(1))
     .into()
 }
 
@@ -270,10 +275,7 @@ pub(super) fn accordion_section<'a>(
             theme::palette().pill_plugin
         };
         let desc_color = if unsupported.is_some() && !selected {
-            Color {
-                a: 0.6,
-                ..theme::palette().fg_subtle
-            }
+            theme::palette().disabled_text
         } else {
             theme::palette().fg_muted
         };
@@ -325,35 +327,37 @@ pub(super) fn accordion_section<'a>(
                 active_project.map(|p| p.name.as_str()).unwrap_or("project")
             )
         };
-        row_content = row_content
-            .push(
-                text(truncate(&comp.description, 48))
-                    .size(12)
-                    .color(desc_color)
-                    .width(Length::Fill),
-            )
-            .push(icon_btn_opt(
-                if selected { icons::CLOSE } else { icons::PLUS },
-                14.0,
-                if blocked {
-                    theme::palette().border_strong
-                } else {
-                    theme::palette().fg_muted
-                },
-                if blocked {
-                    None
-                } else {
-                    Some(Message::RequestToggleComponent(comp_key.clone()))
-                },
-                action_tip,
-            ));
+        row_content = row_content.push(
+            text(truncate(&comp.description, 48))
+                .size(12)
+                .color(desc_color)
+                .width(Length::Fill),
+        );
 
         list = list.push(
-            button(row_content)
-                .padding([6, 4])
-                .width(Length::Fill)
-                .style(theme::borderless_row_button(false))
-                .on_press(Message::InspectComponent(comp_key)),
+            row![
+                button(row_content)
+                    .padding([6, 4])
+                    .width(Length::Fill)
+                    .style(theme::borderless_row_button(false))
+                    .on_press(Message::InspectComponent(comp_key.clone())),
+                icon_btn_opt(
+                    if selected { icons::CLOSE } else { icons::PLUS },
+                    14.0,
+                    if blocked {
+                        theme::palette().disabled_text
+                    } else {
+                        theme::palette().link_blue
+                    },
+                    if blocked {
+                        None
+                    } else {
+                        Some(Message::RequestToggleComponent(comp_key))
+                    },
+                    action_tip,
+                )
+            ]
+            .align_y(Alignment::Center),
         );
     }
     list.into()

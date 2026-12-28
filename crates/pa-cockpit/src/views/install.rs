@@ -306,17 +306,13 @@ fn global_fields(form: &Form) -> Element<'_, Message> {
     intents.push(Intent::Reconcile);
     let operations = row(intents.into_iter().map(|intent| {
         let selected = intent == form.intent;
-        button(text(intent.label()).size(13).color(if selected {
-            theme::palette().fg
-        } else {
-            theme::palette().fg_muted
-        }))
-        .style(theme::segmented_item_button(selected))
-        .padding([6, 12])
-        .on_press_maybe(
-            (form.pending.is_none()).then_some(Message::Install(Action::Intent(intent))),
-        )
-        .into()
+        button(text(intent.label()).size(13))
+            .style(theme::segmented_item_button(selected))
+            .padding([6, 12])
+            .on_press_maybe(
+                (form.pending.is_none()).then_some(Message::Install(Action::Intent(intent))),
+            )
+            .into()
     }))
     .spacing(3)
     .wrap();
@@ -385,14 +381,21 @@ Intent::Install=>"Applies across projects for this user. Preview a change before
             .size(14),
         )
         .padding([10, 16])
-        .style(if form.ready() {
-            theme::primary_button
-        } else {
-            theme::secondary_button
-        })
+        .style(theme::primary_button)
         .on_press_maybe(form.ready().then_some(Message::Install(Action::Preview))),
     );
-    container(body.push(fields))
+    body = body.push(fields);
+    if form.pending.is_none() && !form.ready() {
+        let hint = if form.plugin.trim().is_empty() {
+            "Enter a plugin ID to preview this operation."
+        } else if form.package {
+            "Enter a package directory to preview this operation."
+        } else {
+            "Enter a marketplace name to preview this operation."
+        };
+        body = body.push(text(hint).size(12).color(theme::palette().fg_muted));
+    }
+    container(body)
         .padding(16)
         .width(Length::Fill)
         .style(theme::grouped_card_style)
@@ -587,7 +590,7 @@ mod tests {
     fn inventory_matches_the_visible_host_and_scope() {
         let mut form = Form {
             target: OpenCode,
-            ..Form::default()
+            ..Form::new(Codex)
         };
         assert_eq!(
             hosts(&form).any(|host| host == OpenCode),

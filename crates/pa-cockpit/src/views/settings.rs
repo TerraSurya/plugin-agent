@@ -267,7 +267,7 @@ pub(super) fn settings_modal<'a>(
             container(
                 column![
                     text("Default target platform").size(13).color(theme::palette().fg),
-                    text("Pre-selected target platform when creating new projects.")
+                    text("Used for new projects and as the fallback in Manage when global inventory is supported.")
                         .size(11)
                         .color(theme::palette().fg_muted),
                     compact_segmented_switcher(
@@ -556,21 +556,25 @@ pub(super) fn settings_modal<'a>(
         }
     };
 
-    let right_panel = column![
-        row![
-            Space::new().width(Length::Fill),
-            icon_btn(
-                icons::CLOSE,
-                16.0,
-                theme::palette().fg_muted,
-                Message::CloseOverlay,
-                "Close settings (Esc)",
-            ),
-        ],
-        scrollable(right_body).height(Length::Fill),
-    ]
-    .spacing(6)
-    .padding([20, 28]);
+    let mut right_panel = column![row![
+        Space::new().width(Length::Fill),
+        icon_btn(
+            icons::CLOSE,
+            16.0,
+            theme::palette().fg_muted,
+            Message::CloseOverlay,
+            "Close settings (Esc)",
+        ),
+    ]];
+    if active == SettingsSection::GitCache
+        && let Some(message) = app.form_feedback.as_deref()
+    {
+        right_panel = right_panel.push(super::banners::form_feedback(message));
+    }
+    let right_panel = right_panel
+        .push(scrollable(right_body).height(Length::Fill))
+        .spacing(6)
+        .padding([20, 28]);
 
     let modal_w = (app.viewport_size.0 - 32.0).clamp(480.0, 920.0);
     let modal_h = (app.viewport_size.1 - 32.0).clamp(360.0, 640.0);

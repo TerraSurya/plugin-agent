@@ -7,7 +7,7 @@ For the split repositories, follow the [application catalog guide](application-c
 
 ## Choose a plugin scope
 
-On Linux with Cockpit v0.7.0 or later, open **Plugins → Manage**. Choose the scope and platform together. The controls describe a proposed destination. Switching tabs or scopes alone does not write to a host or a project.
+On Linux with Cockpit v0.7.0 or later, open **Plugins → Manage**. Choose the scope and platform together. Manage starts with the active project target or, without a project, the default set in **Settings → Defaults**. If the target has no global inventory, Cockpit tries the configured default and then Codex. The controls describe a proposed destination. Switching tabs or scopes alone does not write to a host or a project.
 
 | Scope | Destination | How to proceed |
 | --- | --- | --- |

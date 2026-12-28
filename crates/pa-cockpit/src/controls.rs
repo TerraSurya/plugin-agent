@@ -42,7 +42,7 @@ pub fn toggle_switch<'a, M: Clone + 'a>(enabled: bool, on_toggle: M) -> Element<
     let thumb = container(Space::new())
         .width(Length::Fixed(14.0))
         .height(Length::Fixed(14.0))
-        .style(theme::bar_seg_style(Color::WHITE, true));
+        .style(theme::bar_seg_style(theme::palette().switch_thumb, true));
 
     let inner = if enabled {
         row![Space::new().width(Length::Fill), thumb]
@@ -78,14 +78,10 @@ pub fn segmented_switcher_maybe<'a, M: Clone + 'a>(
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
-            button(text(label).size(12).color(if active {
-                theme::palette().fg
-            } else {
-                theme::palette().fg_muted
-            }))
-            .padding([5, 12])
-            .style(theme::segmented_item_button(active))
-            .on_press_maybe(msg),
+            button(text(label).size(12))
+                .padding([5, 12])
+                .style(theme::segmented_item_button(active))
+                .on_press_maybe(msg),
         );
     }
     container(r)
@@ -100,14 +96,10 @@ pub fn compact_segmented_switcher<'a, M: Clone + 'a>(
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
-            button(text(label).size(10).color(if active {
-                theme::palette().fg
-            } else {
-                theme::palette().fg_muted
-            }))
-            .padding([4, 6])
-            .style(theme::segmented_item_button(active))
-            .on_press(msg),
+            button(text(label).size(10))
+                .padding([4, 6])
+                .style(theme::segmented_item_button(active))
+                .on_press(msg),
         );
     }
     container(r)

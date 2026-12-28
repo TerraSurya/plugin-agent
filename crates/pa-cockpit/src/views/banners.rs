@@ -145,3 +145,11 @@ pub(super) fn cross_source_collision_banner(
     .style(theme::grouped_card_style)
     .into()
 }
+
+pub(super) fn form_feedback(message: &str) -> Element<'_, Message> {
+    container(text(message).size(12).color(theme::palette().fg))
+        .padding([8, 12])
+        .width(Length::Fill)
+        .style(theme::warn_banner_style(8.0))
+        .into()
+}

@@ -1933,7 +1933,7 @@ fn issue_205_budget_parity_external_drift_gateway_roots_and_utf8_truncate() {
     assert!(app.preview_cache.budget.over_budget);
 
     // 3. Manage scope handoff syncs active project target instead of defaulting to Codex.
-    assert_eq!(app.install.target, PlatformTarget::Codex);
+    assert_eq!(app.install.target, app.default_platform);
     let _ = app.update(Message::OpenInstallPreview);
     assert_eq!(app.install.target, PlatformTarget::ClaudeCode);
     let _ = app.update(Message::Install(Action::Host(PlatformTarget::Antigravity)));
@@ -2146,4 +2146,92 @@ fn multifolder_failure_leaves_no_partial_sync_or_overlay_record() {
                 .is_file()
         );
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn manage_respects_default_platform_without_a_project_and_falls_back_for_cursor() {
+    use crate::state::install::{Action, Pending};
+    let cfg = TempConfigGuard::new("manage-default");
+    let boot = || Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let mut app = boot();
+    let _ = app.update(Message::SetDefaultPlatform(PlatformTarget::OpenCode));
+    let mut app = boot();
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::OpenCode);
+    assert!(app.install.can_list() && !app.install.can_manage());
+    let _ = app.update(Message::Install(Action::Scope(Some(
+        InjectionMode::LocalOverlay,
+    ))));
+    let _ = app.update(Message::Install(Action::Host(PlatformTarget::Cursor)));
+    let _ = app.update(Message::Install(Action::Scope(None)));
+    assert_eq!(app.install.target, PlatformTarget::OpenCode);
+    app.install.pending = Some(Pending::List);
+    let _ = app.update(Message::SetDefaultPlatform(PlatformTarget::Antigravity));
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::OpenCode);
+    app.install.pending = None;
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::Antigravity);
+    assert!(app.install.package);
+    let _ = app.update(Message::SetDefaultPlatform(PlatformTarget::Cursor));
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::Codex);
+    assert!(app.install.can_list() && !app.install.package);
+}
+
+#[test]
+fn source_feedback_stays_in_the_form_until_corrected_or_dismissed() {
+    let cfg = TempConfigGuard::new("source-feedback");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let count = app.sources.len();
+    let _ = app.update(Message::OpenSettings(SettingsSection::GitCache));
+    for (id, hint) in [
+        ("BAD ID", "lowercase"),
+        ("ecc", "already exists"),
+        ("new", "path"),
+    ] {
+        let _ = app.update(Message::NewSourceIdChanged(id.into()));
+        assert!(app.form_feedback.is_none());
+        let _ = app.update(Message::AddSource);
+        let _ = app.update(Message::WindowResized(960., 640.));
+        assert_eq!(
+            app.overlay,
+            OverlayModal::Settings(SettingsSection::GitCache)
+        );
+        assert!(app.form_feedback.as_deref().unwrap().contains(hint));
+        assert_eq!(app.sources.len(), count);
+    }
+    let _ = app.update(Message::DraftFolderPicked(None));
+    assert!(app.form_feedback.as_deref().unwrap().contains("path"));
+    let _ = app.update(Message::OpenSettings(SettingsSection::General));
+    assert!(app.form_feedback.is_none());
+    let _ = app.update(Message::OpenSettings(SettingsSection::GitCache));
+    let _ = app.update(Message::AddSource);
+    let _ = app.update(Message::DismissTop);
+    assert!(app.form_feedback.is_none());
+}
+
+#[test]
+fn create_project_feedback_handles_blank_duplicate_and_cancelled_folder_selection() {
+    let cfg = TempConfigGuard::new("folder-feedback");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderPicked(None));
+    assert!(app.form_feedback.as_deref().unwrap().contains("No folder"));
+    let _ = app.update(Message::DraftFolderInputChanged("   ".into()));
+    assert!(app.form_feedback.is_none());
+    let _ = app.update(Message::AddDraftFolderFromInput);
+    assert!(app.form_feedback.as_deref().unwrap().contains("path"));
+    for _ in 0..2 {
+        let _ = app.update(Message::DraftFolderInputChanged("workspace".into()));
+        let _ = app.update(Message::AddDraftFolderFromInput);
+    }
+    assert_eq!(app.draft_folders, ["workspace"]);
+    assert_eq!(app.overlay, OverlayModal::CreateProject);
+    assert!(app.form_feedback.as_deref().unwrap().contains("already"));
+    let _ = app.update(Message::CloseOverlay);
+    let _ = app.update(Message::DraftFolderPicked(Some("late".into())));
+    assert!(app.form_feedback.is_none());
+    assert_eq!(app.draft_folders, ["workspace"]);
 }

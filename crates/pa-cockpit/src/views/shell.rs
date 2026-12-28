@@ -339,7 +339,7 @@ pub(super) fn status_toast_bar(app: &Cockpit) -> Option<Element<'_, Message>> {
             border: iced::Border {
                 color: border_color,
                 width: 1.0,
-                radius: 0.0.into(),
+                radius: iced::border::bottom(14),
             },
             ..Default::default()
         })
@@ -400,35 +400,42 @@ pub(super) fn project_sidebar_item<'a>(
     } else {
         icons::FOLDER
     };
-    let mut item_row = row![
-        button(
-            text(if is_expanded { "⌄" } else { "›" })
-                .size(11)
-                .color(theme::palette().fg_subtle)
-        )
-        .padding([1, 4])
-        .style(theme::ghost_button)
-        .on_press(Message::ToggleProjectExpand(idx)),
-        icons::icon(
-            folder_icon,
-            14.0,
-            if is_active {
-                theme::palette().fg
-            } else {
-                theme::palette().fg_muted
-            }
-        ),
-        text(&p.name)
-            .size(12)
-            .color(if is_active {
-                theme::palette().fg
-            } else {
-                theme::palette().fg_muted
-            })
-            .width(Length::Fill),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    let expand = button(
+        text(if is_expanded { "⌄" } else { "›" })
+            .size(11)
+            .color(theme::palette().fg_subtle),
+    )
+    .padding([1, 4])
+    .style(theme::ghost_button)
+    .on_press(Message::ToggleProjectExpand(idx));
+    let select = button(
+        row![
+            icons::icon(
+                folder_icon,
+                14.0,
+                if is_active {
+                    theme::palette().fg
+                } else {
+                    theme::palette().fg_muted
+                }
+            ),
+            text(&p.name)
+                .size(12)
+                .color(if is_active {
+                    theme::palette().fg
+                } else {
+                    theme::palette().fg_muted
+                })
+                .width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 6])
+    .width(Length::Fill)
+    .style(theme::nav_item_button(is_active))
+    .on_press(Message::SelectProject(idx));
+    let mut item_row = row![expand, select].align_y(Alignment::Center);
 
     if is_hovered || is_active {
         item_row = item_row.push(icon_btn(
@@ -447,15 +454,9 @@ pub(super) fn project_sidebar_item<'a>(
         ));
     }
 
-    let main_btn = mouse_area(
-        button(item_row)
-            .padding([5, 6])
-            .width(Length::Fill)
-            .style(theme::nav_item_button(is_active))
-            .on_press(Message::SelectProject(idx)),
-    )
-    .on_enter(Message::HoverProject(Some(idx)))
-    .on_exit(Message::HoverProject(None));
+    let main_btn = mouse_area(item_row)
+        .on_enter(Message::HoverProject(Some(idx)))
+        .on_exit(Message::HoverProject(None));
 
     if !is_expanded && filter_q.is_empty() {
         return Some(main_btn.into());

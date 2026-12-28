@@ -348,6 +348,9 @@ pub(super) fn create_project_modal(app: &Cockpit) -> Element<'_, Message> {
         .spacing(8),
     );
 
+    if let Some(message) = app.form_feedback.as_deref() {
+        folders_col = folders_col.push(super::banners::form_feedback(message));
+    }
     let body: Element<'_, Message> = column![
         text("Select Local Folder(s)")
             .size(12)
