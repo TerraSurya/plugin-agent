@@ -84,8 +84,8 @@ pub(super) fn project_header<'a>(
     subtitle: &'a str,
 ) -> Element<'a, Message> {
     let diff_lbl = project_diff_label(app, project);
-
-    row![
+    let missing = app.missing_selection(project);
+    let header = row![
         column![
             row![
                 text(&project.name).size(22).color(theme::palette().fg),
@@ -123,15 +123,25 @@ pub(super) fn project_header<'a>(
         button(text("Apply Sync").size(12))
             .padding([7, 14])
             .style(theme::primary_button)
-            .on_press_maybe(
-                app.missing_selection(project)
-                    .is_none()
-                    .then_some(Message::ApplySync)
-            ),
+            .on_press_maybe(missing.is_none().then_some(Message::ApplySync)),
     ]
     .spacing(10)
-    .align_y(Alignment::Center)
-    .into()
+    .align_y(Alignment::Center);
+
+    if let Some(key) = missing {
+        column![
+            header,
+            text(format!(
+                "Sync paused. Restore {key} or unstage it in Diff to enable Apply Sync."
+            ))
+            .size(12)
+            .color(theme::palette().fg_muted)
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        header.into()
+    }
 }
 
 pub(super) fn project_workspace_view<'a>(
@@ -492,29 +502,31 @@ pub(super) fn project_workspace_view<'a>(
             if unsupported.is_some() {
                 item_row = item_row.push(unsupported_pill());
             }
-            item_row = item_row
-                .push(Space::new().width(Length::Fill))
-                .push(icon_btn(
-                    icons::COPY,
-                    13.0,
-                    theme::palette().fg_subtle,
-                    Message::CopyComponentId(id.clone()),
-                    "Copy component ID",
-                ));
             skills_card = skills_card.push(
-                button(
-                    column![
-                        item_row,
-                        text(truncate(desc, 88))
-                            .size(12)
-                            .color(theme::palette().fg_muted),
-                    ]
-                    .spacing(4),
-                )
-                .padding([12, 16])
-                .width(Length::Fill)
-                .style(theme::borderless_row_button(false))
-                .on_press(Message::InspectComponent(id.clone())),
+                row![
+                    button(
+                        column![
+                            item_row,
+                            text(truncate(desc, 88))
+                                .size(12)
+                                .color(theme::palette().fg_muted),
+                        ]
+                        .spacing(4),
+                    )
+                    .padding([12, 16])
+                    .width(Length::Fill)
+                    .style(theme::borderless_row_button(false))
+                    .on_press(Message::InspectComponent(id.clone())),
+                    icon_btn(
+                        icons::COPY,
+                        13.0,
+                        theme::palette().fg_subtle,
+                        Message::CopyComponentId(id.clone()),
+                        "Copy component ID",
+                    )
+                ]
+                .align_y(Alignment::Center)
+                .padding(iced::Padding::default().right(12)),
             );
         }
     }

@@ -13,6 +13,26 @@ use super::types::Message;
 
 impl Cockpit {
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        // Keep validation visible during unrelated work, but never carry it to a new form.
+        if matches!(
+            msg,
+            Message::NewSourceIdChanged(_)
+                | Message::NewSourceLocationChanged(_)
+                | Message::NewSourceGitRefChanged(_)
+                | Message::ToggleNewSourceIsGit
+                | Message::AddSource
+                | Message::DraftFolderInputChanged(_)
+                | Message::PickDraftFolderNative
+                | Message::AddDraftFolderFromInput
+                | Message::RemoveDraftFolder(_)
+                | Message::OpenCreateProject
+                | Message::OpenSettings(_)
+                | Message::ToggleSettings
+                | Message::DismissTop
+                | Message::CloseOverlay
+        ) {
+            self.form_feedback = None;
+        }
         match msg {
             Message::Noop
             | Message::WindowResized(..)

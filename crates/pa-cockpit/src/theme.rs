@@ -52,6 +52,7 @@ pub struct Palette {
     pub segmented_hover: Color,
     pub track_bg: Color,
     pub switch_off: Color,
+    pub switch_thumb: Color,
 
     // Borders
     pub border_subtle: Color,
@@ -64,6 +65,7 @@ pub struct Palette {
     pub fg_soft: Color,
     pub fg_muted: Color,
     pub fg_subtle: Color,
+    pub disabled_text: Color,
 
     // Interactive accents
     pub accent_primary: Color,
@@ -116,6 +118,7 @@ pub const DARK: Palette = Palette {
     segmented_hover: Color::from_rgb(0.10, 0.11, 0.125),
     track_bg: Color::from_rgb(0.118, 0.125, 0.145), // #1E2025
     switch_off: Color::from_rgb(0.165, 0.173, 0.196), // #2A2C32
+    switch_thumb: Color::WHITE,
 
     border_subtle: Color::from_rgb(0.110, 0.118, 0.133), // #1C1E22
     border: Color::from_rgb(0.149, 0.157, 0.180),        // #26282E
@@ -125,7 +128,8 @@ pub const DARK: Palette = Palette {
     fg: Color::from_rgb(0.957, 0.957, 0.961),      // #F4F4F5
     fg_soft: Color::from_rgb(0.831, 0.831, 0.847), // #D4D4D8
     fg_muted: Color::from_rgb(0.612, 0.639, 0.686), // #9CA3AF
-    fg_subtle: Color::from_rgb(0.545, 0.569, 0.620), // #8B919E
+    fg_subtle: Color::from_rgb8(164, 173, 188),    // #A4ADBC
+    disabled_text: Color::from_rgb8(156, 163, 175), // #9CA3AF
 
     accent_primary: Color::from_rgb(0.957, 0.957, 0.961), // #F4F4F5
     accent_primary_fg: Color::from_rgb(0.0, 0.0, 0.0),    // #000000
@@ -192,11 +196,12 @@ pub const LIGHT: Palette = Palette {
     footer_btn: Color::from_rgb(0.933, 0.937, 0.945), // #EEEFF1
     modal_add_btn: Color::from_rgb(0.945, 0.949, 0.957), // #F1F2F4
     modal_add_hover: Color::from_rgb(0.894, 0.898, 0.910),
-    modal_add_border: Color::from_rgb(0.796, 0.808, 0.827), // #CBD0D3
+    modal_add_border: Color::from_rgb(0.796, 0.808, 0.827), // #CBCED3
     outlined_cta_border: Color::from_rgb(0.831, 0.831, 0.847), // #D4D4D8
     segmented_hover: Color::from_rgb(0.918, 0.922, 0.933),
     track_bg: Color::from_rgb(0.898, 0.906, 0.922), // #E5E7EB
     switch_off: Color::from_rgb(0.820, 0.835, 0.859), // #D1D5DB
+    switch_thumb: Color::from_rgb8(9, 13, 23),      // #090D17
 
     border_subtle: Color::from_rgb(0.898, 0.906, 0.922), // #E5E7EB
     border: Color::from_rgb(0.831, 0.831, 0.847),        // #D4D4D8
@@ -206,7 +211,8 @@ pub const LIGHT: Palette = Palette {
     fg: Color::from_rgb(0.067, 0.071, 0.078), // #111214
     fg_soft: Color::from_rgb(0.216, 0.255, 81.0 / 255.0), // #374151
     fg_muted: Color::from_rgb(0.322, 0.322, 0.357), // #52525B
-    fg_subtle: Color::from_rgb(0.392, 0.455, 0.545), // #64748B
+    fg_subtle: Color::from_rgb8(71, 85, 105), // #475569
+    disabled_text: Color::from_rgb8(82, 82, 91), // #52525B
 
     accent_primary: Color::from_rgb(0.067, 0.071, 0.078), // #111214
     accent_primary_fg: Color::from_rgb(1.0, 1.0, 1.0),    // #FFFFFF
@@ -335,6 +341,11 @@ pub fn popover_style(_theme: &Theme) -> container::Style {
     let p = palette();
     container::Style {
         background: Some(Background::Color(p.popover_bg)),
+        shadow: iced::Shadow {
+            color: Color::BLACK.scale_alpha(0.18),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
         text_color: Some(p.fg),
         border: Border {
             color: p.popover_border,
@@ -398,7 +409,7 @@ pub fn settings_left_nav_style(_theme: &Theme) -> container::Style {
         border: Border {
             color: p.border_subtle,
             width: 1.0,
-            radius: 14.0.into(),
+            radius: iced::border::left(14),
         },
         ..Default::default()
     }
@@ -479,9 +490,24 @@ pub fn bar_seg_style(color: Color, rounded: bool) -> impl Fn(&Theme) -> containe
     }
 }
 
+fn disabled_button(radius: f32) -> button::Style {
+    let p = palette();
+    button::Style {
+        background: Some(Background::Color(p.track_bg)),
+        text_color: p.disabled_text,
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let p = palette();
     let bg = match status {
+        button::Status::Disabled => return disabled_button(6.0),
         button::Status::Hovered => p.accent_primary_hover,
         button::Status::Pressed => p.accent_primary_press,
         _ => p.accent_primary,
@@ -501,8 +527,8 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
 pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let p = palette();
     let (bg, text_color, border_color) = match status {
+        button::Status::Disabled => return disabled_button(6.0),
         button::Status::Hovered | button::Status::Pressed => (p.active, p.fg, p.border),
-        button::Status::Disabled => (p.card, p.fg_subtle, p.border_subtle),
         _ => (p.footer_btn, p.fg, p.border),
     };
     button::Style {
@@ -547,7 +573,7 @@ pub fn full_add_folder_button(_theme: &Theme, status: button::Status) -> button:
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
-            radius: 0.0.into(),
+            radius: iced::border::bottom(10),
         },
         ..Default::default()
     }
@@ -574,6 +600,7 @@ pub fn modal_add_folder_button(_theme: &Theme, status: button::Status) -> button
 pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
     let p = palette();
     let bg = match status {
+        button::Status::Disabled => return disabled_button(6.0),
         button::Status::Hovered | button::Status::Pressed => p.danger_hover,
         _ => p.danger_bg,
     };
@@ -651,6 +678,9 @@ pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> butto
 
 pub fn segmented_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        if matches!(status, button::Status::Disabled) {
+            return disabled_button(999.0);
+        }
         let p = palette();
         let bg = if active {
             p.active
@@ -741,6 +771,20 @@ pub fn search_input(_theme: &Theme, status: text_input::Status) -> text_input::S
 pub fn plain_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let p = palette();
     let border_color = match status {
+        text_input::Status::Disabled => {
+            return text_input::Style {
+                background: Background::Color(p.track_bg),
+                border: Border {
+                    color: p.border,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                icon: p.disabled_text,
+                placeholder: p.disabled_text,
+                value: p.disabled_text,
+                selection: p.active,
+            };
+        }
         text_input::Status::Focused { .. } => p.border_strong,
         _ => p.border,
     };
@@ -774,5 +818,70 @@ pub fn text_editor_style(_theme: &Theme, status: text_editor::Status) -> text_ed
         placeholder: p.fg_subtle,
         value: p.fg_soft,
         selection: p.active,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let luminance = |c: Color| {
+            let [r, g, b, alpha] = c.into_linear();
+            assert_eq!(alpha, 1.0);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn subtle_text_contrast_on_cockpit_surfaces() {
+        for p in [DARK, LIGHT] {
+            for surface in [
+                p.chrome,
+                p.canvas,
+                p.drawer,
+                p.card,
+                p.code_bg,
+                p.elevated,
+                p.popover_bg,
+                p.active,
+                p.track_bg,
+                p.segmented_hover,
+                p.mode_selected_bg,
+            ] {
+                assert!(contrast(p.disabled_text, surface) >= 4.5);
+                let ratio = contrast(p.fg_subtle, surface);
+                assert!(ratio >= 4.5, "{ratio} on {surface:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn toggle_and_disabled_control_contrast() {
+        for (mode, theme) in [
+            (AppTheme::Light, Theme::Light),
+            (AppTheme::Dark, Theme::Dark),
+        ] {
+            set_theme(mode);
+            let p = palette();
+            for track in [p.switch_off, p.control_active] {
+                assert!(contrast(p.switch_thumb, track) >= 3.0);
+            }
+            for style in [
+                primary_button(&theme, button::Status::Disabled),
+                danger_button(&theme, button::Status::Disabled),
+                segmented_item_button(true)(&theme, button::Status::Disabled),
+                segmented_item_button(false)(&theme, button::Status::Disabled),
+            ] {
+                assert_eq!(style.text_color, p.disabled_text);
+                assert_eq!(style.background, Some(Background::Color(p.track_bg)));
+            }
+            let input = plain_input(&theme, text_input::Status::Disabled);
+            assert_eq!(input.value, p.disabled_text);
+            assert_eq!(input.placeholder, p.disabled_text);
+            assert_eq!(input.background, Background::Color(p.track_bg));
+        }
     }
 }

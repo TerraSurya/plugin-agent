@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use iced::widget::{Space, button, column, container, row, text, text_input, tooltip};
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{ComponentKind, InjectionMode, PlatformTarget, RiskTier};
 
@@ -452,10 +452,6 @@ pub(super) fn multi_component_plugins_section<'a>(
                 None,
             ),
             Space::new().width(Length::Fill),
-            button(text("Stage Group").size(10).color(theme::palette().fg_soft))
-                .padding([3, 8])
-                .style(theme::secondary_button)
-                .on_press(Message::RequestStageGroup(group_key.clone())),
             text(if expanded { "Collapse" } else { "Cherry-Pick" })
                 .size(11)
                 .color(theme::palette().link_blue),
@@ -472,11 +468,20 @@ pub(super) fn multi_component_plugins_section<'a>(
         }
 
         card = card.push(
-            button(hdr_row)
-                .padding([10, 14])
-                .width(Length::Fill)
-                .style(theme::borderless_row_button(expanded))
-                .on_press(Message::ToggleExpandPlugin(group_key.clone())),
+            row![
+                button(hdr_row)
+                    .padding([10, 14])
+                    .width(Length::Fill)
+                    .style(theme::borderless_row_button(expanded))
+                    .on_press(Message::ToggleExpandPlugin(group_key.clone())),
+                button(text("Stage Group").size(10))
+                    .padding([3, 8])
+                    .style(theme::secondary_button)
+                    .on_press(Message::RequestStageGroup(group_key.clone())),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(6)
+            .padding(iced::Padding::default().right(12)),
         );
 
         if expanded {
@@ -683,10 +688,7 @@ pub(super) fn catalog_item_cell<'a>(
         theme::palette().fg
     };
     let desc_color = if unsupported.is_some() && !selected {
-        Color {
-            a: 0.6,
-            ..theme::palette().fg_subtle
-        }
+        theme::palette().disabled_text
     } else {
         theme::palette().fg_muted
     };
@@ -771,36 +773,41 @@ pub(super) fn catalog_item_cell<'a>(
         row![
             source_tile(code, t_bg, t_fg, 36.0),
             column![
-                title_row,
+                title_row.wrap(),
                 text(truncate(&comp.description, 44))
                     .size(12)
                     .color(desc_color),
             ]
             .spacing(2)
             .width(Length::Fill),
-            icon_btn_opt(
-                action_icon,
-                16.0,
-                if blocked {
-                    theme::palette().border_strong
-                } else {
-                    theme::palette().fg_muted
-                },
-                if blocked {
-                    None
-                } else {
-                    Some(Message::RequestToggleComponent(comp_key.clone()))
-                },
-                action_tip,
-            ),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
     )
     .padding([8, 6])
-    .width(Length::FillPortion(1))
+    .width(Length::Fill)
     .style(theme::borderless_row_button(inspected))
-    .on_press(Message::InspectComponent(comp_key));
+    .on_press(Message::InspectComponent(comp_key.clone()));
 
-    body.into()
+    row![
+        body,
+        icon_btn_opt(
+            action_icon,
+            16.0,
+            if blocked {
+                theme::palette().disabled_text
+            } else {
+                theme::palette().link_blue
+            },
+            if blocked {
+                None
+            } else {
+                Some(Message::RequestToggleComponent(comp_key))
+            },
+            action_tip,
+        ),
+    ]
+    .align_y(Alignment::Center)
+    .width(Length::FillPortion(1))
+    .into()
 }

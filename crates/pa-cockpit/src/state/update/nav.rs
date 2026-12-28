@@ -4,14 +4,30 @@ use iced::Task;
 use iced::widget::{Id, operation};
 
 use crate::config;
-use crate::state::Cockpit;
 use crate::state::os::{open_in_file_manager, pick_folder_native, spawn_blocking_task};
 use crate::state::types::{
     CATALOG_SEARCH_ID, MainView, Message, OverlayModal, PendingInspectorNav, SETTINGS_SEARCH_ID,
     SIDEBAR_FILTER_ID, SettingsSection,
 };
+use crate::state::{Cockpit, install::Form};
 
 impl Cockpit {
+    fn add_draft_folder(&mut self, path: &str) -> bool {
+        if path.trim().is_empty() {
+            self.form_feedback = Some("Enter a folder path or choose Add Folder.".into());
+            return false;
+        }
+        let expanded = config::expand_tilde(path.trim())
+            .to_string_lossy()
+            .into_owned();
+        if self.draft_folders.contains(&expanded) {
+            self.form_feedback = Some("This folder is already in the project.".into());
+            return false;
+        }
+        self.draft_folders.push(expanded);
+        true
+    }
+
     pub(super) fn handle_nav_msg(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::Noop => {}
@@ -22,21 +38,18 @@ impl Cockpit {
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenInstallPreview => {
-                if self.install.pending.is_none()
-                    && let Some(project) = self.active_project()
-                {
-                    let target = project.target_platform;
-                    if self.install.mode.is_some()
-                        || pa_adapters::plugins::capabilities(target)
-                            .executable
-                            .is_some()
-                    {
-                        self.install.sync_host_if_idle(target);
-                    }
-                }
+                let preferred = self
+                    .active_project()
+                    .map_or(self.default_platform, |project| project.target_platform);
+                let target = if self.install.mode.is_some() {
+                    preferred
+                } else {
+                    Form::global_host(preferred, self.default_platform)
+                };
+                self.install.sync_host_if_idle(target);
                 self.navigate_to(MainView::InstallPreview);
             }
-            Message::Install(action) => return self.install.update(action),
+            Message::Install(action) => return self.install.update(self.default_platform, action),
             Message::ReviewProjectScope => {
                 if self.view != MainView::InstallPreview || self.install.pending.is_some() {
                     return Task::none();
@@ -309,36 +322,39 @@ impl Cockpit {
                     return Task::none();
                 }
                 self.busy_task = Some(String::from("Opening folder picker..."));
-                self.set_status("Opening native folder picker...", false);
                 return spawn_blocking_task(pick_folder_native, |opt| {
                     Message::DraftFolderPicked(opt.flatten())
                 });
             }
             Message::DraftFolderPicked(picked) => {
                 self.busy_task = None;
-                if let Some(dir) = picked {
-                    let expanded = config::expand_tilde(dir.trim())
-                        .to_string_lossy()
-                        .into_owned();
-                    if !self.draft_folders.contains(&expanded) {
-                        self.draft_folders.push(expanded.clone());
+                if self.overlay != OverlayModal::CreateProject {
+                    return Task::none();
+                }
+                self.form_feedback = None;
+                if let Some(dir) = picked.as_deref() {
+                    if !self.add_draft_folder(dir) {
+                        return Task::none();
                     }
-                    self.set_status(format!("Added folder: {expanded}"), false);
                 } else {
-                    self.set_status(
-                        "No folder selected — type a folder path below and click Add.",
-                        false,
+                    self.form_feedback = Some(
+                        "No folder selected. Choose a folder or paste its path and click Add."
+                            .into(),
                     );
                 }
+                self.set_status(
+                    if picked.is_some() {
+                        "Folder selection complete."
+                    } else {
+                        "No folder selected."
+                    },
+                    false,
+                );
             }
             Message::AddDraftFolderFromInput => {
-                let t = self.draft_folder_input.trim();
-                if !t.is_empty() {
-                    let expanded = config::expand_tilde(t).to_string_lossy().into_owned();
-                    if !self.draft_folders.iter().any(|f| f == &expanded) {
-                        self.draft_folders.push(expanded);
-                        self.draft_folder_input.clear();
-                    }
+                let input = self.draft_folder_input.clone();
+                if self.add_draft_folder(&input) {
+                    self.draft_folder_input.clear();
                 }
             }
             Message::RemoveDraftFolder(idx) => {

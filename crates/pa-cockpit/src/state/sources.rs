@@ -274,16 +274,21 @@ impl Cockpit {
     pub(super) fn handle_add_source(&mut self) {
         let id = self.new_source_id.trim().to_string();
         let location = self.new_source_location.trim().to_string();
-        if let Err(err) = validate_source_id(&id) {
-            self.set_status(format!("Invalid source ID '{id}': {err}"), true);
+        if validate_source_id(&id).is_err() {
+            self.form_feedback = Some(
+                "Use 1–64 lowercase letters, digits, hyphens or underscores for the source ID."
+                    .into(),
+            );
             return;
         }
         if self.sources.iter().any(|s| s.id == id) {
-            self.set_status(format!("Source ID '{id}' already exists."), true);
+            self.form_feedback = Some(format!(
+                "Source ID '{id}' already exists. Choose another ID."
+            ));
             return;
         }
         if location.is_empty() {
-            self.set_status("Enter a local path or Git repository URL.", true);
+            self.form_feedback = Some("Enter a local path or Git repository URL.".into());
             return;
         }
         let is_git = self.new_source_is_git;
