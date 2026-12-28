@@ -1,5 +1,6 @@
 //! Dual-mode design tokens synced with `docs/design/tokens.json` (`mode1` Dark / `mode2` Light).
 
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::widget::{button, container, text_editor, text_input};
@@ -7,15 +8,29 @@ use iced::{Background, Border, Color, Theme};
 
 use crate::config::AppTheme;
 
+#[cfg(not(test))]
 static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
 
-pub fn set_theme(mode: AppTheme) {
-    LIGHT_MODE.store(mode == AppTheme::Light, Ordering::Relaxed);
+// Parallel tests boot independent Cockpit sessions with different preferences.
+#[cfg(test)]
+thread_local! {
+    static LIGHT_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+pub fn set_theme(mode: AppTheme) {
+    #[cfg(not(test))]
+    LIGHT_MODE.store(mode == AppTheme::Light, Ordering::Relaxed);
+    #[cfg(test)]
+    LIGHT_MODE.set(mode == AppTheme::Light);
+}
+
 pub fn is_light_mode() -> bool {
-    LIGHT_MODE.load(Ordering::Relaxed)
+    #[cfg(not(test))]
+    {
+        LIGHT_MODE.load(Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    LIGHT_MODE.get()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -248,11 +263,7 @@ pub const LIGHT: Palette = Palette {
 
 #[inline]
 pub fn palette() -> &'static Palette {
-    if LIGHT_MODE.load(Ordering::Relaxed) {
-        &LIGHT
-    } else {
-        &DARK
-    }
+    if is_light_mode() { &LIGHT } else { &DARK }
 }
 
 pub fn chrome_bg(_theme: &Theme) -> container::Style {

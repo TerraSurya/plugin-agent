@@ -135,8 +135,26 @@ fn persists_theme_mode_and_switches_palette_tokens() {
     assert_eq!(reloaded.theme_mode, crate::config::AppTheme::Light);
     assert_eq!(crate::theme::palette().canvas, crate::theme::LIGHT.canvas);
 
-    // Restore default Dark mode so other tests observe consistent baseline state.
     crate::theme::set_theme(crate::config::AppTheme::Dark);
+    assert_eq!(crate::theme::palette().canvas, crate::theme::DARK.canvas);
+}
+
+#[test]
+fn parallel_cockpit_boot_preserves_the_test_palette() {
+    use crate::config::AppTheme;
+    use crate::theme;
+
+    theme::set_theme(AppTheme::Light);
+    // Reproduce another test booting between a theme change and a palette read.
+    std::thread::spawn(|| {
+        let cfg = TempConfigGuard::new("parallel-dark");
+        let app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+        assert_eq!(app.theme_mode, AppTheme::Dark);
+        assert_eq!(theme::palette().canvas, theme::DARK.canvas);
+    })
+    .join()
+    .expect("independent Dark boot");
+    assert_eq!(theme::palette().canvas, theme::LIGHT.canvas);
 }
 
 #[test]
