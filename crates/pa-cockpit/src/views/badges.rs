@@ -1,6 +1,7 @@
 //! Canonical badge, pill, tile, and label helpers shared across Cockpit views.
 
-use iced::widget::{button, text};
+use crate::focus::button;
+use iced::widget::text;
 use iced::{Color, Element};
 use pa_core::{ComponentKind, ComponentOwnership, InjectionMode, PlatformTarget, RiskTier};
 
@@ -99,7 +100,7 @@ pub(super) fn risk_tier_pill<'a>(risk_tier: RiskTier) -> Element<'a, Message> {
 
 pub(super) fn platform_label(platform: Option<PlatformTarget>) -> &'static str {
     match platform {
-        Some(p) => p.as_str(),
+        Some(p) => p.label(),
         None => "Shared",
     }
 }

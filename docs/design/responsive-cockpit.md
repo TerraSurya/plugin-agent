@@ -1,6 +1,6 @@
 # Responsive Cockpit and keyboard focus
 
-Page **06 - Responsive Cockpit & Focus** in the [FigCraft master](plugin-agent.figcraft) extends page 03, screen 09. Use it for [#284](https://github.com/TerraSurya/plugin-agent/issues/284) and the desktop resize check in [#255](https://github.com/TerraSurya/plugin-agent/issues/255). These are proposed layouts. [#243](https://github.com/TerraSurya/plugin-agent/issues/243) owns responsive behavior and keyboard support. [#242](https://github.com/TerraSurya/plugin-agent/issues/242) covers contrast and feedback inside dialogs.
+Page **06 - Responsive Cockpit & Focus** in the [FigCraft master](plugin-agent.figcraft) extends page 03, screen 09. Use it for [#284](https://github.com/TerraSurya/plugin-agent/issues/284) and the desktop resize check in [#255](https://github.com/TerraSurya/plugin-agent/issues/255). These frames are the reference for desktop review. See the [Cockpit guide](../cockpit-guide.md) for the implemented file browser and editing controls. [#243](https://github.com/TerraSurya/plugin-agent/issues/243) owns responsive behavior and keyboard support. [#242](https://github.com/TerraSurya/plugin-agent/issues/242) covers contrast and feedback inside dialogs.
 
 ## Resize with an unsaved edit
 

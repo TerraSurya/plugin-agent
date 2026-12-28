@@ -2431,3 +2431,146 @@ fn issue_225_budget_warning_matches_the_final_single_skill_total() {
         }
     }
 }
+
+#[test]
+fn resize_restores_editor_draft_and_save_shortcut_respects_modals() {
+    use iced::keyboard::{
+        self,
+        key::{Code, Physical},
+    };
+    let tmp = TempDir::new("resize");
+    let file = tmp.path().join("README.md");
+    fs::write(&file, "original").unwrap();
+    let mut app = Cockpit::boot_with_config_path(Some(tmp.path().join("config.toml")));
+    app.projects.push(ProjectEntry::new(
+        "long-project-name",
+        tmp.path().to_string_lossy(),
+        false,
+    ));
+    let _ = app.update(Message::QuickAction(crate::state::WorkspaceAction::Readme));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "draft");
+    let _ = app.update(Message::ToggleFiles);
+    assert!(app.rail_visible() && app.files_visible());
+    assert_eq!(app.editor_width(), 556.);
+    let _ = app.update(Message::WindowResized(960., 640.));
+    assert!(!app.rail_visible() && app.editor_visible() && !app.files_visible());
+    assert_eq!(app.editor_width(), 360.);
+    let _ = app.update(Message::WindowResized(640., 460.));
+    assert!(!app.rail_visible() && !app.editor_visible());
+    assert!(app.pending_inspector_nav.is_none());
+    assert!(app.right_sidebar_open && !app.sidebar_collapsed);
+    let shortcut = || {
+        crate::map_shortcut(
+            &keyboard::Key::Character("s".into()),
+            Physical::Code(Code::KeyS),
+            keyboard::Modifiers::COMMAND,
+            iced::event::Status::Captured,
+        )
+        .unwrap()
+    };
+    let _ = app.update(shortcut());
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert!(app.editor_visible());
+    let _ = app.update(Message::ToggleSettings);
+    let _ = app.update(shortcut());
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert!(app.editor_visible());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "original");
+    let _ = app.update(Message::DismissTop);
+    let _ = app.update(Message::ToggleRightSidebar);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::CloseRightSidebar)
+    );
+    let _ = app.update(Message::WindowResized(1280., 800.));
+    let _ = app.update(Message::DismissTop);
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+    let _ = app.update(shortcut());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "draft");
+    assert!(app.rail_visible() && app.editor_visible());
+    replace_editor_text(&mut app, "new draft");
+    fs::write(&file, "external").unwrap();
+    let _ = app.update(Message::ToggleRightSidebar);
+    let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+    assert!(app.panes.save_failure.is_some() && app.pending_inspector_nav.is_some());
+    assert_eq!(
+        app.inspected_file.as_ref().unwrap().content.text(),
+        "new draft"
+    );
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert!(!app.editor_visible());
+    assert_eq!(fs::read_to_string(file).unwrap(), "external");
+}
+
+#[test]
+fn quick_actions_stay_inside_the_project_even_for_symlinks() {
+    use crate::state::WorkspaceAction::*;
+    let tmp = TempDir::new("quick");
+    let root = tmp.path().join("project ; with spaces");
+    assert!(Terminal.resolve(&root).is_none());
+    fs::create_dir(&root).unwrap();
+    assert_eq!(Terminal.resolve(&root), Some(root.canonicalize().unwrap()));
+    fs::create_dir(root.join("AGENTS.md")).unwrap();
+    assert!(Agents.resolve(&root).is_none());
+    assert!(Readme.resolve(&root).is_none());
+    #[cfg(unix)]
+    {
+        let other = tmp.path().join("outside");
+        fs::write(&other, "outside").unwrap();
+        std::os::unix::fs::symlink(other, root.join("README.md")).unwrap();
+        assert!(Readme.resolve(&root).is_none());
+    }
+}
+
+#[test]
+fn diff_without_project_and_pending_folder_validation() {
+    let tmp = TempDir::new("empty-diff");
+    let mut app = Cockpit::boot_with_config_path(Some(tmp.path().join("config.toml")));
+    let _ = app.update(Message::OpenDiffView);
+    assert_eq!(app.view, MainView::DiffAndSync);
+    assert!(app.active_project().is_none());
+    let _ = views::root_view(&app);
+    let _ = app.update(Message::OpenCreateProject);
+    let _ = app.update(Message::DraftFolderInputChanged(
+        tmp.path().join("missing").display().to_string(),
+    ));
+    let _ = app.update(Message::ConfirmCreateProject);
+    assert!(app.projects.is_empty() && app.form_feedback.is_some());
+    let _ = app.update(Message::DraftNameChanged("Custom".into()));
+    let _ = app.update(Message::DraftFolderInputChanged(
+        tmp.path().display().to_string(),
+    ));
+    let _ = app.update(Message::ConfirmCreateProject);
+    assert_eq!(app.active_project().unwrap().name, "Custom");
+    let _ = app.update(Message::OpenDiffView);
+    let _ = app.update(Message::OpenProjectSub(0, MainView::ProjectInjected));
+    assert_eq!(app.view, MainView::ProjectInjected);
+}
+
+#[test]
+fn budget_floor_is_visible_and_active_toasts_resist_dismissal() {
+    use crate::state::budget_hint;
+    let tmp = TempDir::new("limit");
+    let cfg = tmp.path().join("config.toml");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.clone()));
+    app.projects.push(ProjectEntry::new(
+        "demo",
+        tmp.path().to_string_lossy(),
+        false,
+    ));
+    let _ = app.update(Message::BudgetLimitChanged("12".into()));
+    assert!(
+        budget_hint(&app.budget_limit_input)
+            .unwrap()
+            .contains("500")
+    );
+    assert_eq!(config::load_config(&cfg).unwrap().default_budget_limit, 500);
+    let _ = app.update(Message::ProjectBudgetLimitChanged(0, "0".into()));
+    assert!(budget_hint(&app.project_budget_input).is_some());
+    assert_eq!(app.projects[0].budget_limit, 500);
+    assert_eq!(budget_hint("500"), None);
+    app.busy_task = Some("Scanning".into());
+    let _ = app.update(Message::DismissStatus);
+    assert!(!app.status_dismissed);
+}

@@ -1,9 +1,11 @@
 //! Reusable Antigravity-aligned v2.1 UI controls (Code Connect -> `plugin-agent.figcraft`).
 
-use iced::widget::{Space, button, column, container, row, text, tooltip};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text, tooltip};
 use iced::{Alignment, Color, Element, Length};
 
 use crate::icons;
+use crate::state::Message;
 use crate::theme;
 
 pub fn pill<'a, M: 'a>(
@@ -63,7 +65,7 @@ pub fn toggle_switch<'a, M: Clone + 'a>(enabled: bool, on_toggle: M) -> Element<
     .into()
 }
 
-pub fn segmented_switcher<'a, M: Clone + 'a>(items: Vec<(String, bool, M)>) -> Element<'a, M> {
+pub fn segmented_switcher<'a>(items: Vec<(String, bool, Message)>) -> Element<'a, Message> {
     segmented_switcher_maybe(
         items
             .into_iter()
@@ -72,37 +74,37 @@ pub fn segmented_switcher<'a, M: Clone + 'a>(items: Vec<(String, bool, M)>) -> E
     )
 }
 
-pub fn segmented_switcher_maybe<'a, M: Clone + 'a>(
-    items: Vec<(String, bool, Option<M>)>,
-) -> Element<'a, M> {
+pub fn segmented_switcher_maybe<'a>(
+    items: Vec<(String, bool, Option<Message>)>,
+) -> Element<'a, Message> {
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
             button(text(label).size(12))
+                .tab(Message::CycleFocus)
                 .padding([5, 12])
                 .style(theme::segmented_item_button(active))
                 .on_press_maybe(msg),
         );
     }
-    container(r)
+    container(r.wrap())
         .padding(2)
         .style(theme::segmented_track_style)
         .into()
 }
 
-pub fn compact_segmented_switcher<'a, M: Clone + 'a>(
-    items: Vec<(String, bool, M)>,
-) -> Element<'a, M> {
+pub fn compact_segmented_switcher<'a>(items: Vec<(String, bool, Message)>) -> Element<'a, Message> {
     let mut r = row![].spacing(2).align_y(Alignment::Center);
     for (label, active, msg) in items {
         r = r.push(
             button(text(label).size(10))
+                .tab(Message::CycleFocus)
                 .padding([4, 6])
                 .style(theme::segmented_item_button(active))
                 .on_press(msg),
         );
     }
-    container(r)
+    container(r.wrap())
         .padding(2)
         .style(theme::segmented_track_style)
         .into()

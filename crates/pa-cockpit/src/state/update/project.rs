@@ -79,9 +79,15 @@ impl Cockpit {
                     let expanded = config::expand_tilde(dir.trim())
                         .to_string_lossy()
                         .into_owned();
-                    if let Some(p) = self.active_project_mut()
-                        && !p.member_folders.contains(&expanded)
-                    {
+                    if !std::path::Path::new(&expanded).is_dir() {
+                        self.set_status("Folder not found. Choose an existing folder.", true);
+                        return Task::none();
+                    }
+                    if let Some(p) = self.active_project_mut() {
+                        if p.primary_folder == expanded || p.member_folders.contains(&expanded) {
+                            self.set_status("This folder is already in the project.", true);
+                            return Task::none();
+                        }
                         p.member_folders.push(expanded.clone());
                         p.last_report = None;
                         p.last_multi_report = None;
@@ -91,7 +97,7 @@ impl Cockpit {
                     self.persist();
                     self.set_status(format!("Added member folder: {expanded}"), false);
                 } else {
-                    self.set_status("No folder selected — type a path and click Add.", false);
+                    self.set_status("No folder selected. Use Add Folder to try again.", false);
                 }
             }
             Message::MemberInputChanged(v) => self.member_input = v,

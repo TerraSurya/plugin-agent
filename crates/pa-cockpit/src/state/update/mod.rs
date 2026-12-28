@@ -12,7 +12,7 @@ use super::Cockpit;
 use super::types::Message;
 
 impl Cockpit {
-    pub fn update(&mut self, msg: Message) -> Task<Message> {
+    pub(super) fn dispatch(&mut self, msg: Message) -> Task<Message> {
         // Keep validation visible during unrelated work, but never carry it to a new form.
         if matches!(
             msg,
@@ -34,7 +34,17 @@ impl Cockpit {
             self.form_feedback = None;
         }
         match msg {
-            Message::Noop
+            Message::CycleFocus(_)
+            | Message::SaveShortcut
+            | Message::ToggleFiles
+            | Message::FileFilter(_)
+            | Message::OpenWorkspaceFile(_)
+            | Message::BrowseFolder(_)
+            | Message::QuickAction(_)
+            | Message::RenameProject
+            | Message::DraftNameChanged(_) => self.handle_workspace(msg),
+            Message::RailMenu
+            | Message::Noop
             | Message::WindowResized(..)
             | Message::DismissStatus
             | Message::OpenPluginsCatalog
@@ -50,6 +60,7 @@ impl Cockpit {
             | Message::QuickAddToProject(..)
             | Message::OpenProjectSub(..)
             | Message::ToggleSidebar
+            | Message::ToggleSidebarDefault
             | Message::ToggleRightSidebar
             | Message::ToggleRightSidebarExpanded
             | Message::ToggleSidebarFilter

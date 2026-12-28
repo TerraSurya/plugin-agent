@@ -22,6 +22,7 @@ use super::types::{
 impl Cockpit {
     pub fn guard_dirty_editor(&mut self, next: PendingInspectorNav) -> bool {
         if self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
+            self.panes.save_failure = None;
             self.pending_inspector_nav = Some(next);
             self.right_sidebar_open = true;
             true
@@ -38,15 +39,27 @@ impl Cockpit {
     }
 
     pub(super) fn open_inspected_target(&mut self, target: InspectedTarget) {
+        self.panes.show_editor(self.viewport_size.0);
+        self.panes.split_files = false;
         self.inspected_id = Some(target.clone());
         self.right_sidebar_open = true;
         self.pending_inspector_nav = None;
         self.load_inspected_file_for_target(&target);
         self.refresh_inspected_deps_cache();
+        if self.panes.files {
+            self.refresh_files();
+        }
     }
 
     pub(super) fn execute_pending_nav(&mut self, nav: PendingInspectorNav) {
         match nav {
+            PendingInspectorNav::Revert => {
+                if let Some(target) = self.inspected_id.clone() {
+                    self.load_inspected_file_for_target(&target);
+                    self.invalidate_active_reports();
+                    self.refresh_active_project_inventory();
+                }
+            }
             PendingInspectorNav::InspectTarget(target) => {
                 self.open_inspected_target(target);
             }

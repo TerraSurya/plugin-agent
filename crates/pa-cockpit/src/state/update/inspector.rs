@@ -123,7 +123,10 @@ impl Cockpit {
             Message::OverwriteExternalChange => {
                 self.save_inspected_file(true);
             }
-            Message::ReloadInspectedFileFromDisk | Message::RevertInspectedFile => {
+            Message::RevertInspectedFile => {
+                self.guard_dirty_editor(PendingInspectorNav::Revert);
+            }
+            Message::ReloadInspectedFileFromDisk => {
                 if let Some(target) = self.inspected_id.clone() {
                     self.load_inspected_file_for_target(&target);
                     self.pending_inspector_nav = None;
@@ -136,9 +139,9 @@ impl Cockpit {
                 }
             }
             Message::ConfirmPendingSaveAndContinue => {
-                if self.save_inspected_file(false)
-                    && let Some(nav) = self.pending_inspector_nav.take()
-                {
+                if !self.save_inspected_file(false) {
+                    self.panes.save_failure = Some(self.status_message.clone());
+                } else if let Some(nav) = self.pending_inspector_nav.take() {
                     self.execute_pending_nav(nav);
                 }
             }

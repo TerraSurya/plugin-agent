@@ -33,8 +33,8 @@ For project scopes, check the displayed project and folder before saving. Only *
 `pa-cockpit` uses a 3-pane desktop layout:
 
 - **Left Sidebar:** Top switcher & navigation controls (`Toggle Sidebar`, `Back`, `Forward`, `Search`), primary actions (`+ New Project`, `Sync & Diff`, `Plugins`), `Pinned` section with inline filter (`Filter` icon) and multi-project collapsible trees (quick links + up to 5 project skills/files with `Show N More`), `Projects`, collapsible `Sources`, and bottom-pinned `Settings`.
-- **Center Canvas:** Persistent top header with left-sidebar reopen controls (when collapsed), a **`⋮` Workspace Overflow Menu** (`Preview Dry-Run`, `Apply Atomic Sync`, `Refresh Inventory`, `Open Diff & Sync`, `Toggle Right Sidebar`, `Workspace Settings`), and a right-sidebar reopen button (when closed).
-- **Right Sidebar (3rd Pane):** Always-toggleable (`Ctrl+Shift+B` or `Ctrl+\`) with width expand/restore controls. Displays **Quick Access** (`Search or enter a file path or skill...`, `Open File`, `Terminal · Dry-Run Diff`, `Browser · Catalog`, `Plugins >`) when no item is selected, or the **Skill/File RU Inspector** when inspecting a component or workspace file.
+- **Center canvas** — Reopen Projects with Ctrl+B. The workspace menu offers Preview Dry-Run, Apply Atomic Sync, Reload Sources, Open Diff & Sync, a sidebar toggle and Workspace Settings. Use Overview, Components and Diff to move between project views even when Projects is folded.
+- **Right sidebar** — Use Ctrl+Shift+B or `Ctrl+\` for Quick Access or the current document. At 1280 px and above, Projects and the editor can share the workspace. At 960–1279 px, Projects folds away and Files can take the place of the document. Below 960 px, select **Editor · Unsaved** to return to a draft. Resizing never saves or discards edits.
 
 ```text
 1. Sources  →  2. Catalog  →  3. Project Workspace & Context Cost  →  4. Diff & Sync  →  5. Disk
@@ -44,12 +44,12 @@ For project scopes, check the displayed project and folder before saving. Only *
    - Register local plugin directories or remote Git repositories (such as `ecc` or custom team repos).
    - Click the refresh icon to index local sources or fetch/pin remote Git sources into your local read-only cache (`$XDG_CACHE_HOME/plugin-agent/sources/`).
 2. **Catalog (`Plugins → Catalog` / `Plugins → Installed`):**
-   - Check the **Target Project** bar to confirm which project will receive the staged components. Switch projects inline or click **+ New Project**. In **Create Project**, use **Add Folder** or paste a local path and click **Add**. Repeat for each folder in the workspace.
+   - Check the **Target Project** bar to confirm which project will receive the staged components. Switch projects inline or click **+ New Project**. In **Create Project**, use **Add Folder** or paste a local path and click **Add**. Repeat for each folder in the workspace. Create also checks a path still in the input field. Use the optional project name or rename the project from Overview.
    - Use search (`Ctrl+K`) and the filter button to narrow by component kind, source, or target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`).
    - Click **`+`** on a component to **stage** it for the active project, click a row to inspect its contents in the right sidebar, or click **`×`** to remove it.
 3. **Project Workspace & Estimated Context Cost (Sidebar → `<Project>`):**
    - Review the **Primary Folder** and any **Member Folders** (monorepo subfolders automatically derive `paths:`/`globs:` frontmatter globs; external sibling repos receive independent targets).
-   - Review **Estimated Context Cost** to keep Rules, Skills, MCP Tools, and Hooks within your token budget.
+   - Review **Estimated Context Cost** to keep Rules, Skills, MCP Tools, and Hooks within your token budget. Settings shows a hint when it applies the 500-token minimum.
    - Choose your **Target Platform** (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`) and **Sync Mode** (`Team-Committed` or `Local Overlay`).
 4. **Diff & Sync (`Diff & Sync` tab, `⋮` Workspace menu, or `Diff & Sync` button in the Target bar):**
    - Run **Dry-Run** to preview exact file creates, updates, removals, key-level config merges, and local modification conflicts before touching disk.
@@ -60,7 +60,11 @@ For project scopes, check the displayed project and folder before saving. Only *
 
 ## 2. Right Sidebar Skill/File Read & Update (RU) & C/D Boundary
 
-Clicking any project skill/file in the left sidebar, any component in **Project → Components** or **Catalog**, or opening a path via **Right Sidebar → Quick Access (`Open File` or search)** loads the target file in the right sidebar inspector (`← Back` returns to Quick Access).
+Clicking any project skill/file in the left sidebar, any component in **Project → Components** or **Catalog**, or opening a path via **Right Sidebar → Quick Access (`Open File` or search)** loads the target file in the right sidebar inspector (close the file to return to Quick Access).
+
+**Open README** and **Open AGENTS.md** resolve files inside the primary folder. **Open in Terminal** requests a local terminal with that folder as its working directory. These actions require an active project.
+
+Use the controls above the document to switch between Preview and Source or open **Files**. The browser lists one folder at a time, skips symlinks and considers up to 1,000 directory entries. The tab strip offers the current document and a shortcut back to the previous project file. Edit actions stay below the document. Use **Save** or Ctrl+S for an editable draft.
 
 ### Read & Update Authorization Rules
 - **Editable (`Editable` badge):** Regular, non-symlink UTF-8 files (`<= 512 KiB`) located inside the active project's **Primary Folder**, any registered **Member Folder**, or `<config_dir>/standalone-skills/` (detached standalone skills), provided **Allow editing project & detached files in Right Sidebar** is enabled in **Settings → Permissions & Tiers**.
@@ -72,7 +76,7 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
   - `SKILL.md` YAML frontmatter (`name`, `description`, `paths`) is validated before saving when **Validate SKILL.md frontmatter on save** is enabled.
   - External disk changes since opening are detected via SHA-256 and surfaced with **Reload from Disk** / **Overwrite External Change** options instead of silent overwrites.
   - Writes are atomic (`<filename>.<pid>.tmp` + rename) and immediately refresh disk sync caches, `Conflict` / `Synced` status pills, and **Estimated Context Cost**.
-  - Unsaved edits trigger an inline **Save & Continue** / **Discard Changes** / **Cancel** prompt before switching files, closing the inspector/right sidebar, or switching/deleting projects.
+  - A dialog protects unsaved edits before Revert, switching files, closing the inspector or leaving the project. **Cancel** or Escape resumes editing. **Discard Changes** drops the draft. **Save & Continue** proceeds only if saving succeeds. A failure leaves the draft available.
 
 ### Create & Delete (C/D) Scope Boundary
 - **Create (C):** Multi-target plugin scaffolding (`plugin-source.json`, `variants/`, `skills/`, MCP configs) stays in the Rust `pa` CLI (`pa init`, `pa build`) and the `plugin-agent` authoring plugin to preserve a single validated authoring pipeline; project-local quick creation is deferred as a separate follow-up.
@@ -186,6 +190,7 @@ In Cockpit [v0.8.0](releases/v0.8.0.md) or later, open **General → Appearance*
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+B` | Toggle left sidebar |
+| `Ctrl+S` | Save the visible editable draft |
 | `Ctrl+Shift+B` or `Ctrl+\` | Toggle right sidebar |
 | `Ctrl+K` or `Ctrl+F` | Focus search input |
 | `Ctrl+N` | Open **Create Project** modal |

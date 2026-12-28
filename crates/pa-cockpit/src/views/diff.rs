@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use iced::widget::{button, column, container, row, text};
+use crate::focus::button;
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 use pa_adapters::adapter_for;
 use pa_core::{InjectionMode, SyncActionKind};
@@ -14,6 +15,7 @@ use crate::theme;
 
 use super::banners::cross_source_collision_banner;
 use super::inventory::collision_warnings_card;
+use super::project::{no_project_selected_view, project_header};
 use super::shell::thin_divider;
 
 pub(super) fn diff_sync_view<'a>(
@@ -21,12 +23,14 @@ pub(super) fn diff_sync_view<'a>(
     _budget: pa_core::BudgetSummary,
 ) -> Element<'a, Message> {
     let Some(project) = app.active_project() else {
-        return text("Select a project first.")
-            .size(13)
-            .color(theme::palette().fg_muted)
-            .into();
+        return no_project_selected_view();
     };
 
+    let header = project_header(
+        app,
+        project,
+        "Diff & Sync · Preview changes before applying them.",
+    );
     if let Some(key) = app.missing_selection(project) {
         let actions = row![
             button("Open Plugins")
@@ -36,7 +40,8 @@ pub(super) fn diff_sync_view<'a>(
                 .style(theme::secondary_button)
                 .on_press(Message::RequestToggleComponent(key.to_owned())),
         ]
-        .spacing(10);
+        .spacing(10)
+        .wrap();
         let warning = column![
             text("Sync paused").size(22).color(theme::palette().fg),
             text(format!("Missing selection · {key}")).size(15).color(theme::palette().fg),
@@ -47,11 +52,15 @@ pub(super) fn diff_sync_view<'a>(
             actions,
         ]
         .spacing(14);
-        return container(warning)
-            .padding(20)
-            .width(Length::Fill)
-            .style(theme::grouped_card_style)
-            .into();
+        return column![
+            header,
+            container(warning)
+                .padding(20)
+                .width(Length::Fill)
+                .style(theme::grouped_card_style)
+        ]
+        .spacing(12)
+        .into();
     }
 
     let mut target_cards = column![].spacing(12);
@@ -128,31 +137,11 @@ pub(super) fn diff_sync_view<'a>(
     };
 
     let mut page = column![
-        row![
-            column![
-                text("Diff & Sync Preview")
-                    .size(22)
-                    .color(theme::palette().fg),
-                text(format!(
-                    "{} · atomic write to manifest.toml & lock.json",
-                    project.name
-                ))
-                .size(12)
-                .color(theme::palette().fg_muted),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(text("Preview Dry-Run").size(12))
-                .padding([7, 12])
-                .style(theme::secondary_button)
-                .on_press(Message::ComputeDryRun),
-            button(text("Apply Atomic Sync").size(12))
-                .padding([7, 14])
-                .style(theme::primary_button)
-                .on_press(Message::ApplySync),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
+        header,
+        button(text("Preview Dry-Run").size(12))
+            .padding([7, 12])
+            .style(theme::secondary_button)
+            .on_press(Message::ComputeDryRun)
     ];
     let cross_collisions = app.active_cross_source_collisions();
     if !cross_collisions.is_empty() {
@@ -174,6 +163,7 @@ pub(super) fn diff_sync_view<'a>(
                     .color(theme::palette().fg_subtle),
                 container(
                     text(exclude_preview)
+                        .font(iced::Font::MONOSPACE)
                         .size(11)
                         .color(theme::palette().fg_muted)
                 )
@@ -226,6 +216,7 @@ pub(super) fn diff_target_card<'a>(
                 container(
                     row![
                         text(ch.relative_path.clone())
+                            .font(iced::Font::MONOSPACE)
                             .size(12)
                             .color(theme::palette().fg)
                             .width(Length::Fill),
@@ -242,6 +233,7 @@ pub(super) fn diff_target_card<'a>(
     column![
         row![
             text(heading)
+                .font(iced::Font::MONOSPACE)
                 .size(13)
                 .color(theme::palette().fg)
                 .width(Length::Fill),

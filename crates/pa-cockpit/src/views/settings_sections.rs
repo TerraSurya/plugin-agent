@@ -1,6 +1,7 @@
 //! Per-project and Git/Sources settings sections extracted from `views/settings.rs`.
 
-use iced::widget::{Space, button, column, container, row, text, text_input};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 use pa_core::{InjectionMode, InjectionStrategy, PlatformTarget, ProviderKind};
 
@@ -10,7 +11,7 @@ use crate::icons;
 use crate::state::{Cockpit, Message};
 use crate::theme;
 
-use super::settings::setting_row;
+use super::settings::stacked_setting;
 use super::shell::{icon_btn, thin_divider, truncate};
 
 pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Element<'a, Message> {
@@ -99,7 +100,7 @@ pub(super) fn project_settings_section<'a>(app: &'a Cockpit, idx: usize) -> Elem
                         row![
                             column![
                                 text("Token budget limit").size(12).color(theme::palette().fg),
-                                text("Per-project Estimated Context Cost limit (does not alter global default).")
+                                text(crate::state::budget_hint(&app.project_budget_input).unwrap_or("Per-project Estimated Context Cost limit (does not alter global default)."))
                                     .size(11)
                                     .color(theme::palette().fg_muted),
                             ]
@@ -258,6 +259,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
             } else {
                 String::from("offline")
             };
+            let fetching = app.in_flight_git_fetches.contains(&src.id);
             let (action_lbl, action_msg) = if src.provider == ProviderKind::Git {
                 (
                     if app.source_indices.contains_key(&src.id) {
@@ -286,17 +288,18 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                                 ),
                             ]
                             .spacing(6)
-                            .align_y(Alignment::Center),
+                            .align_y(Alignment::Center)
+                            .wrap(),
                             text(truncate(&src.location, 48))
                                 .size(11)
                                 .color(theme::palette().fg_muted),
                         ]
                         .spacing(2)
                         .width(Length::Fill),
-                        button(text(action_lbl).size(11))
+                        button(text(if fetching { "Fetching..." } else { action_lbl }).size(11))
                             .padding([6, 12])
                             .style(theme::secondary_button)
-                            .on_press(action_msg),
+                            .on_press_maybe((!fetching).then_some(action_msg)),
                         icon_btn(
                             icons::TRASH,
                             13.0,
@@ -339,12 +342,12 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
             ]),
         ]
         .align_y(Alignment::Center),
-        row![
+        column![
             text_input("Source ID (e.g. team-skills)", &app.new_source_id)
                 .on_input(Message::NewSourceIdChanged)
                 .padding([7, 10])
                 .size(12)
-                .width(Length::Fixed(180.0))
+                .width(Length::Fill)
                 .style(theme::plain_input),
             text_input(
                 if app.new_source_is_git {
@@ -409,7 +412,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                 .color(theme::palette().fg_muted),
             container(
                 column![
-                    setting_row(
+                    stacked_setting(
                         "Source cache directory",
                         "Upstream Git checkouts remain strictly read-only in Cockpit.",
                         row![
@@ -426,11 +429,11 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                                 .on_press(Message::ReloadSource),
                         ]
                         .spacing(6)
-                        .align_y(Alignment::Center)
+                        .align_y(Alignment::Center).wrap()
                         .into(),
                     ),
                     thin_divider(),
-                    setting_row(
+                    stacked_setting(
                         "Standalone skills",
                         "Pinned upstream and detached local skills saved outside projects.",
                         row![
@@ -449,7 +452,7 @@ pub(super) fn git_cache_settings_section<'a>(app: &'a Cockpit) -> Element<'a, Me
                                 .on_press(Message::OpenStandaloneSkillsFolder),
                         ]
                         .spacing(6)
-                        .align_y(Alignment::Center)
+                        .align_y(Alignment::Center).wrap()
                         .into(),
                     ),
                 ]

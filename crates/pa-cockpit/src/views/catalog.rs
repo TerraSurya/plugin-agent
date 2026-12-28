@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{Space, button, column, container, row, text, text_input, tooltip};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text, text_input, tooltip};
 use iced::{Alignment, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{ComponentKind, InjectionMode, PlatformTarget, RiskTier};
@@ -53,7 +54,7 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
         text("Target:").size(12).color(theme::palette().fg_muted),
         text(&active.name).size(13).color(theme::palette().fg),
         pill(
-            active.target_platform.as_str(),
+            active.target_platform.label(),
             theme::palette().pill_global.0,
             theme::palette().pill_global.1,
             None,
@@ -87,7 +88,6 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
         ));
     }
 
-    top_row = top_row.push(Space::new().width(Length::Fill));
     top_row = top_row.push(
         button(text("Diff & Sync").size(11))
             .padding([5, 10])
@@ -102,7 +102,7 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
             )),
     );
 
-    let mut col = column![top_row].spacing(8);
+    let mut col = column![top_row.wrap()].spacing(8);
     if app.projects.len() > 1 {
         let mut switcher = row![
             text("Switch project:")
@@ -124,7 +124,7 @@ pub(super) fn target_project_bar(app: &Cockpit) -> Element<'_, Message> {
                 .on_press(Message::SetActiveProject(idx)),
             );
         }
-        col = col.push(switcher);
+        col = col.push(switcher.wrap());
     }
 
     container(col)
@@ -274,7 +274,7 @@ pub(super) fn catalog_search_block<'a>(
         for target in PlatformTarget::ALL {
             let active = app.platform_filter == Some(target);
             platform_chip_row = platform_chip_row.push(
-                button(text(target.as_str()).size(12).color(if active {
+                button(text(target.label()).size(12).color(if active {
                     theme::palette().fg
                 } else {
                     theme::palette().fg_muted
@@ -286,20 +286,19 @@ pub(super) fn catalog_search_block<'a>(
         }
 
         block = block.push(
-            row![
-                container(chip_row)
+            column![
+                container(chip_row.wrap())
                     .padding(3)
                     .style(theme::segmented_track_style),
-                container(source_chip_row)
+                container(source_chip_row.wrap())
                     .padding(3)
                     .style(theme::segmented_track_style),
             ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+            .spacing(8),
         );
         block = block.push(
             row![
-                container(platform_chip_row)
+                container(platform_chip_row.wrap())
                     .padding(3)
                     .style(theme::segmented_track_style),
             ]
@@ -326,12 +325,13 @@ pub(super) fn plugins_catalog_view(app: &Cockpit) -> Element<'_, Message> {
         items.len().min(6)
     };
     let mut grid = column![].spacing(6);
-    for pair in items[..limit].chunks(2) {
+    let columns = if app.content_width() < 680. { 1 } else { 2 };
+    for pair in items[..limit].chunks(columns) {
         let mut r = row![].spacing(24);
         for comp in pair {
             r = r.push(catalog_item_cell(app, comp));
         }
-        if pair.len() == 1 {
+        if pair.len() < columns {
             r = r.push(Space::new().width(Length::FillPortion(1)));
         }
         grid = grid.push(r);
@@ -451,7 +451,6 @@ pub(super) fn multi_component_plugins_section<'a>(
                 theme::palette().fg_muted,
                 None,
             ),
-            Space::new().width(Length::Fill),
             text(if expanded { "Collapse" } else { "Cherry-Pick" })
                 .size(11)
                 .color(theme::palette().link_blue),
@@ -469,7 +468,7 @@ pub(super) fn multi_component_plugins_section<'a>(
 
         card = card.push(
             row![
-                button(hdr_row)
+                button(hdr_row.wrap())
                     .padding([10, 14])
                     .width(Length::Fill)
                     .style(theme::borderless_row_button(expanded))
@@ -501,13 +500,12 @@ pub(super) fn multi_component_plugins_section<'a>(
                         None,
                     ),
                     text(&comp.id).size(12).color(theme::palette().fg),
-                    Space::new().width(Length::Fill),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center);
                 for plat in &comp.supported_platforms {
                     item_row = item_row.push(pill(
-                        plat.as_str(),
+                        plat.label(),
                         theme::palette().pill_global.0,
                         theme::palette().pill_global.1,
                         None,
@@ -542,7 +540,7 @@ pub(super) fn multi_component_plugins_section<'a>(
                         .on_press(Message::RequestToggleComponent(comp_key.clone())),
                 );
                 inner = inner.push(
-                    container(item_row)
+                    container(item_row.wrap())
                         .padding([6, 12])
                         .width(Length::Fill)
                         .style(theme::code_box_style),
@@ -716,7 +714,7 @@ pub(super) fn catalog_item_cell<'a>(
         } else {
             comp.supported_platforms
                 .iter()
-                .map(|p| p.as_str())
+                .map(|p| p.label())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -754,7 +752,7 @@ pub(super) fn catalog_item_cell<'a>(
         format!(
             "Unsupported on {}",
             active_project
-                .map(|p| p.target_platform.as_str())
+                .map(|p| p.target_platform.label())
                 .unwrap_or("platform")
         )
     } else if selected {

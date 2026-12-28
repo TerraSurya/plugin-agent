@@ -24,6 +24,16 @@ impl Cockpit {
             self.form_feedback = Some("This folder is already in the project.".into());
             return false;
         }
+        let folder = std::path::Path::new(&expanded);
+        if folder.exists() && !folder.is_dir() {
+            self.form_feedback = Some("Select a folder, not a file.".into());
+            return false;
+        }
+        if !folder.is_dir() {
+            self.form_feedback =
+                Some("Folder not found. Check the path before creating this project.".into());
+            return false;
+        }
         self.draft_folders.push(expanded);
         true
     }
@@ -32,9 +42,10 @@ impl Cockpit {
         match msg {
             Message::Noop => {}
             Message::WindowResized(w, h) => {
+                self.panes.resize(self.viewport_size.0, w);
                 self.viewport_size = (w.max(320.0), h.max(240.0));
             }
-            Message::DismissStatus => self.status_dismissed = true,
+            Message::DismissStatus => self.status_dismissed = self.busy_task.is_none(),
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenInstallPreview => {
@@ -145,9 +156,16 @@ impl Cockpit {
             | Message::SetActiveProject(_)
             | Message::QuickAddToProject(_)
             | Message::OpenProjectSub(_, _) => {}
-            Message::ToggleSidebar => {
+            Message::ToggleSidebar | Message::ToggleSidebarDefault => {
                 if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
                     self.overlay = OverlayModal::None;
+                }
+                if self.viewport_size.0 < crate::state::DESKTOP
+                    && matches!(msg, Message::ToggleSidebar)
+                {
+                    self.panes.projects = !self.panes.projects;
+                    self.panes.editor = false;
+                    return Task::none();
                 }
                 self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.persist();
@@ -155,6 +173,19 @@ impl Cockpit {
             Message::ToggleRightSidebar => {
                 if matches!(self.overlay, OverlayModal::WorkspaceMenu) {
                     self.overlay = OverlayModal::None;
+                }
+                if self.viewport_size.0 < crate::state::SPLIT {
+                    self.panes.projects = false;
+                    if self.panes.editor
+                        && self.guard_dirty_editor(PendingInspectorNav::CloseRightSidebar)
+                    {
+                        return Task::none();
+                    }
+                    self.panes.editor = !self.panes.editor;
+                    if self.panes.editor {
+                        self.right_sidebar_open = true;
+                    }
+                    return Task::none();
                 }
                 if self.right_sidebar_open {
                     if self.guard_dirty_editor(PendingInspectorNav::CloseRightSidebar) {
@@ -212,7 +243,10 @@ impl Cockpit {
             Message::OpenProjectContextMenu(idx) => {
                 self.overlay = OverlayModal::ProjectContextMenu(idx);
             }
-            Message::OpenWorkspaceMenu => self.overlay = OverlayModal::WorkspaceMenu,
+            Message::OpenWorkspaceMenu | Message::RailMenu => {
+                self.panes.menu_left = matches!(msg, Message::RailMenu);
+                self.overlay = OverlayModal::WorkspaceMenu;
+            }
             Message::TogglePinProject(idx) => {
                 if let Some(p) = self.projects.get_mut(idx) {
                     p.pinned = !p.pinned;
@@ -267,7 +301,16 @@ impl Cockpit {
             Message::DismissTop => {
                 if self.overlay != OverlayModal::None {
                     self.overlay = OverlayModal::None;
-                } else if self.inspected_id.is_some()
+                } else if self.panes.projects {
+                    self.panes.projects = false;
+                } else if self.panes.rename {
+                    self.panes.rename = false;
+                } else if self.files_visible() {
+                    self.set_files_visible(false);
+                } else if self.panes.editor {
+                    return self.update(Message::ToggleRightSidebar);
+                } else if self.editor_visible()
+                    && self.inspected_id.is_some()
                     && !self.guard_dirty_editor(PendingInspectorNav::CloseInspector)
                 {
                     self.clear_inspector();
@@ -312,6 +355,7 @@ impl Cockpit {
                 self.overlay = OverlayModal::Settings(sec);
             }
             Message::OpenCreateProject => {
+                self.draft_name.clear();
                 self.draft_folders.clear();
                 self.draft_folder_input.clear();
                 self.overlay = OverlayModal::CreateProject;
@@ -363,6 +407,22 @@ impl Cockpit {
                 }
             }
             Message::ConfirmCreateProject => {
+                if !self.draft_folder_input.trim().is_empty() {
+                    let input = self.draft_folder_input.clone();
+                    if !self.add_draft_folder(&input) {
+                        return Task::none();
+                    }
+                    self.draft_folder_input.clear();
+                }
+                if self
+                    .draft_folders
+                    .iter()
+                    .any(|p| !std::path::Path::new(p).is_dir())
+                {
+                    self.form_feedback =
+                        Some("A folder is no longer available. Remove or restore it first.".into());
+                    return Task::none();
+                }
                 if !self.draft_folders.is_empty()
                     && self.guard_dirty_editor(PendingInspectorNav::ConfirmCreateProject)
                 {

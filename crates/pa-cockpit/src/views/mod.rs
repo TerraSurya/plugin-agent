@@ -4,6 +4,7 @@ mod badges;
 mod banners;
 mod catalog;
 mod diff;
+mod files;
 mod inspector;
 mod install;
 mod installed;
@@ -16,7 +17,8 @@ mod shell;
 #[cfg(test)]
 pub(crate) use shell::truncate;
 
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
 use crate::icons;
@@ -47,11 +49,11 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
             top: 8.0,
             right: 8.0,
             bottom: 8.0,
-            left: if app.sidebar_collapsed { 8.0 } else { 0.0 },
+            left: if !app.rail_visible() { 8.0 } else { 0.0 },
         })
         .height(Length::Fill);
 
-    if !app.sidebar_collapsed {
+    if app.rail_visible() {
         shell = shell.push(sidebar_rail(app));
     }
 
@@ -71,26 +73,28 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
                 .width(Length::Fill),
         )
         .center_x(Length::Fill)
-        .padding([16, 32]),
+        .padding([12, 12]),
     )
+    .id("main-scroll")
     .height(Length::Fill);
 
     let toast_bar: Option<Element<'_, Message>> = status_toast_bar(app);
 
     let mut top_bar_row = row![].spacing(6).align_y(Alignment::Center);
-    if app.sidebar_collapsed {
+    if !app.rail_visible() {
         top_bar_row = top_bar_row
             .push(
                 button(
                     row![
                         icons::icon(icons::SIDEBAR_TOGGLE, 14.0, theme::palette().fg_muted),
-                        text("Sidebar").size(12).color(theme::palette().fg_muted),
+                        text("Projects").size(12).color(theme::palette().fg_muted),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
                 )
                 .padding([5, 10])
                 .style(theme::ghost_button)
+                .id("projects-toggle")
                 .on_press(Message::ToggleSidebar),
             )
             .push(icon_btn(
@@ -117,14 +121,18 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
             ));
     }
     top_bar_row = top_bar_row.push(Space::new().width(Length::Fill));
-    if !app.right_sidebar_open {
-        top_bar_row = top_bar_row.push(icon_btn(
-            icons::SIDEBAR_TOGGLE,
-            14.0,
-            theme::palette().fg_muted,
-            Message::ToggleRightSidebar,
-            "Open right sidebar (Ctrl+Shift+B)",
-        ));
+    if !app.editor_visible() {
+        let label = if app.inspected_file.as_ref().is_some_and(|f| f.dirty) {
+            "Editor · Unsaved"
+        } else {
+            "Editor"
+        };
+        top_bar_row = top_bar_row.push(
+            button(text(label).size(12))
+                .id("editor-toggle")
+                .style(theme::secondary_button)
+                .on_press(Message::ToggleRightSidebar),
+        );
     }
     top_bar_row = top_bar_row.push(icon_btn(
         icons::MORE_VERTICAL,
@@ -155,7 +163,7 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
 
     shell = shell.push(main_canvas);
 
-    if app.right_sidebar_open {
+    if app.editor_visible() && !app.panes.editor {
         shell = shell.push(right_sidebar_pane(app));
     }
 
@@ -164,10 +172,35 @@ pub fn root_view(app: &Cockpit) -> Element<'_, Message> {
         .height(Length::Fill)
         .style(theme::chrome_bg);
 
+    if app.pending_inspector_nav.is_some() {
+        let confirm = inspector::dirty_dialog(app);
+        return iced::widget::stack![base, iced::widget::opaque(confirm)].into();
+    }
+    let base: Element<'_, Message> = if app.panes.projects {
+        let backdrop = iced::widget::mouse_area(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::DismissTop);
+        iced::widget::stack![
+            base,
+            iced::widget::opaque(backdrop),
+            iced::widget::opaque(container(sidebar_rail(app)).id("folded-projects"))
+        ]
+        .into()
+    } else if app.panes.editor && app.editor_visible() {
+        container(right_sidebar_pane(app))
+            .padding(8)
+            .style(theme::chrome_bg)
+            .into()
+    } else {
+        base.into()
+    };
     if app.overlay == OverlayModal::None {
-        return base.into();
+        return base;
     }
 
-    let overlay_layer = overlay_view(app);
+    let overlay_layer = container(overlay_view(app)).id("active-overlay");
     iced::widget::stack![base, overlay_layer].into()
 }

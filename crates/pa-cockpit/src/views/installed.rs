@@ -1,6 +1,7 @@
 //! Installed source bundles view and collapsible component-kind accordions.
 
-use iced::widget::{Space, button, column, row, rule, text};
+use crate::focus::button;
+use iced::widget::{Space, column, row, rule, text};
 use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{ComponentKind, ProviderKind};
@@ -53,12 +54,15 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
         .spacing(24);
         bundles_col = bundles_col.push(bundle_row);
     } else {
-        for pair in app.sources.chunks(2) {
+        let columns = if app.content_width() < 680. { 1 } else { 2 };
+        for pair in app.sources.chunks(columns) {
             let mut bundle_row = row![].spacing(24);
             for src in pair {
                 let (code, bg, fg, badge, action_msg) = match src.provider {
                     ProviderKind::Git => {
-                        let badge = if app.source_indices.contains_key(&src.id) {
+                        let badge = if app.in_flight_git_fetches.contains(&src.id) {
+                            "Fetching..."
+                        } else if app.source_indices.contains_key(&src.id) {
                             "Cached"
                         } else {
                             "Fetch"
@@ -103,7 +107,7 @@ pub(super) fn plugins_installed_view(app: &Cockpit) -> Element<'_, Message> {
                     action_msg,
                 ));
             }
-            if pair.len() == 1 {
+            if pair.len() < columns {
                 bundle_row = bundle_row.push(Space::new().width(Length::FillPortion(1)));
             }
             bundles_col = bundles_col.push(bundle_row);
@@ -336,7 +340,7 @@ pub(super) fn accordion_section<'a>(
 
         list = list.push(
             row![
-                button(row_content)
+                button(row_content.wrap())
                     .padding([6, 4])
                     .width(Length::Fill)
                     .style(theme::borderless_row_button(false))

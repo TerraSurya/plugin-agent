@@ -1,5 +1,6 @@
 mod config;
 mod controls;
+mod focus;
 mod icons;
 mod state;
 mod theme;
@@ -82,9 +83,13 @@ fn map_shortcut(
         return Some(Message::DismissTop);
     }
 
+    if matches!(key, keyboard::Key::Named(Named::Tab)) && !modifiers.command() {
+        return Some(Message::CycleFocus(modifiers.shift()));
+    }
     if modifiers.command() && !modifiers.alt() {
         if let keyboard::Key::Character(ch) = key {
             match ch.as_str().to_ascii_lowercase().as_str() {
+                "s" | "\u{13}" if !modifiers.shift() => return Some(Message::SaveShortcut),
                 "b" | "\u{02}" => {
                     return Some(if modifiers.shift() {
                         Message::ToggleRightSidebar
@@ -101,6 +106,7 @@ fn map_shortcut(
         }
         if let Physical::Code(code) = physical_key {
             return match code {
+                Code::KeyS if !modifiers.shift() => Some(Message::SaveShortcut),
                 Code::KeyB => Some(if modifiers.shift() {
                     Message::ToggleRightSidebar
                 } else {

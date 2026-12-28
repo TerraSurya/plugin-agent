@@ -1,5 +1,6 @@
 //! Scope selection and confirmation of plans produced by the native adapters.
-use iced::widget::{Space, button, column, container, row, text, text_input};
+use crate::focus::button;
+use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use pa_adapters::plugins::{
     Support, capabilities,

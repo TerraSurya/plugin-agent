@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-iced.workspace = true
+iced = { workspace = true, features = ["advanced"] }
 pa-adapters.workspace = true
 pa-core.workspace = true
 serde.workspace = true
