@@ -43,7 +43,7 @@ For project scopes, check the displayed project and folder before saving. Only *
    - Register local plugin directories or remote Git repositories (such as `ecc` or custom team repos).
    - Click the refresh icon to index local sources or fetch/pin remote Git sources into your local read-only cache (`$XDG_CACHE_HOME/plugin-agent/sources/`).
 2. **Catalog (`Plugins → Catalog` / `Plugins → Installed`):**
-   - Check the **Target Project** bar at the top to confirm which project you are staging components for (switch projects inline if you have multiple registered, or click **+ New Project** first).
+   - Check the **Target Project** bar to confirm which project will receive the staged components. Switch projects inline or click **+ New Project**. In **Create Project**, use **Add Folder** or paste a local path and click **Add**. Repeat for each folder in the workspace.
    - Use search (`Ctrl+K`) and the filter button to narrow by component kind, source, or target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`).
    - Click **`+`** on a component to **stage** it for the active project, click a row to inspect its contents in the right sidebar, or click **`×`** to remove it.
 3. **Project Workspace & Estimated Context Cost (Sidebar → `<Project>`):**
@@ -168,6 +168,8 @@ Every discovered component is classified into one of three risk tiers (Discussio
 ---
 
 ## 7. Settings Menu (`Ctrl+,`)
+
+In **General → Appearance**, choose **Dark** (default) or **Light**. Cockpit applies the palette immediately and saves the choice for the next launch. This switch is available in builds that include [#237](https://github.com/TerraSurya/plugin-agent/pull/237).
 
 - **General:** App version, XDG config path (`Open Config Folder`), workspace summary, left/right sidebar visibility and expanded width defaults, `SKILL.md` frontmatter save validation toggle, and keyboard shortcuts reference.
 - **Defaults:** Default target platform (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Cursor`), default injection mode (`Local Overlay` / `Team-Committed`), default **Zero-file MCP Gateway** strategy (`pa mcp-gateway`), and sync conflict policy (`Ask` highlights drifted files as needing review; `Keep Local` keeps local edits quietly).

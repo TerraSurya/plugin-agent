@@ -94,7 +94,7 @@ pa build ./standalone/example --target cursor
 
 Repeat `--upstream` with a JSON object for each named dependency, for example `--upstream '{"id":"formatter","provider":"npm","url":"prettier","runner":"npx","riskTier":2}'`. Use `--lang` to generate CLI, JSON hook and MCP starters, or select each independently with `--cli-lang`, `--hook-lang` and `--mcp-lang`. See [Language profiles and opt-in tracks](spec/languages/README.md) for toolchains, Go and Maven inspection, and the `pa track` review workflow.
 
-The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. The Rust `pa` CLI replaces the retired Python builder wrappers (`tools/plugin_builder.py` and `audit_builders.py`).
+The old canonical Meta Builder package was retired. Install `plugin-agent` in its place and disable the old registration to avoid duplicate servers. Run `pa catalog --verify` and `pa audit-builders --strict` from the repository root to check the catalog and platform builders.
 
 ## Compatibility & Platform Builders
 

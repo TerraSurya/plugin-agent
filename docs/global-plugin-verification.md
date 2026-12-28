@@ -36,10 +36,14 @@ The version change used a local test fixture. No release was published. These ch
 
 ## OpenCode workspace or SDK package
 
-Choose the format according to the behavior you need.
+To verify [OpenCode inventory](plugin-inventory.md#inspect-opencode-configuration) on Linux, use a disposable profile and two unrelated projects. Declare the same trusted package ID and version in the user configuration and the first project's `opencode.json`. Leave the second project empty.
+
+1. Run `pa plugins list --target opencode --json` in the first project. Expect two entries for that ID with scopes `user` and `project`, both marked `duplicate: true`.
+2. Repeat in the second project. Expect only the `user` entry for that ID with `duplicate: false`. Repeat there with a clean profile and confirm the ID is absent.
+3. Check loading separately according to the package format.
 
 - For project skills and MCP, use the generated [OpenCode workspace](../platforms/opencode/README.md). Check `opencode debug config` and `opencode mcp list` from the project.
-- For native server hooks, build a separate [SDK package](https://opencode.ai/docs/build/plugins/) with a server entry point. Follow [OpenCode's registration guide](https://opencode.ai/docs/plugins/) and check `opencode plugin list` after the server finishes loading. Plugin Agent has no global OpenCode adapter.
+- For native server hooks, build a separate [SDK package](https://opencode.ai/docs/build/plugins/) with a server entry point. Follow [OpenCode's registration guide](https://opencode.ai/docs/plugins/) and check `opencode plugin list` after the server finishes loading.
 
 On OpenCode 2.6.7, a local package using `@opencode/plugin` 2.6.7 exported `Plugin.define` from its root entry point. Its setup hook recorded a test marker in both projects. The first list could be empty during startup. Querying the same running server again showed the local SDK plugin.
 
