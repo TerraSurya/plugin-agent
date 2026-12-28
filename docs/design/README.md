@@ -12,6 +12,7 @@ Open [plugin-agent.figcraft](plugin-agent.figcraft) in FigCraft Desktop. This is
 | 03 · Screens (Cockpit & Surfaces) | Ten 1280 × 800 desktop frames. Screens 01–06 cover Catalog, Installed, project overview, Diff & Sync, Settings and project creation. Screens 07 and 10 show the same OpenCode inventory in Dark and Light. Screens 08 and 09 cover project components and the file editor. |
 | 04 · Prototype & Flows | Five storyboards. A–C cover project setup, staging and sync. D covers global registration, adoption, rollback and reconciliation on supported hosts. E covers inspecting and editing a project file. |
 | 05 · Handoff, Modals & Specs | Risk approvals, inline conflict example, folder picker and path input, project removal, edge states, risk labels, command palette and a separate dwlux concept. |
+| 06 · Responsive Cockpit & Focus | [Resize and keyboard handoff](responsive-cockpit.md) for the project inventory and file inspector. Frames 01–07 cover three sizes, file views and pending edits in Dark and Light. |
 
 In page 03's prototype, start **Plugins and inventory** and switch between Catalog, Installed and Manage. Start **Inspect a project file**, choose **Inspect** on the first row and use **Back** to return. These links navigate sample frames. The editor illustrates a dirty navigation prompt. In the app, resolve unsaved changes before leaving.
 
@@ -34,7 +35,7 @@ file=docs/design/plugin-agent.figcraft
 out=$(mktemp -d)
 figcraft-cli connect publish "$file" --mappings docs/design/figcraft.connect.json --no-system-fonts
 figcraft-cli info "$file" --json > "$out/info.json"
-jq -e '.missingFonts == [] and (.pages | length) == 6' "$out/info.json"
+jq -e '.missingFonts == [] and (.pages | length) == 7' "$out/info.json"
 jq -r '.pages[].name' "$out/info.json" | while IFS= read -r page; do
   figcraft-cli render --no-system-fonts --page "$page" --out "$out/$page.png" "$file"
 done
