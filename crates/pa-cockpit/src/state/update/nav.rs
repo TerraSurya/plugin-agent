@@ -22,7 +22,7 @@ impl Cockpit {
             Message::OpenPluginsCatalog => self.navigate_to(MainView::PluginsCatalog),
             Message::OpenPluginsInstalled => self.navigate_to(MainView::PluginsInstalled),
             Message::OpenInstallPreview => {
-                if !self.install.busy
+                if self.install.pending.is_none()
                     && let Some(project) = self.active_project()
                 {
                     let target = project.target_platform;
@@ -38,7 +38,7 @@ impl Cockpit {
             }
             Message::Install(action) => return self.install.update(action),
             Message::ReviewProjectScope => {
-                if self.view != MainView::InstallPreview || self.install.busy {
+                if self.view != MainView::InstallPreview || self.install.pending.is_some() {
                     return Task::none();
                 }
                 let (Some(mode), Some(project)) = (self.install.mode, self.active_project()) else {

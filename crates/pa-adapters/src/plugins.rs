@@ -191,19 +191,49 @@ fn opencode_config_root() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/opencode"))
 }
 
-fn opencode_label(value: &str) -> bool {
-    if value.is_empty()
-        || value.len() > 256
-        || value.starts_with('/')
-        || value.ends_with('/')
-        || value.contains("..")
-        || value.contains("://")
-    {
-        return false;
+// Only display package identifiers. Config entries may also be private paths,
+// URLs or tuples with arbitrary options, none of which belong in the inventory.
+fn opencode_offer(raw: &str) -> Result<Option<Offer>, &'static str> {
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return Err(INVALID);
     }
-    value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"._-+@:/".contains(&b))
+    let (source, spec) = match raw.split_once(':') {
+        Some((prefix @ ("github" | "git" | "npm"), spec)) => (prefix, spec),
+        Some(_) => return Ok(None),
+        None => ("npm", raw),
+    };
+    let (name, version) = match spec.rsplit_once('@') {
+        Some((name, version)) if !name.is_empty() => (name, Some(version)),
+        _ => (spec, None),
+    };
+    let component = |s: &str| label(s) && !s.starts_with('.') && !s.contains('@');
+    let valid_name = match name.split_once('/') {
+        Some((owner, package)) if source == "npm" => {
+            owner.strip_prefix('@').is_some_and(component) && component(package)
+        }
+        Some((owner, package)) => component(owner) && component(package),
+        None => component(name),
+    };
+    if !valid_name || version.is_some_and(|v| v.contains(['/', '\\', ':', '@'])) {
+        return Ok(None);
+    }
+    if raw.len() > 256
+        || raw.contains("..")
+        || version.is_some_and(|v| {
+            v.is_empty()
+                || !v
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-+^~*<>=| ".contains(&b))
+        })
+    {
+        return Err(INVALID);
+    }
+    Ok(Some(Offer {
+        installable: false,
+        id: raw.to_owned(),
+        source: Some(source.to_owned()),
+        version: version.map(str::to_owned),
+    }))
 }
 
 fn parse_opencode(
@@ -214,19 +244,22 @@ fn parse_opencode(
     let mut installed: Vec<Registration> = Vec::new();
     let mut seen = std::collections::BTreeMap::new();
     for doc in docs {
-        if doc.get("type").and_then(serde_json::Value::as_str) != Some("document") {
+        if doc
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(INVALID)?
+            != "document"
+        {
             continue;
         }
-        let Some(info) = doc.get("info").and_then(serde_json::Value::as_object) else {
+        let info = doc
+            .get("info")
+            .and_then(serde_json::Value::as_object)
+            .ok_or(INVALID)?;
+        let Some(entries) = info.get("plugins").or_else(|| info.get("plugin")) else {
             continue;
         };
-        let entries = info
-            .get("plugins")
-            .or_else(|| info.get("plugin"))
-            .and_then(serde_json::Value::as_array);
-        let Some(entries) = entries else {
-            continue;
-        };
+        let entries = entries.as_array().ok_or(INVALID)?;
         let scope = doc
             .get("path")
             .and_then(serde_json::Value::as_str)
@@ -246,38 +279,15 @@ fn parse_opencode(
                 _ => return Err(INVALID),
             }
             .ok_or(INVALID)?;
-            let id = if let Some((prefix, _)) = raw.split_once("://") {
-                if matches!(prefix, "file" | "http" | "https") {
-                    // Never expose local filesystem paths or URLs containing credentials.
-                    continue;
-                }
-                return Err(INVALID);
-            } else if opencode_label(raw) {
-                raw
-            } else {
-                return Err(INVALID);
+            let Some(plugin) = opencode_offer(raw)? else {
+                continue;
             };
-            let source = if raw.starts_with("github:") {
-                Some("github")
-            } else if raw.starts_with("git:") {
-                Some("git")
-            } else {
-                Some("npm")
-            };
-            let version = raw
-                .rsplit_once('@')
-                .and_then(|(prefix, ver)| (!prefix.is_empty() && label(ver)).then_some(ver));
-            let duplicate = seen.insert(id.to_owned(), installed.len());
+            let duplicate = seen.insert(plugin.id.clone(), installed.len());
             if let Some(index) = duplicate {
                 installed[index].duplicate = true;
             }
             installed.push(Registration {
-                plugin: Offer {
-                    installable: false,
-                    id: id.to_owned(),
-                    source: source.map(str::to_owned),
-                    version: version.map(str::to_owned),
-                },
+                plugin,
                 scope: Some(scope.to_owned()),
                 enabled: None,
                 project_enabled: None,
@@ -386,7 +396,12 @@ pub fn discover(target: PlatformTarget, available: bool) -> Result<Inventory, St
         if error.kind() == std::io::ErrorKind::NotFound {
             format!("{program} not found. Check the host installation and PATH")
         } else {
-            format!("{program} plugin list: {error}")
+            let operation = if target == PlatformTarget::OpenCode {
+                "debug config --standalone"
+            } else {
+                "plugin list"
+            };
+            format!("{program} {operation}: {error}")
         }
     })?;
     let mut inventory = parse(target, &data, available).map_err(|e| format!("{program}: {e}"))?;
@@ -530,14 +545,37 @@ mod tests {
         assert!(!json.contains("alice"));
         assert!(!json.contains("/tmp/"));
         assert_eq!(parse_opencode(b"{}", Some(user_root)).unwrap_err(), INVALID);
-        assert_eq!(
-            parse_opencode(
-                br#"[{"type":"document","info":{"plugins":["../escape"]}}]"#,
-                Some(user_root)
-            )
-            .unwrap_err(),
-            INVALID
-        );
+        assert!(opencode_offer("../escape").unwrap().is_none());
+    }
+
+    #[test]
+    fn opencode_mixed_declarations_keep_packages_and_hide_local_references() {
+        let docs = br#"[{"type":"document","info":{"plugins":[
+            "./private/a.js", "file:./private/b", "/private/c", "local/private/d.js",
+            "https://private@example.test/path", "git+ssh://private@example.test/pkg",
+            ["@scope/demo@^1.2.3", {"token":"private"}], "demo@~2", "github:org/tool"
+        ]}}]"#;
+        let data = parse_opencode(docs, None).unwrap();
+        assert_eq!(data.installed.len(), 3);
+        assert_eq!(data.installed[0].plugin.id, "@scope/demo@^1.2.3");
+        assert_eq!(data.installed[0].plugin.version.as_deref(), Some("^1.2.3"));
+        assert_eq!(data.installed[1].plugin.version.as_deref(), Some("~2"));
+        assert_eq!(data.installed[2].plugin.source.as_deref(), Some("github"));
+        assert!(!serde_json::to_string(&data).unwrap().contains("private"));
+    }
+
+    #[test]
+    fn opencode_invalid_config_must_not_look_like_an_empty_profile() {
+        for input in [
+            r#"[null]"#,
+            r#"[{}]"#,
+            r#"[{"type":"document"}]"#,
+            r#"[{"type":"document","info":{"plugins":"demo"}}]"#,
+            r#"[{"type":"document","info":{"plugin":{}}}]"#,
+            r#"[{"type":"document","info":{"plugins":[[]]}}]"#,
+        ] {
+            assert_eq!(parse_opencode(input.as_bytes(), None).unwrap_err(), INVALID);
+        }
     }
 
     #[test]

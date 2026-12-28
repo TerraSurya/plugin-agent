@@ -1794,6 +1794,23 @@ fn moved_selection_blocks_preview_and_apply_until_explicitly_replaced() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn manage_follows_the_active_opencode_project_without_offering_writes() {
+    let cfg = TempConfigGuard::new("opencode-manage");
+    let mut app = Cockpit::boot_with_config_path(Some(cfg.path.clone()));
+    let root = cfg.path.parent().unwrap().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let mut project = crate::state::ProjectEntry::new("workspace", root.to_string_lossy(), false);
+    project.target_platform = PlatformTarget::OpenCode;
+    app.projects.push(project);
+    let _ = app.update(Message::OpenInstallPreview);
+    assert_eq!(app.view, MainView::InstallPreview);
+    assert_eq!(app.install.target, PlatformTarget::OpenCode);
+    assert!(app.install.can_list() && !app.install.can_manage());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
 fn manage_scopes_preserve_project_settings_until_review_and_guard_missing_selections() {
     use crate::state::{ProjectEntry, install::Action};
 

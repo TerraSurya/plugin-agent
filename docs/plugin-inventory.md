@@ -26,7 +26,9 @@ The target is `codex` for an installed host and `codex-local` when building a pa
 
 On Linux, `pa plugins list --target opencode --json` reads `opencode debug config --standalone`. It reports package declarations from `plugins` or the legacy `plugin` key. A declaration in the user's OpenCode config directory (`$XDG_CONFIG_HOME/opencode`, normally `~/.config/opencode`) has scope `user`. Other document paths are classified as `project`. A missing path yields `unknown`.
 
-Read `installed` as configured entries. The adapter skips `file://`, `http://` and `https://` references. It reports `enabled: null` and `managed: false`. Check [what OpenCode actually loads](global-plugin-verification.md#opencode-workspace-or-sdk-package) separately. OpenCode inventory is read-only in the CLI. Marketplace offers, adoption and managed changes through Cockpit or `pa` are unavailable.
+Read `installed` as configured entries. The adapter reports `enabled: null` and `managed: false`. Check [what OpenCode actually loads](global-plugin-verification.md#opencode-workspace-or-sdk-package) separately. Marketplace offers, adoption and managed changes through Cockpit or `pa` are unavailable.
+
+In builds with the OpenCode tab, **Plugins → Manage → Global Platform → OpenCode → List installed** shows the same read-only inventory as the CLI. Launch Cockpit from the directory you want to inspect. Selecting a project in the sidebar does not change that directory. Both interfaces preserve package version ranges such as `@team/tool@^1.2.3`, omit local paths, URLs and plugin options, and report malformed plugin lists as errors.
 
 ## Choose a scope or migrate an existing setup
 
