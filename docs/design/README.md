@@ -27,6 +27,10 @@ Use [Cockpit's guide](../cockpit-guide.md) for actual controls. A platform badge
 
 ## Verify a change
 
+Run `python3 tools/check-design.py` from the repository root for the offline check used by CI. It compares both Rust palettes with the exported RGBA values, checks Code Connect targets against the master and Rust declarations, and matches each SVG to its embedded constant. It reads the literal color expressions in `theme.rs`. Update the checker and its tests if you introduce another constructor.
+
+The contrast checks require 4.5:1 for the tested text, button and badge pairs and 3:1 for the switch thumb on both tracks. Run `python3 -m unittest discover -s tests -p test_design.py -v` to exercise the failure cases in temporary copies. Keep the desktop review for focus, clipping and visual quality.
+
 Use FigCraft CLI 0.21.0 or a compatible version from the repository root. Save any Desktop edits before publishing mappings. Publishing updates the master in place. Inspect the resulting diff and reopen the file before committing.
 
 ```bash
