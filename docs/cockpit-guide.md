@@ -20,6 +20,10 @@ For project scopes, check the displayed project and folder before saving. Only *
 
 ### Manage a global registration
 
+**OpenCode users can stop after List installed.** Launch Cockpit in the directory you want to inspect. Selecting a project in the sidebar leaves that directory unchanged. The inventory shows configured packages. Check loading and make changes in OpenCode itself.
+
+The steps below apply to **Codex, Claude Code and Antigravity**. Check the [host capability table](plugin-inventory.md#inspect-native-plugin-registrations) before choosing an action.
+
 1. Click **List installed** to query the selected host. Check the plugin ID, version, enabled state, ownership and any duplicate scopes. **Select** fills the plugin ID. Resolve duplicates in the host before making a change.
 2. Choose **Install** or **Adopt** and enter the marketplace name or unpacked package directory. Adoption records a matching registration without changing its enabled state. For an already managed plugin, select a supported action such as **Disable**, **Update**, **Remove** or **Rollback**. These use the recorded source.
 3. Click **Preview**. Check the profile, package fingerprint, permissions and native command. Editing the form invalidates the review. Confirm only the intended change. **Verified** means a fresh native process checked the result. Signed-in invocation is a separate test.

@@ -10,17 +10,23 @@ pa inject --source ./hello --source-id hello --project ./project --target cursor
 
 Inspect every output and conflict. Apply the same selection without `--dry-run` only when requested. Executable scripts require separate review and `--include-scripts`. This path installs skills, not a complete MCP configuration.
 
-4. For global user-profile management on Linux (`codex`, `claude-code`, `antigravity`), inspect registrations and preview reviewed changes before applying:
+4. For Linux global inventory, run `pa plugins capabilities` first. A dash means unsupported. Use the host itself for operations marked `native`.
+
+**OpenCode global inventory is read-only.** From the directory to inspect, run `pa plugins list --target opencode --json` or launch Cockpit there and choose **Plugins → Manage → Global Platform → OpenCode → List installed**. The list shows package declarations. Verify loading and make changes in OpenCode. Skip `--available`, adoption and managed changes. Building an OpenCode workspace bundle is a separate project operation.
+
+For Codex, Claude Code and Antigravity, inspect registrations and preview the intended change. Set `plugin_id` to the exact registered plugin ID for the selected host. These examples are independent.
 
 ```sh
 pa plugins list --target codex --available
-pa plugins enable <id> --target codex --scope global --dry-run
-pa plugins disable <id> --target codex --scope global --dry-run
-pa plugins update <id> --target codex --scope global --dry-run
-pa plugins remove <id> --target codex --scope global --dry-run
-pa plugins rollback <id> --target codex --scope global --dry-run
+pa plugins remove "$plugin_id" --target codex --scope global --dry-run
+pa plugins rollback "$plugin_id" --target codex --scope global --dry-run
+pa plugins list --target antigravity
+pa plugins enable "$plugin_id" --target antigravity --scope global --dry-run
+pa plugins disable "$plugin_id" --target antigravity --scope global --dry-run
+pa plugins list --target claude-code
+pa plugins update "$plugin_id" --target claude-code --scope global --dry-run
 ```
 
-If an interrupted or drifted receipt blocks subsequent operations, run `pa plugins reconcile <id> --target <host> --scope global --dry-run` (then `--apply <PLAN_ID>`). After removing a Claude Code plugin installed via a managed local marketplace (`pa-<id>`), clean it up with `pa plugins unregister-marketplace <id> --target claude-code --scope global --dry-run`.
+If an interrupted or drifted receipt blocks subsequent operations, run `pa plugins reconcile <id> --target <host> --scope global --dry-run` (then `--apply <PLAN_ID>`). After removing a Claude Code plugin installed via a managed local marketplace (`pa-<id>`), clean it up with `pa plugins unregister-marketplace "$plugin_id" --target claude-code --scope global --dry-run`.
 
 5. Reopen the host in a clean profile. Verify discovery, invoke a harmless action and check the repeat preview. Capture sanitized evidence. Keep package checks, host activation and live service authentication separate.

@@ -26,7 +26,7 @@ The target is `codex` for an installed host and `codex-local` when building a pa
 
 On Linux, `pa plugins list --target opencode --json` reads `opencode debug config --standalone`. It reports package declarations from `plugins` or the legacy `plugin` key. A declaration in the user's OpenCode config directory (`$XDG_CONFIG_HOME/opencode`, normally `~/.config/opencode`) has scope `user`. Other document paths are classified as `project`. A missing path yields `unknown`.
 
-Read `installed` as configured entries. The adapter reports `enabled: null` and `managed: false`. Check [what OpenCode actually loads](global-plugin-verification.md#opencode-workspace-or-sdk-package) separately. Marketplace offers, adoption and managed changes through Cockpit or `pa` are unavailable.
+Read `installed` as configured entries. The adapter reports `enabled: null` and `managed: false`. Check [what OpenCode actually loads](global-plugin-verification.md#opencode-workspace-or-sdk-package) separately. Omit `--available`. OpenCode has no marketplace listing in `pa`, so that flag returns an error even for a valid configuration. Use OpenCode itself for changes. Cockpit and `pa` cannot adopt or modify these registrations.
 
 Starting with [v0.8.1](releases/v0.8.1.md), **Plugins → Manage → Global Platform → OpenCode → List installed** shows the same read-only inventory as the CLI. Launch Cockpit from the directory you want to inspect. Selecting a project in the sidebar does not change that directory. Both interfaces preserve package version ranges such as `@team/tool@^1.2.3`, omit local paths, URLs and plugin options, and report malformed plugin lists as errors.
 
@@ -34,11 +34,12 @@ Starting with [v0.8.1](releases/v0.8.1.md), **Plugins → Manage → Global Plat
 
 | Goal | Destination in [Cockpit](cockpit-guide.md#choose-a-plugin-scope) | Where changes go |
 | --- | --- | --- |
+| Inspect OpenCode declarations | Global Platform → OpenCode → List installed | Read-only. Use OpenCode for changes. |
 | Use the plugin across projects in one host profile | Global Platform | The selected user's native registration and Plugin Agent records |
 | Share staged components through version control | Project | Project files reviewed in Sync & Diff |
 | Keep staged components local to one checkout | Local Overlay | Project files with local Git exclusions |
 
-Global Platform applies to one Codex, Antigravity or Claude Code profile. Start the CLI, Cockpit and the host with the same profile settings. Check the profile path in the preview, especially if you launch Cockpit from a desktop menu. A different OS user or a second configuration directory has independent registrations and ownership records. Follow the [two-project check](global-plugin-verification.md#verify-a-global-installation) before relying on a registration across projects.
+Global registration changes and the migration steps below apply to one Codex, Antigravity or Claude Code profile. Start the CLI, Cockpit and the host with the same profile settings. Check the profile path in the preview, especially if you launch Cockpit from a desktop menu. A different OS user or a second configuration directory has independent registrations and ownership records. Follow the [two-project check](global-plugin-verification.md#verify-a-global-installation) before relying on a registration across projects.
 
 1. Inspect the native inventory from each affected project. Check the ID, source, scope and enabled state. For a single existing user install, [adopt it](#existing-installations-and-recovery) from the matching source if you want Plugin Agent to manage it. Leave unrelated plugins and shared marketplaces in place.
 2. If the host reports conflicting registrations, choose the scope to keep. Resolve the other registration in the host, then refresh inventory. A project registration cannot be adopted as a user install.
@@ -56,7 +57,7 @@ A missing executable, failed command, unsupported query, invalid response, timeo
 
 ## Preview a global installation
 
-On Linux, open Cockpit and select **Plugins → Manage → Global Platform**. Choose the platform, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
+For [OpenCode](#inspect-opencode-configuration), only **List installed** is available. To preview an installation on Linux, open Cockpit and select **Plugins → Manage → Global Platform**. Choose Codex, Antigravity or Claude Code, enter the plugin ID and select a source. Click **Preview**. You can do this without registering a project. Switching platforms or editing an input clears the last result.
 
 Start with `--scope global`, `--dry-run` and exactly one source. For example, replace the marketplace names and paths below with your own.
 

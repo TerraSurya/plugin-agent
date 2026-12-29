@@ -22,7 +22,7 @@ Use the active guides for current workflows. The historical notes at the end of 
 
 ## Architecture Decisions & Planning Hub (GitHub)
 
-GitHub is the authoritative record for architecture decisions across platforms and devices.
+Read the [architecture decision index](decisions/README.md) for durable commitments. [Discussion #283](https://github.com/TerraSurya/plugin-agent/discussions/283) records the pilot approval. Earlier decisions remain in their original Discussions.
 
 - [Project #1 — Plugin Agent Development](https://github.com/users/TerraSurya/projects/1)
 - [Discussion #36 — Rust Cockpit, ECC upstream adapter, multi-folder skill injector and token efficiency research](https://github.com/TerraSurya/plugin-agent/discussions/36)
