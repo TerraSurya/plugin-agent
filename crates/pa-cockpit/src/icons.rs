@@ -23,6 +23,7 @@ pub const PLUS: &[u8] = include_bytes!("../../../docs/design/assets/icons/plus.s
 pub const CLOSE: &[u8] = include_bytes!("../../../docs/design/assets/icons/close.svg");
 pub const MORE_VERTICAL: &[u8] =
     include_bytes!("../../../docs/design/assets/icons/more-vertical.svg");
+pub const BOOK_OPEN: &[u8] = include_bytes!("../../../docs/design/assets/icons/book-open.svg");
 pub const EDIT_PENCIL: &[u8] = include_bytes!("../../../docs/design/assets/icons/edit-pencil.svg");
 pub const COPY: &[u8] = include_bytes!("../../../docs/design/assets/icons/copy.svg");
 pub const REFRESH_SHA: &[u8] = include_bytes!("../../../docs/design/assets/icons/refresh-sha.svg");

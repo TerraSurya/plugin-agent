@@ -51,8 +51,12 @@ impl Cockpit {
         }
     }
 
-    pub(super) fn execute_pending_nav(&mut self, nav: PendingInspectorNav) {
+    pub(super) fn execute_pending_nav(
+        &mut self,
+        nav: PendingInspectorNav,
+    ) -> iced::Task<super::Message> {
         match nav {
+            PendingInspectorNav::Exit => return iced::exit(),
             PendingInspectorNav::Revert => {
                 if let Some(target) = self.inspected_id.clone() {
                     self.load_inspected_file_for_target(&target);
@@ -149,6 +153,7 @@ impl Cockpit {
                 self.persist();
             }
         }
+        iced::Task::none()
     }
 
     fn is_inside_git_cache(&self, canon_path: &Path) -> bool {
@@ -384,6 +389,8 @@ impl Cockpit {
             editable: false,
             read_only_reason: Some(reason),
             content: text_editor::Content::new(),
+            markdown: None,
+            save_error: None,
             original_hash: String::new(),
             dirty: false,
             external_conflict: false,
@@ -436,7 +443,14 @@ impl Cockpit {
             None
         };
 
+        let markdown = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .filter(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+            .map(|_| iced::widget::markdown::parse(&text).collect());
         InspectedFileState {
+            markdown,
+            save_error: None,
             path,
             display_path,
             source_label,
@@ -455,6 +469,14 @@ impl Cockpit {
     }
 
     pub fn save_inspected_file(&mut self, force_overwrite: bool) -> bool {
+        let saved = self.try_save_inspected_file(force_overwrite);
+        if let Some(file) = &mut self.inspected_file {
+            file.save_error = (!saved).then(|| self.status_message.clone());
+        }
+        saved
+    }
+
+    fn try_save_inspected_file(&mut self, force_overwrite: bool) -> bool {
         let Some((path, text, original_hash, is_skill_md, display_path)) =
             self.inspected_file.as_ref().map(|f| {
                 (
@@ -472,12 +494,16 @@ impl Cockpit {
         let (editable, reason) = self.authorize_file_edit(&path);
         if !editable {
             let msg = reason.unwrap_or_else(|| String::from("File is read-only"));
-            if let Some(f) = self.inspected_file.as_mut() {
-                f.editable = false;
-                f.read_only_reason = Some(msg.clone());
-                f.edit_mode = false;
-            }
+            // Recheck every write, but retain the in-memory editor for recovery.
             self.set_status(msg, true);
+            return false;
+        }
+
+        if text.len() as u64 > MAX_INSPECTED_FILE_BYTES {
+            self.set_status(
+                "Draft exceeds 512 KiB. Shorten the document before saving.",
+                true,
+            );
             return false;
         }
 
@@ -520,6 +546,9 @@ impl Cockpit {
 
         let new_hash = sha256_hex(text.as_bytes());
         if let Some(f) = self.inspected_file.as_mut() {
+            if let Some(items) = &mut f.markdown {
+                *items = iced::widget::markdown::parse(&text).collect();
+            }
             f.original_hash = new_hash;
             f.dirty = false;
             f.external_conflict = false;

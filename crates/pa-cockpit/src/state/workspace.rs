@@ -193,7 +193,9 @@ impl Cockpit {
                         (self.panes.prompt_focus + if reverse { 2 } else { 1 }) % 3;
                     return focus(PROMPT[self.panes.prompt_focus]);
                 }
-                Message::ToggleSidebar
+                Message::RequestExit
+                | Message::ToggleEditMode
+                | Message::ToggleSidebar
                 | Message::ToggleRightSidebar
                 | Message::ToggleSettings
                 | Message::OpenCreateProject
@@ -231,6 +233,7 @@ impl Cockpit {
                 | Message::ToggleFiles
                 | Message::DismissTop
         );
+        let mode_change = matches!(msg, Message::ToggleEditMode);
         let toggling = matches!(msg, Message::ToggleSidebar);
         let previous = self.inspected_id.clone();
         let project = self.active_project_idx;
@@ -283,6 +286,9 @@ impl Cockpit {
             && let Some(InspectedTarget::FilePath(path)) = &previous
         {
             self.panes.previous = Some(path.clone());
+        }
+        if mode_change && self.inspected_file.as_ref().is_some_and(|f| !f.edit_mode) {
+            return task.chain(focus("document-mode"));
         }
         if files
             && !self.files_visible()

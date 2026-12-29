@@ -68,10 +68,19 @@ Clicking any project skill/file in the left sidebar, any component in **Project 
 
 **Open README** and **Open AGENTS.md** resolve files inside the primary folder. **Open in Terminal** requests a local terminal with that folder as its working directory. These actions require an active project.
 
-Use the controls above the document to switch between Preview and Source or open **Files**. The browser lists one folder at a time, skips symlinks and considers up to 1,000 directory entries. The tab strip offers the current document and a shortcut back to the previous project file. Edit actions stay below the document. Use **Save** or Ctrl+S for an editable draft.
+### Read and edit
+
+Documents open in reading mode. Cockpit renders Markdown locally and displays other files as plain text. Links in the reading pane do not open external pages.
+
+- Choose **Edit** (pen) in the upper right to edit the original text. Read-only files show a reason instead of an edit button.
+- Choose **Read** (book) to save a changed draft and return to reading. If validation fails, the file changes on disk or the write fails, Cockpit keeps the editor and draft open. Correct the problem and retry. Switching modes with a clean file never writes it.
+- **Save** or Ctrl+S saves in place and keeps you editing. **Revert** prompts before discarding edits. Resizing and folding panels never save a draft.
+- When you close the application with a draft, **Cancel** or Escape returns to editing. **Discard Changes** exits without writing the draft. **Save & Exit** exits only after a successful save. This protects normal window closure. It cannot recover edits after a crash or power failure.
+
+**Files** lists one folder at a time, skips symlinks and considers up to 1,000 directory entries. The tab strip offers the current document and a shortcut back to the previous project file.
 
 ### Read & Update Authorization Rules
-- **Editable (`Editable` badge):** Regular, non-symlink UTF-8 files (`<= 512 KiB`) located inside the active project's **Primary Folder**, any registered **Member Folder**, or `<config_dir>/standalone-skills/` (detached standalone skills), provided **Allow editing project & detached files in Right Sidebar** is enabled in **Settings → Permissions & Tiers**.
+- **Editable:** Regular, non-symlink UTF-8 files (`<= 512 KiB`) located inside the active project's **Primary Folder**, any registered **Member Folder**, or `<config_dir>/standalone-skills/` (detached standalone skills), provided **Allow editing project & detached files in Right Sidebar** is enabled in **Settings → Permissions & Tiers**.
 - **Strictly Read-Only (`Read-Only` badge):**
   - Upstream Git source checkouts under `$XDG_CACHE_HOME/plugin-agent/sources/` (use **Stage for Project** or **Detach / Fork** to edit locally).
   - External catalog previews outside the active project.

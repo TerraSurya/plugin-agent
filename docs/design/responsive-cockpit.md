@@ -17,11 +17,15 @@ The inventory, document and file list scroll separately. Keep navigation and the
 
 ## File inspector
 
+The page 06 prototype below records the original v0.9.0 interaction. For the updated desktop behavior in [#299](https://github.com/TerraSurya/plugin-agent/issues/299), follow the [Read and edit guide](../cockpit-guide.md#read-and-edit). The upper-right pen opens Edit. The book saves a changed draft before returning to Read. Failure keeps Edit active. Closing the window with unsaved text requires a choice. [#305](https://github.com/TerraSurya/plugin-agent/issues/305) tracks the corresponding frame updates.
+
+### Original prototype
+
 - Keep document tabs, the project-relative breadcrumb, **Preview / Source** and **Files** above the document. Preview reads the same draft. Selecting a view never writes to disk. Files exposes a filter and the project tree. A changed-file count describes file changes, separate from the unsaved buffer.
 - Pin **Unsaved**, **Revert** and **Save** below the document, independent of tree scrolling. Use the active file only. Confirm before reverting edits. Disable unavailable actions with an explanation for read-only files. Keep the existing project and permission checks for every file.
 - These file tabs and the tree describe the design direction. The prototype uses sample content. It does not browse the filesystem, create tabs, save, discard or implement keyboard handling.
 
-## Keyboard journey
+## Keyboard journey in the v0.9.0 reference
 
 1. Use Tab and Shift+Tab in visual order through project navigation, the folded editor trigger when present, project tabs, filters, rows, file tabs, view controls, document and edit actions. Skip hidden controls. Within a tab strip, use Left and Right to move and Enter or Space to activate. Keep focus visible when a region scrolls.
 2. Use Ctrl+B for Projects and Ctrl+Shift+B or Ctrl+\ for the inspector. Focus the active project or restore the editor caret. On first open, focus the selected file tab. Files focuses its filter. Escape closes the innermost overlay and restores its trigger. An open modal takes precedence over pane shortcuts.

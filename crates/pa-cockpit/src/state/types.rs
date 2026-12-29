@@ -100,6 +100,7 @@ pub enum InspectedTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingInspectorNav {
+    Exit,
     Revert,
     InspectTarget(InspectedTarget),
     OpenProjectItem {
@@ -127,6 +128,8 @@ pub struct InspectedFileState {
     pub editable: bool,
     pub read_only_reason: Option<String>,
     pub content: text_editor::Content,
+    pub markdown: Option<Vec<iced::widget::markdown::Item>>,
+    pub save_error: Option<String>,
     pub original_hash: String,
     pub dirty: bool,
     pub external_conflict: bool,
@@ -249,6 +252,7 @@ pub enum Message {
     DraftNameChanged(String),
     // Navigation & Sidebar
     Noop,
+    RequestExit,
     WindowResized(f32, f32),
     DismissStatus,
     OpenPluginsCatalog,
