@@ -55,7 +55,10 @@ pa catalog --verify
 
 The JSON catalog reports capabilities, prerequisites, and installation steps for every source. `--verify` appends validator results. Live installation and authentication checks are performed in the target client.
 
-Starting with [v0.7.0](docs/releases/v0.7.0.md), run `pa plugins list --target codex` on Linux to inspect native registrations. See [native plugin inventory](docs/plugin-inventory.md) for Antigravity, Claude Code and scope checks. Review [global installation previews](docs/plugin-inventory.md#preview-a-global-installation) in the CLI or Cockpit. Use [Plugins → Manage](docs/cockpit-guide.md#choose-a-plugin-scope) in Cockpit or [confirm a CLI plan](docs/plugin-inventory.md#apply-a-reviewed-plan) to install or adopt a user registration. See [plugin lifecycle and rollback](docs/plugin-inventory.md#manage-a-user-plugin) for supported operations.
+On Linux, run `pa plugins capabilities` to check what each host supports.
+
+- **OpenCode** — Run `pa plugins list --target opencode --json` in the directory you want to inspect. In Cockpit, choose **Plugins → Manage → Global Platform → OpenCode → List installed**. This [read-only inventory](docs/plugin-inventory.md#inspect-opencode-configuration) shows package declarations. Verify loading and make changes in OpenCode.
+- **Codex, Claude Code and Antigravity** — Inspect registrations with `pa plugins list --target codex` (substitute your host). Review a [global installation preview](docs/plugin-inventory.md#preview-a-global-installation) in [Cockpit](docs/cockpit-guide.md#choose-a-plugin-scope) or [confirm a CLI plan](docs/plugin-inventory.md#apply-a-reviewed-plan). Check [supported actions and rollback](docs/plugin-inventory.md#manage-a-user-plugin) before making changes.
 
 When creating a new plugin, set its display title to `PA - App Name - Plugin Name`. Pass `--app-name` for the app or product family and `--display-name` for the plugin label (for example, `PA - Example App - Example Plugin`). If omitted, the builder defaults to `Plugin Agent` and a title derived from the slug ID. Existing package IDs and MCP namespaces stay tied to `name`.
 
@@ -144,14 +147,15 @@ cargo run -p pa-cli -- mcp-gateway --root plugins
 
 ## Design System & GitHub Hub
 
-- **Single-File Design System:** [docs/design/plugin-agent.figcraft](docs/design/plugin-agent.figcraft) (monochrome tokens, brand/app icons, UI kit, MVP screens, and safety modals).
+- **Single-File Design System:** [docs/design/plugin-agent.figcraft](docs/design/plugin-agent.figcraft) (v3 Light and Dark tokens, icons, controls, responsive screens and dialogs).
 - **Documentation Index:** [docs/README.md](docs/README.md) (active guides vs historical planning notes).
 - **Roadmap & Architecture Decisions:**
+  - [Architecture decision records](docs/decisions/README.md)
   - [Project #1 — Plugin Agent Development](https://github.com/users/TerraSurya/projects/1)
   - [Discussion #36 — Rust Cockpit, ECC Adapter, Multi-Folder Injector & Token Optimization](https://github.com/TerraSurya/plugin-agent/discussions/36)
   - [Discussion #37 — Third-Party Component Package Manager & Sync Engine](https://github.com/TerraSurya/plugin-agent/discussions/37)
   - [Discussion #47 — `pa-cockpit` v0.1.0 UI/UX Design & FigCraft Artifact](https://github.com/TerraSurya/plugin-agent/discussions/47)
-  - [Discussion #58 — Remote Workspace Support in Create Project](https://github.com/TerraSurya/plugin-agent/discussions/58)
+  - [Discussion #58 — Remote workspace proposal and removal of the placeholder tab](https://github.com/TerraSurya/plugin-agent/discussions/58)
   - [Discussion #71 — Handling Pre-Existing Project Components Across Primary & Member Folders](https://github.com/TerraSurya/plugin-agent/discussions/71)
   - [Discussion #91 — Unified Agent Plugin Architecture](https://github.com/TerraSurya/plugin-agent/discussions/91)
   - [Discussion #103 — Monorepo Plugin Split & CI/CD Blueprint](https://github.com/TerraSurya/plugin-agent/discussions/103)

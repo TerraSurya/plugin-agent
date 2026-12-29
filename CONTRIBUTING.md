@@ -155,6 +155,10 @@ gh api graphql -f query='mutation { setIssueFieldValue(input: { issueId: "<ISSUE
 ```
 Keep `Priority` and `Effort` exclusively in Issue Fields — do not duplicate them as `priority:*` labels or Project-only custom fields.
 
+### Architecture decision records
+
+Use the [decision index](docs/decisions/README.md) and [template](docs/decisions/template.md) for durable changes such as ownership or compatibility guarantees. Keep alternatives and explicit approval in the Discussion. Link implementation and release evidence per consumer. See [ADR-0001](docs/decisions/0001-decision-ownership.md) for the pilot and an example spanning two releases. Routine fixes can stay in issues and PRs.
+
 ### Discussions & Label Policy
 
 - **Choose the matching Discussion category** (do not put every thread in `Ideas`):
@@ -167,7 +171,7 @@ Keep `Priority` and `Effort` exclusively in Issue Fields — do not duplicate th
 - **Discussion lifecycle & closure policy:**
   - **Keep open** while brainstorming is active, `needs-decision` / `needs-design` questions remain unanswered, or later phases of a multi-phase RFC are still undecided.
   - **Close using GitHub's native close reasons** once settled (owner approval required; post a brief summary comment linking the relevant PRs/Issues and remove stale `needs-decision` / `needs-design` labels first):
-    - **`RESOLVED`** — Decisions are locked (ADR recorded) and either shipped in merged PRs or fully promoted into tracked Issues.
+    - **`RESOLVED`** — Decisions are final and recorded (with an ADR where applicable) and either shipped in merged PRs or fully promoted into tracked Issues.
     - **`OUTDATED`** — Superseded by a newer RFC/architecture direction or no longer applicable.
     - **`DUPLICATE`** — Already covered by another Discussion (link the canonical thread).
   - **`Q&A` threads:** Use GitHub's **Mark as answer** on the accepted reply before closing (or to signal resolution).
