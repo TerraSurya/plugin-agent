@@ -110,7 +110,8 @@ Every active Milestone acts as the central organizing hub across Discussions, Is
 - Reconcile tracked issues and non-issue deliverables separately. Check technical items only with evidence at the applicable revision. Keep human attestations and owner decisions separate.
 - When releases overlap, record the owner's choice of sequential tags or one cumulative release in the affected Charters. List the included milestones in release notes. Keep unresolved checks and closure decisions visible.
 - Track progress across Issue `Status`, `Order`, `blockedBy`, linked PRs, and Charter checkboxes.
-- Never treat `open_issues == 0` alone as completion. Before tagging or closing a Milestone, run the **5-Point Milestone Completion Audit**: (1) Scope vs. Charter checklist, (2) Linked open Discussions, (3) Non-issue deliverables (`docs/`, `Cargo.toml` workspace version sync, release preview on `main`), (4) Pending Human Verification items, and (5) Explicit owner sign-off.
+- Start with **Milestone Goal & Intent**. Describe the user outcome, how to verify it and what stays outside scope. Relate each PR to that goal in its Cross-Surface Parity Check.
+- When no work is ready, report blockers using the [6-Point Milestone Intent, Gap & Release Audit](.agents/skills/plugin-agent-workflow/SKILL.md#6-point-milestone-intent-gap--release-audit). After the last implementation merge, compare actual behavior with the goal across core, adapters, CLI, Cockpit, FigCraft and documentation. Post the report and gap table on the Charter. Obtain owner triage, track approved deferrals and verify required fixes on `main` before proposing release preparation or another milestone. Recheck release evidence before tagging or closure.
 
 ### SemVer (`x.y.z`) & Version Sync Policy
 

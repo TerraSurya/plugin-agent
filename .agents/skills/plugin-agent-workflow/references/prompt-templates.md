@@ -8,14 +8,14 @@ Copy-paste starter prompts mapped to the strict 5-mode router in [../SKILL.md](.
 
 - **Short:** `Continue the next open item in Milestone <milestone>.`
 - **Parameterized:**
-  > Use `plugin-agent-workflow` Mode D. Sync with `main`, display the `Pending Human Verification` banner, record the release strategy when milestones overlap, skip Charter Issues, and pick the next ready open Issue in `<milestone>` (excluding `deferred`, `needs-decision`, and `needs-verification`). Create a `<type>/<slug>` branch, implement, check root symlinks, shell syntax, full Action pins and relevant CI jobs, reconcile technical Charter deliverables, push, and open a PR with required metadata (`Closes #<N>` only if merge completes the Issue, otherwise `Refs #<N>`, matching `--milestone`, no version number in feature title). Stop before merging (`--merge`).
+  > Use `plugin-agent-workflow` Mode D. Read the Charter goal, success criteria, exclusions and decisions before selecting work. Sync with `main`, display the `Pending Human Verification` banner, record the release strategy when milestones overlap, skip Charter Issues, and pick the next ready open Issue in `<milestone>` (excluding `deferred`, `needs-decision`, and `needs-verification`). Explain how the issue advances the goal. If none is ready, run the 6-Point Milestone Intent, Gap & Release Audit. Report blockers and post the report and gap table on the Charter once implementation is merged. Otherwise create a `<type>/<slug>` branch, implement, check root symlinks, shell syntax, full Action pins and relevant CI jobs, reconcile technical Charter deliverables, complete the Cross-Surface Parity Check, push, and open a PR with required metadata (`Closes #<N>` only if merge completes the Issue, otherwise `Refs #<N>`, matching `--milestone`, no version number in feature title). Watch CI and stop before merging (`--merge`).
 - **GitHub side effects:** Reads planning state, updates technical evidence, pushes a branch and opens a PR linked to `#<N>` (no duplicate PR card). Does **not** merge, tag, or release.
 
 ## 2. Work on a Specific Issue `#<N>` (Mode D)
 
 - **Short:** `Work on #<N>.`
 - **Parameterized:**
-  > Use `plugin-agent-workflow` Mode D for Issue `#<N>`. Check its acceptance criteria, labels, linked Charter/Discussion, and milestone, create a branch off `main`, implement and verify against `.github/workflows/ci.yml` including the workspace guard, release tests and `pa validate-contract --all`, update only proven technical checklist items, push, open a PR (`Closes #<N>` only if merge completes the Issue, otherwise `Refs #<N>`), update Project #1 `Status` to `In Progress`, and wait for approval before merging (`--merge`).
+  > Use `plugin-agent-workflow` Mode D for Issue `#<N>`. Start with Milestone Intent Orientation. Map its acceptance criteria to the Charter goal and linked decisions, then check readiness and dependencies. Move the issue to `In Progress` on Project #1. Create a branch off `main`, implement and verify against `.github/workflows/ci.yml` including the workspace guard, release tests and `pa validate-contract --all`, record the Cross-Surface Parity Check and only proven technical checklist items, push, open a PR (`Closes #<N>` only if merge completes the Issue, otherwise `Refs #<N>`), and wait for green CI and explicit approval before merging (`--merge`).
 - **GitHub side effects:** Reads the issue, updates technical evidence, pushes a branch, opens a PR and updates Project #1 `Status` to `In Progress`. Does **not** merge.
 
 ## 3. Local-Only Work (Mode D — Local Only)
@@ -32,12 +32,18 @@ Copy-paste starter prompts mapped to the strict 5-mode router in [../SKILL.md](.
   > Use `plugin-agent-workflow` Mode A (read-only). Report a top-level `Pending Human Verification (N items)` banner across all Milestones, separate owner decisions, current local branch/`git status -sb`, open PRs with CI status, open Milestones and Charter Issue progress, Project #1 `Status` summary, and open Discussions (distinguishing active `needs-decision` threads from settled RFCs ready to close as `RESOLVED`). Make zero edits and zero GitHub writes.
 - **GitHub side effects:** **None.**
 
-## 5. Run 5-Point Milestone Completion Audit (Mode A)
+## 5. Run the 6-Point Milestone Intent, Gap & Release Audit (Mode A)
 
 - **Short:** `Audit Milestone <vX.Y.Z>.`
 - **Parameterized:**
-  > Use `plugin-agent-workflow` Mode A to run the 5-Point Milestone Completion Audit for `<vX.Y.Z>`: (1) Scope vs. Charter checklist, (2) Linked open Discussions, (3) Non-issue deliverables (English docs, artifact scope, 40-character Action pins, Cargo manifest and lockfile sync, current main SHA matched to preview and artifacts, cumulative or sequential release decision), (4) Pending Human Verification items, and (5) Recommendation (`Ready to Release` | `Gaps Found` | `Pending Human Verification`). Make zero edits and do not close the Milestone or tag.
+  > Use `plugin-agent-workflow` Mode A for the 6-Point Milestone Intent, Gap & Release Audit of `<vX.Y.Z>` at current main. Report (1) goal and scope, (2) linked decisions, (3) a user journey and boundary case across core, adapters, CLI, Cockpit, FigCraft and docs, (4) non-issue deliverables and release checks, (5) technical and human evidence, and (6) stage, verdict and required owner sign-off. Include the verification banner and a gap table with reproduction, impact, proposed In-Milestone Must-Fix or Suggested Deferral, and pending decisions. Return it in chat only. Make no edits or GitHub writes and do not run `git fetch`.
 - **GitHub side effects:** **None.**
+
+### After an authorized merge (Mode D)
+
+> Verify the merged revision and main CI for `#<PR>`. When no work is ready, report any open blockers. After the last implementation merge, run the 6-Point Milestone Intent, Gap & Release Audit and post the report and gap table to Charter `#<C>`. Ask the owner to triage findings. Verify fixes on main and refresh the report before proposing Release-Prep or another milestone. Stop before preparing a release.
+
+- **GitHub side effects:** Updates the authorized Charter with evidence. Does not approve deferrals or start a release.
 
 ## 6. Verification and Sign-Off (Mode D / E)
 
@@ -55,7 +61,7 @@ Copy-paste starter prompts mapped to the strict 5-mode router in [../SKILL.md](.
 - **Discussion:**
   > Use `plugin-agent-workflow` Mode B. Create a GitHub Discussion in category `<Ideas|General|Q&A|Polls|Show and tell>` titled `"<title>"`, attach existing repo labels `[<label1>, <label2>]`, and link it inside the target Milestone Charter Issue `#<C>`.
 - **New Milestone + Charter:**
-  > Use `plugin-agent-workflow` Mode B. Open Milestone `vX.Y.Z - <Title>` and immediately create Charter Issue `[Milestone] vX.Y.Z Charter & Release Gate` (`Task`, `Order: 5`, `Module: Tooling`, label `documentation`, `Priority: High`, `Effort: S`) linking all scoped Discussions, Issues, non-issue deliverables, and separate technical, human and owner checks. Add blocker labels only when applicable.
+  > Use `plugin-agent-workflow` Mode B. Open Milestone `vX.Y.Z - <Title>` and immediately create Charter Issue `[Milestone] vX.Y.Z Charter & Release Gate` (`Task`, `Order: 5`, `Module: Tooling`, label `documentation`, `Priority: High`, `Effort: S`) with Milestone Goal & Intent, success criteria, exclusions and gap triage before release preparation. Link all scoped Discussions, Issues, non-issue deliverables, and separate technical, human and owner checks. Add blocker labels only when applicable.
 - **GitHub side effects:** GitHub metadata writes only. Zero local code edits.
 
 ## 8. Convert Issue ↔ Discussion (Mode C)
@@ -77,5 +83,5 @@ Copy-paste starter prompts mapped to the strict 5-mode router in [../SKILL.md](.
 
 - **Short** — Prepare release `vX.Y.Z` for Charter `#<C>`.
 - **Parameterized**
-  > Check the owner-approved release scope, sequential or cumulative decision and readiness audit. Create `chore/release-vX.Y.Z` from current main. Sync `Cargo.toml` and `Cargo.lock` with `cargo update --workspace`, review the diff, run `cargo test --workspace --locked` and update English release notes. Open a PR with `Refs #<C>`. Wait for green builders, rust and packaging checks and explicit merge approval. After the approved merge, verify the automatic preview against the merged SHA, current main, `COMMIT_SHA` and checksums. Record the run and any remaining human checks. Stop before tagging.
+  > Check the 6-Point Milestone Intent, Gap & Release Audit on current main for each included Charter. Require the posted gap table, owner triage, verified fixes and owner-approved sequential or cumulative release scope. Stop on unresolved gates. Create `chore/release-vX.Y.Z` from current main. Sync `Cargo.toml` and `Cargo.lock` with `cargo update --workspace`, review the diff, run `cargo test --workspace --locked` and update English release notes. Open a PR with `Refs #<C>`. Wait for green builders, rust and packaging checks and explicit merge approval. After the approved merge, verify the automatic preview against the merged SHA, current main, `COMMIT_SHA` and checksums. Record the run and any remaining human checks. Stop before tagging.
 - **GitHub side effects** — Branch push, PR and evidence updates. The release-prep merge triggers one preview. Other dispatches, retries, ruleset changes, tags, publication and closure require separate approval.

@@ -37,19 +37,40 @@ Never pick an arbitrary `Todo` issue and never assume a Milestone is finished ju
 
 1. **Fetch full state (Mode A):** Read open Milestones, Charter Issues (`[Milestone] v* Charter`), open Issues (with `blockedBy`, `issueFieldValues`, `labels`, `milestone`), open Discussions, and Project #1 `Status` + `Order`.
 2. **Global Human Verification Banner (mandatory):** List open Issues with outstanding human checks across all Milestones under **`Pending Human Verification (N items)`**. Compare labels with checklists, flag discrepancies and list **Needs Owner Decision** separately. Count each Issue once per applicable list.
-3. **Active Milestone gate:** When multiple releases are open, record the owner's sequential vs. cumulative choice in the affected Charters. For a cumulative release, list included scopes and the target tag, keep every approval and unresolved check separate, and skip historical tags. Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by explicitly owner-deferred checks or release decisions (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
-4. **Readiness gate:** Keep only non-Charter issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred`, `needs-decision`, or `needs-verification` labels.
-5. **Sequence & tie-breakers:** Sort remaining candidates by:
+3. **Active Milestone gate:** When multiple releases are open, check the owner's sequential vs. cumulative choice. Record it in the affected Charters only in an authorized write mode. For a cumulative release, list included scopes and the target tag, keep every approval and unresolved check separate, and skip historical tags. Restrict active execution to the **lowest semver `OPEN` Milestone** that is not solely held open by explicitly owner-deferred checks or release decisions (never skip ahead silently). Exclude Milestone Charter Issues (`[Milestone] ... Charter`) from regular coding execution.
+4. **Milestone Intent Orientation:** Before choosing or resuming any issue, read the active Charter’s **Milestone Goal & Intent**, linked decisions and accepted scope. For older Charters use the scope summary and approved decisions. State the user outcome, observable success criteria, exclusions and affected surfaces. Explain which outcome the candidate advances. Record ambiguity as an owner decision if it changes scope. Do not infer approval from issue order.
+5. **Readiness gate:** Keep only non-Charter issues whose Project #1 `Status` is `In Progress` (resume first) or `Todo`, with **zero `OPEN` issues in `blockedBy`**, and **without** `deferred`, `needs-decision`, or `needs-verification` labels.
+6. **Sequence & tie-breakers:** Sort remaining candidates by:
    1. Project #1 `Order` ascending (nulls last; Charter = `5`, work items in steps of `10`: `10, 20, 30, ...`)
    2. Account Issue Field `Priority` (`Critical` > `High` > `Medium` > `Low`)
    3. Account Issue Field `Effort` (`XS` < `S` < `M` < `L` < `XL`)
    4. Issue number ascending
-6. **5-Point Milestone Completion Audit *(mandatory when zero ready non-Charter Issues remain)*:** Do **not** auto-advance or close the Milestone. Run and report:
-   1. **Scope vs. Charter checklist:** Confirm every agreed deliverable in the Milestone Charter has a merged PR, a resolved Discussion, or an explicit deferral decision.
-   2. **Linked Discussions check:** Confirm no open Discussion linked to the Milestone carries unresolved `needs-decision` / `needs-design` blockers.
-   3. **Non-issue deliverables check:** Reconcile Charter checkboxes with merged evidence. Review active docs and release notes for English-only content, verify artifact scope against `docs/releases.md` and check external Actions for verified 40-character SHA pins. Confirm `Cargo.toml` workspace version and all `Cargo.lock` workspace entries match the intended tag. Require successful `Plugin checks` and `Plugin release` preview on `main` with `headSha` equal to current `origin/main`, matching `COMMIT_SHA` and verified `SHA256SUMS`. During the readiness audit, list release-prep-only steps as pending. Recheck them before tagging.
-   4. **Pending Human Verification check:** Check evidence against the intended revision and list any outstanding human checks or explicit owner carry-over/waiver. Report missing or failed technical checks as gaps.
-   5. **Owner Sign-Off:** Emit a structured **Milestone Audit Report** (`Ready to Release` | `Gaps Found` | `Pending Human Verification`) and stop for explicit owner confirmation.
+7. **Audit trigger:** Run the audit below when no eligible work remains, after the last implementation PR merges, and before proposing Release-Prep or moving to another milestone. A blocked queue calls for an interim report. It does not prove completion. Repeat the audit on the merged revision after fixes.
+
+### 6-Point Milestone Intent, Gap & Release Audit
+
+Identify the Charter, milestone, audit stage and exact `main` SHA. For cumulative releases, cover each included Charter separately. Inspect the merged tree for that SHA. Report missing access or stale evidence as a gap. A branch preview cannot establish completion on `main`.
+
+1. **Goal and scope.** Restate the intended user outcome and boundaries. Map each success criterion to a merged PR, an approved decision or an explicit owner deferral. Identify any outcome without implementation evidence, even if every tracked issue is closed.
+2. **Linked Discussions.** Read the decisions and remaining questions. Trace each in-scope commitment to its issue or Charter deliverable. Flag unresolved `needs-decision` and `needs-design` blockers and distinguish later milestones.
+3. **Post-Implementation Goal-Alignment & Cross-Surface Gap Audit.** Follow the procedure below for each outcome. Compare what a user can actually do with the promised behavior. Include regressions, missing workflows and contradictions that have no issue yet.
+4. **Non-issue deliverables and release checks.** Reconcile English active docs and release notes, approved carry-overs, artifact scope against `docs/releases.md`, verified 40-character Action pins, and green `Plugin checks` on the audited SHA. Record the owner’s sequential or cumulative scope. During readiness review, list release-only tasks as pending. Before tagging, verify the target version in `Cargo.toml` and every workspace entry in `Cargo.lock`, successful `Plugin release` preview on current `main`, matching `headSha`, `origin/main` and `COMMIT_SHA`, artifact contents and `SHA256SUMS`.
+5. **Verification.** Match technical evidence and human acceptance to the affected revision. List remaining checks, who can complete them, and explicit owner waivers or carry-overs separately. Include the global verification banner and separate owner decisions.
+6. **Owner sign-off.** Report all six results and the next permitted action. Use **Gaps Found** for missing evidence, unresolved scope or required fixes, **Pending Human Verification** for outstanding human checks alone, **Ready for Release-Prep** when the implementation and triage checks pass, or **Ready to Release** after the release checks pass. Report pending owner decisions separately. A verdict grants no permission to merge, tag, publish, close or advance.
+
+#### Cross-surface evidence and gap triage
+
+Trace a representative user journey and a failure or boundary case through `pa-core` rules and state, `pa-adapters` host capabilities, `pa-cli` commands and output, `pa-cockpit` controls and feedback, `docs/design/` FigCraft frames and tokens, and `docs/` instructions. For each surface cite a file, command, test or observed interaction at the audited SHA. Explain any inapplicable surface. Check intentional capability differences against the agreed scope. For example, a read-only host should expose inventory consistently without offering unsupported writes.
+
+Record the expected result, reproduction steps, observed result and evidence. Follow the verification rules below for real UI checks. Include the following table even when the issue list is empty. If no gaps are found, state which cases passed and identify any untested behavior separately.
+
+| Outcome and affected surfaces | Expected vs observed, impact | Reproduction and evidence | Proposed triage | Owner decision and tracking link |
+| --- | --- | --- | --- | --- |
+| <goal> | <difference> | <SHA, steps, result> | In-Milestone Must-Fix or Suggested Deferral | <pending or decision, issue or Charter item> |
+
+- Propose **In-Milestone Must-Fix** for a broken commitment or regression. Propose **Suggested Deferral** for work outside the agreed outcome and explain the impact of waiting. Only the owner decides disposition. Preserve pending items until explicitly resolved.
+- **Mode A** returns the report and table in chat only. No edits, GitHub writes, `git fetch` or workflow dispatches. A dry run cannot satisfy the Charter posting requirement.
+- **Authorized Mode D** posts the final report and table on the Charter after the last implementation merge, before proposing Release-Prep or advancement. Link each finding to an existing or authorized new issue or Charter item. Record the owner’s triage and follow-up for each deferral. Recheck fixes on merged `main` and refresh the report if the audited revision or scope changes. Do not start Release-Prep or advance while any must-fix, untriaged finding or required approval remains open.
 
 ### Evidence and sign-off
 
@@ -111,7 +132,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 **Open a new Milestone (always create a Milestone Charter Issue):**
 1. Create the Milestone (`vX.Y.Z - <Short Title>`).
 2. Immediately create one `Task` Charter Issue titled `[Milestone] vX.Y.Z Charter & Release Gate` (using `.github/ISSUE_TEMPLATE/milestone-charter.yml` structure) with all 6 mandatory metadata items (`Order: 5`, `Module: Tooling`, label `documentation`, `Target Release: vX.Y.Z`).
-3. Record all linked Discussions, scoped Issues, non-issue deliverables, version sync steps, and separate technical, human and owner checks. Apply blocker labels only for current blockers.
+3. Record the Milestone Goal & Intent, observable outcomes, exclusions, linked Discussions, scoped Issues, non-issue deliverables, version sync steps, and separate technical, human and owner checks. Apply blocker labels only for current blockers.
 
 **Create a Discussion (RFCs, ideas, Q&A, polls, announcements, showcase):**
 1. Pick the category matching the topic using the Section 3 Discussion Categories table (never default blindly to `Ideas`).
@@ -148,7 +169,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
 ### Mode D — Execute / Continue Work
 *Local code/doc changes on a dedicated branch + CI-aligned verification + PR. Stop before merge.*
 
-1. Check `git status -sb`. Confirm branch is off up-to-date `main` (never commit/push directly to `main`):
+1. Apply Milestone Intent Orientation even for a specific issue. Check `git status -sb`. Confirm branch is off up-to-date `main` (never commit/push directly to `main`):
    ```bash
    git checkout main && git pull --ff-only origin main
    git checkout -b <feat|fix|chore|docs|refactor|design>/<short-slug>
@@ -158,11 +179,14 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
    - **Workspace and release guards:** Verify `CLAUDE.md` and `GEMINI.md` point to `AGENTS.md` and run `bash -n` on each shell script via the shared CI helper. Check full Action pins and workspace crate coverage offline.
      ```bash
      bash tools/check-workspace.sh
+     python3 tools/check-design.py
      python3 -m unittest discover -s tests -p test_release.py -v
      ```
    - **Rust (`crates/`):**
      ```bash
      cargo fmt --all -- --check
+     cargo fetch --locked --target x86_64-unknown-linux-gnu
+     python3 tools/linux-notices.py "$(mktemp -d)"
      cargo clippy --workspace --all-targets --locked -- -D warnings
      cargo test --workspace --locked
      ```
@@ -182,7 +206,7 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      - [Zotero Cite](https://github.com/TerraSurya/zotero-cite#check-and-install) — In its checkout, run `python3 -m unittest discover -s tests -v` and strictly validate the exported plugin.
      - [Orchestra Platform](https://github.com/TerraSurya/orchestra-platform#quick-start) — In its checkout, run `uv run --locked ruff check .` and `uv run --locked python -m pytest -q -m 'not live_cli'`. Render before validating. Use isolated data for both projects.
 4. Commit with conventional prefix (`feat(...)`, `fix(...)`, `chore:`, `docs:`, `refactor:`) and push (`git push -u origin <branch>`).
-5. Open a Pull Request targeting `main` using the PR template and required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
+5. Complete the PR template’s Cross-Surface Parity Check with the intended outcome, evidence and justified exclusions. Open a Pull Request targeting `main` with the required metadata (use `Refs` for pending gates, avoid duplicate PR cards in Project #1):
    ```bash
    gh pr create --repo TerraSurya/plugin-agent --base main \
      --milestone "<open-milestone-title>" \
@@ -191,10 +215,10 @@ gh api graphql -f query='{ user(login:"TerraSurya") { projectV2(number:1) { item
      --template PULL_REQUEST_TEMPLATE.md
    ```
 6. Watch CI: `gh pr checks <PR> --repo TerraSurya/plugin-agent --watch`.
-7. **Stop and ask the owner** before running `gh pr merge --merge` (canonical merge-commit strategy; branch deletion optional) or tagging/releasing.
+7. **Stop and ask the owner** before running `gh pr merge --merge` or tagging/releasing. After an authorized merge, verify current `main` and its CI. If this completes implementation or leaves no eligible work, run the 6-Point Milestone Intent, Gap & Release Audit above.
 
 **Release-Prep PR flow**
-1. After the readiness audit and owner approval, branch `chore/release-vX.Y.Z` from current `main`. Update `[workspace.package] version` to `X.Y.Z`, run `cargo update --workspace`, review `Cargo.lock` and run `cargo test --workspace --locked`. Include release notes covering each included milestone and approved carry-overs.
+1. Check each included Charter for the 6-Point Milestone Intent, Gap & Release Audit on current `main`, posted gap table, explicit owner triage and verified fixes. After owner approval of readiness and scope, branch `chore/release-vX.Y.Z` from current `main`. Update `[workspace.package] version` to `X.Y.Z`, run `cargo update --workspace`, review `Cargo.lock` and run `cargo test --workspace --locked`. Include release notes covering each included milestone and approved carry-overs.
 2. Commit `chore(release): prepare vX.Y.Z`. Open a PR with `Refs` for each Charter, wait for `builders`, `rust` and all triggered packaging jobs and stop for merge approval.
 3. After an approved same-repository release-prep merge, `release-preview.yml` automatically requests one `workflow_dispatch` on `main`. Do not double-dispatch. Other dispatches, retries and changes to live rulesets require explicit owner approval.
 4. Follow [the release guide](../../../docs/releases.md) to match the merge SHA, current `origin/main`, CI and preview `headSha` and downloaded `COMMIT_SHA`. Verify checksums and the intended assets. Stop on drift, missing evidence or failure. Record the run link, repeat the audit and wait for separate approval before tagging, publication or closure.
