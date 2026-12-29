@@ -21,6 +21,18 @@ body:
     validations:
       required: true
   - type: textarea
+    id: milestone_intent
+    attributes:
+      label: Milestone Goal & Intent
+      description: Describe the user outcome, how to observe success, the affected surfaces and what stays out of scope.
+      placeholder: |
+        - User and task
+        - Expected behavior and a failure or boundary case
+        - Surfaces and accepted differences
+        - Exclusions and linked decisions
+    validations:
+      required: true
+  - type: textarea
     id: discussions
     attributes:
       label: Linked Discussions
@@ -47,6 +59,9 @@ body:
       label: Release & Version Sync Checklist
       description: Confirm scope before preparation. Verify the merged revision before tagging.
       value: |
+        - [ ] [Agent Verified] After the last implementation merge, post the 6-Point Milestone Intent, Gap & Release Audit here. Include the Post-Implementation Goal-Alignment & Cross-Surface Gap Audit table for the merged main SHA, even if no gaps were found.
+        - [ ] [Owner Decision] Complete Gap Triage before Release-Prep. Classify each finding as `In-Milestone Must-Fix` or `Suggested Deferral` and record the decision and tracking link for each proposed deferral.
+        - [ ] [Agent Verified] Recheck required fixes on merged main and refresh the report before proposing Release-Prep or advancement.
         - [ ] [Owner Decision] Confirm sequential or cumulative releases, versions covered and artifact scope per milestone.
         - [ ] Reconcile technical deliverables and check English-only active docs and release notes, including authorized carry-overs under **Pending Human Verification**.
         - [ ] Confirm external Actions use verified 40-character commit SHAs.
@@ -64,6 +79,6 @@ body:
       value: |
         - [ ] <technical check, expected result and evidence>
         - [ ] [Human Verification] <remaining human check and reason, if applicable>
-        - [ ] [Owner Decision] Confirm 5-Point Milestone Audit and approve closing Milestone
+        - [ ] [Owner Decision] Confirm the 6-Point Milestone Intent, Gap & Release Audit and approve closing the Milestone.
     validations:
       required: true

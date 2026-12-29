@@ -22,6 +22,16 @@
 - [ ] Linked the Issue or Charter using the appropriate `Closes` or `Refs` keyword.
 - [ ] Needs Human Verification after merge. If checked, use `Refs`, list remaining steps and keep the Issue open with `needs-verification` and `Needs Verification`.
 
+## Cross-Surface Parity Check
+
+<!-- Link the Charter goal. For each affected surface give the expected and observed behavior, including a boundary case. Group unaffected surfaces with a reason. Link gaps and pending decisions. -->
+
+- Milestone outcome and issue
+- Core and adapters (`pa-core`, `pa-adapters`)
+- CLI and Cockpit UI (`pa-cli`, `pa-cockpit`)
+- FigCraft / Design System and docs (`docs/design/`, `docs/`)
+- Differences, evidence and follow-up
+
 ## Verification Checklist
 
 <!-- Include Agent Verified evidence and any outstanding human checks or owner decisions. -->
@@ -37,6 +47,7 @@
 ## Release-Prep PR Only (`chore/release-vX.Y.Z`)
 
 <!-- Remove this section for ordinary PRs. Record post-merge results in the Charter. -->
+- [ ] Each included Charter links the 6-Point Milestone Intent, Gap & Release Audit on current main, the gap table, owner triage and verification of required fixes.
 - [ ] Owner confirmed sequential or cumulative scope, included milestones and expected artifacts.
 - [ ] Updated `Cargo.toml` and `Cargo.lock` via `cargo update --workspace` and ran `cargo test --workspace --locked`.
 - [ ] Reviewed English docs and release notes, including explicitly authorized carry-overs.

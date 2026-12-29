@@ -21,7 +21,8 @@ Before creating, importing or moving a plugin, follow [plugin placement](docs/pl
 ## When to Load the Workflow Skill
 Load [.agents/skills/plugin-agent-workflow/SKILL.md](./.agents/skills/plugin-agent-workflow/SKILL.md) before:
 - Checking repository, Milestone, Discussion, CI, or Project #1 status (read-only).
-- Choosing the next issue to work on (Milestone Charter routing + 5-Point Milestone Completion Audit + `Pending Human Verification` banner).
+- Choosing or resuming an issue. Read the Charter goal, outcomes, scope and decisions first. Explain how the issue advances that goal and include the `Pending Human Verification` banner.
+- Running the 6-Point Milestone Intent, Gap & Release Audit when no eligible work remains, after the last implementation merge, or before proposing Release-Prep or another milestone.
 - Creating or triaging Issues, Milestone Charters, or Discussions (mandatory native Types, `Priority`/`Effort` Issue Fields, `Order`, `blockedBy`, existing labels only).
 - Converting an Issue ↔ Discussion.
 - Branching, implementing, verifying, pushing, or opening a Pull Request.
@@ -35,6 +36,7 @@ Split each acceptance criterion by what can be observed and who can approve it. 
 - **Needs Owner Decision** — Track unresolved scope, release and approval choices separately with `needs-decision`. Passing tests never grants approval.
 
 ## Release checks
+- Trace the milestone goal across `pa-core`, `pa-adapters`, `pa-cli`, `pa-cockpit`, `docs/design/` and `docs/` on merged `main`. Mode A reports in chat only. In authorized Mode D, post the six-point report and gap table to the Charter before Release-Prep or advancement. Record owner triage of each finding as `In-Milestone Must-Fix` or `Suggested Deferral`. Recheck fixes on merged `main`. A suggested deferral requires explicit owner approval.
 - Reconcile technical Charter deliverables with the merged revision and evidence. Only the owner can confirm human attestations, release decisions and closure.
 - For multiple open milestones, record the owner's sequential or cumulative release choice. Sync `Cargo.toml` and `Cargo.lock` once per release. Verify the successful `Plugin release` preview, `COMMIT_SHA` and current `origin/main` all identify the same commit before tagging.
 - Pin external Actions to verified 40-character commit SHAs. The approved automatic `workflow_dispatch` runs only after merging a same-repository `chore/release-vX.Y.Z` PR into `main`. Other dispatches, retries and ruleset edits require explicit owner approval.
