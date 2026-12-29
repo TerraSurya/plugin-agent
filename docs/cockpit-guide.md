@@ -77,6 +77,8 @@ Documents open in reading mode. Cockpit renders Markdown locally and displays ot
 - **Save** or Ctrl+S saves in place and keeps you editing. **Revert** prompts before discarding edits. Resizing and folding panels never save a draft.
 - When you close the application with a draft, **Cancel** or Escape returns to editing. **Discard Changes** exits without writing the draft. **Save & Exit** exits only after a successful save. This protects normal window closure. It cannot recover edits after a crash or power failure.
 
+Open **Files** and type immediately to filter the list without editing the document. Press Escape or choose **Close** to return focus to **Files**. Press Enter or Space to reopen it.
+
 **Files** lists one folder at a time, skips symlinks and considers up to 1,000 directory entries. The tab strip offers the current document and a shortcut back to the previous project file.
 
 ### Read & Update Authorization Rules

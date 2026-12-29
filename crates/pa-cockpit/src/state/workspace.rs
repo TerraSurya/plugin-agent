@@ -230,7 +230,6 @@ impl Cockpit {
                 | Message::ToggleEditMode
                 | Message::ToggleRightSidebar
                 | Message::CloseInspector
-                | Message::ToggleFiles
                 | Message::DismissTop
         );
         let mode_change = matches!(msg, Message::ToggleEditMode);

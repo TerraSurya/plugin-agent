@@ -2588,6 +2588,50 @@ fn open_note(root: &Path) -> (Cockpit, PathBuf) {
 }
 
 #[test]
+fn files_filter_owns_focus_without_editing_the_document() {
+    for (width, height) in [(640., 460.), (960., 640.), (1280., 800.)] {
+        let tmp = TempDir::new("files-filter");
+        let (mut app, path) = open_note(tmp.path());
+        let _ = app.update(Message::WindowResized(width, height));
+        if !app.editor_visible() {
+            let _ = app.update(Message::ToggleRightSidebar);
+        }
+        let _ = app.update(Message::ToggleEditMode);
+
+        for dirty in [false, true] {
+            if dirty {
+                replace_editor_text(&mut app, "draft");
+            }
+            // A second focus task would override the filter after dispatch.
+            let open = app.update(Message::ToggleFiles);
+            assert!(app.files_visible());
+            assert_eq!(open.units(), 1, "Files focus at {width}px");
+            assert!(app.panes.filter.is_empty());
+            let _ = app.update(Message::FileFilter("readme".into()));
+            assert_eq!(app.panes.filter, "readme");
+            if !dirty {
+                let _ = app.update(Message::SaveShortcut);
+            }
+            let close = app.update(if dirty {
+                Message::ToggleFiles
+            } else {
+                Message::DismissTop
+            });
+            assert!(!app.files_visible());
+            assert_eq!(close.units(), 1, "Files trigger at {width}px");
+            let file = app.inspected_file.as_ref().unwrap();
+            assert!(file.edit_mode);
+            assert_eq!(file.dirty, dirty);
+            assert_eq!(
+                file.content.text(),
+                if dirty { "draft" } else { "# Before" }
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "# Before");
+        }
+    }
+}
+
+#[test]
 fn reading_mode_saves_changes_only_and_rebuilds_markdown() {
     let tmp = TempDir::new("reading-mode");
     let (mut app, path) = open_note(tmp.path());
