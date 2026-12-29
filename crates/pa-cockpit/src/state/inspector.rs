@@ -19,6 +19,16 @@ use super::types::{
     PendingInspectorNav, RightSearchResult, SettingsSection,
 };
 
+pub(super) fn draft_size_error(text: &str) -> Option<String> {
+    let bytes = text.len() as u64;
+    (bytes > MAX_INSPECTED_FILE_BYTES).then(|| {
+        let excess = bytes - MAX_INSPECTED_FILE_BYTES;
+        let unit = if excess == 1 { "byte" } else { "bytes" };
+        let limit = MAX_INSPECTED_FILE_BYTES / 1024;
+        format!("Draft exceeds {limit} KiB. Remove at least {excess} {unit} before saving.")
+    })
+}
+
 impl Cockpit {
     pub fn guard_dirty_editor(&mut self, next: PendingInspectorNav) -> bool {
         if self.inspected_file.as_ref().is_some_and(|f| f.dirty) {
@@ -390,6 +400,7 @@ impl Cockpit {
             read_only_reason: Some(reason),
             content: text_editor::Content::new(),
             markdown: None,
+            size_error: None,
             save_error: None,
             original_hash: String::new(),
             dirty: false,
@@ -450,6 +461,7 @@ impl Cockpit {
             .map(|_| iced::widget::markdown::parse(&text).collect());
         InspectedFileState {
             markdown,
+            size_error: None,
             save_error: None,
             path,
             display_path,
@@ -499,11 +511,9 @@ impl Cockpit {
             return false;
         }
 
-        if text.len() as u64 > MAX_INSPECTED_FILE_BYTES {
-            self.set_status(
-                "Draft exceeds 512 KiB. Shorten the document before saving.",
-                true,
-            );
+        // Validate the exact text being written, independent of the live editor warning.
+        if let Some(error) = draft_size_error(&text) {
+            self.set_status(error, true);
             return false;
         }
 
