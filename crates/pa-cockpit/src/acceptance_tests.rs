@@ -1584,6 +1584,8 @@ fn issue_126_dirty_editor_guards_sidebar_and_edit_toggle_and_preserves_exec_mode
     app.active_project_idx = 0;
 
     let _ = app.update(Message::InspectFilePath(script_path.clone()));
+    assert!(app.inspected_file.as_ref().unwrap().markdown.is_none());
+    let _ = app.update(Message::ToggleEditMode);
     // Non-edit action must not mark file dirty.
     let _ = app.update(Message::EditorAction(text_editor::Action::Move(
         text_editor::Motion::Right,
@@ -2573,4 +2575,151 @@ fn budget_floor_is_visible_and_active_toasts_resist_dismissal() {
     app.busy_task = Some("Scanning".into());
     let _ = app.update(Message::DismissStatus);
     assert!(!app.status_dismissed);
+}
+
+fn open_note(root: &Path) -> (Cockpit, PathBuf) {
+    let path = root.join("README.md");
+    fs::write(&path, "# Before").unwrap();
+    let mut app = boot_isolated(root);
+    app.projects
+        .push(ProjectEntry::new("Notes", root.to_string_lossy(), false));
+    let _ = app.update(Message::InspectFilePath(path.clone()));
+    (app, path)
+}
+
+#[test]
+fn reading_mode_saves_changes_only_and_rebuilds_markdown() {
+    let tmp = TempDir::new("reading-mode");
+    let (mut app, path) = open_note(tmp.path());
+    assert!(!app.inspected_file.as_ref().unwrap().edit_mode);
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "# Revised\n\n- Check");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Before");
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(!file.edit_mode && !file.dirty);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Revised\n\n- Check");
+    assert_eq!(file.markdown.as_ref().unwrap().len(), 2);
+
+    replace_editor_text(&mut app, "ignored while reading");
+    assert_eq!(
+        app.inspected_file.as_ref().unwrap().content.text(),
+        "# Revised\n\n- Check"
+    );
+    // A clean transition must not attempt a save or touch an external revision.
+    let _ = app.update(Message::ToggleEditMode);
+    fs::write(&path, "external").unwrap();
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(!file.edit_mode && !file.external_conflict);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+}
+
+#[test]
+fn reading_mode_keeps_edits_on_conflict_or_missing_file() {
+    let tmp = TempDir::new("reading-failure");
+    let (mut app, path) = open_note(tmp.path());
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "draft");
+    fs::write(&path, "external").unwrap();
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(file.dirty && file.edit_mode && file.external_conflict);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    fs::remove_file(&path).unwrap();
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(file.dirty && file.editable && file.edit_mode);
+    assert_eq!(file.content.text(), "draft");
+    assert!(!path.exists());
+}
+
+#[test]
+fn exit_protects_folded_draft_and_preserves_pending_choice() {
+    let tmp = TempDir::new("exit-folded");
+    let (mut app, path) = open_note(tmp.path());
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "draft");
+    let _ = app.update(Message::WindowResized(640., 460.));
+    assert!(!app.editor_visible());
+    let _ = app.update(Message::RequestExit);
+    assert_eq!(app.pending_inspector_nav, Some(PendingInspectorNav::Exit));
+    let _ = app.update(Message::RequestExit);
+    let _ = app.update(Message::SaveShortcut);
+    let _ = app.update(Message::ToggleEditMode);
+    assert_eq!(app.pending_inspector_nav, Some(PendingInspectorNav::Exit));
+    let _ = app.update(Message::DismissTop);
+    assert!(app.pending_inspector_nav.is_none() && app.editor_visible());
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+    let _ = app.update(Message::CloseInspector);
+    let _ = app.update(Message::RequestExit);
+    assert_eq!(
+        app.pending_inspector_nav,
+        Some(PendingInspectorNav::CloseInspector)
+    );
+    let _ = app.update(Message::CancelPendingNav);
+    let _ = app.update(Message::RequestExit);
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    assert_eq!(fs::read_to_string(path).unwrap(), "# Before");
+    assert!(app.pending_inspector_nav.is_none());
+}
+
+#[test]
+fn exit_save_fails_closed_then_allows_retry() {
+    let tmp = TempDir::new("exit-save");
+    let (mut app, path) = open_note(tmp.path());
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "draft");
+    fs::write(&path, "someone else").unwrap();
+    let _ = app.update(Message::RequestExit);
+    let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+    assert_eq!(app.pending_inspector_nav, Some(PendingInspectorNav::Exit));
+    assert!(app.panes.save_failure.is_some());
+    assert!(app.inspected_file.as_ref().unwrap().dirty);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "someone else");
+    fs::write(&path, "# Before").unwrap();
+    let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+    assert!(app.pending_inspector_nav.is_none());
+    assert_eq!(fs::read_to_string(path).unwrap(), "draft");
+}
+
+#[test]
+fn reading_mode_rejects_invalid_skill_and_read_only_changes() {
+    let tmp = TempDir::new("read-validate");
+    let (mut app, path) = open_note(tmp.path());
+    let skill = write_skill(tmp.path(), "example", "Original");
+    let before = fs::read(&skill).unwrap();
+    let _ = app.update(Message::InspectFilePath(skill.clone()));
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "missing metadata");
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(file.dirty && file.edit_mode && file.validation_error.is_some());
+    assert_eq!(fs::read(skill).unwrap(), before);
+    let _ = app.update(Message::InspectFilePath(path.clone()));
+    let _ = app.update(Message::ConfirmPendingDiscardAndContinue);
+    let _ = app.update(Message::ToggleAllowSidebarFileEdits);
+    let _ = app.update(Message::ToggleEditMode);
+    replace_editor_text(&mut app, "ignored");
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(!file.editable && !file.edit_mode && !file.dirty);
+    assert_eq!(file.content.text(), "# Before");
+    assert_eq!(fs::read_to_string(path).unwrap(), "# Before");
+}
+
+#[test]
+fn reading_mode_preserves_oversized_draft_until_corrected() {
+    let tmp = TempDir::new("reading-size");
+    let (mut app, path) = open_note(tmp.path());
+    let _ = app.update(Message::ToggleEditMode);
+    let full = "é".repeat(crate::state::MAX_INSPECTED_FILE_BYTES as usize / 2);
+    replace_editor_text(&mut app, &format!("{full}é"));
+    let _ = app.update(Message::ToggleEditMode);
+    let file = app.inspected_file.as_ref().unwrap();
+    assert!(file.edit_mode && file.dirty && file.save_error.is_some());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Before");
+    replace_editor_text(&mut app, &full);
+    let _ = app.update(Message::ToggleEditMode);
+    assert!(!app.inspected_file.as_ref().unwrap().edit_mode);
+    assert_eq!(fs::read_to_string(path).unwrap(), full);
 }

@@ -31,6 +31,7 @@ pub fn main() -> iced::Result {
         .subscription(subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(1280.0, 800.0),
+            exit_on_close_request: false,
             min_size: Some(iced::Size::new(640.0, 460.0)),
             #[cfg(target_os = "linux")]
             platform_specific: iced::window::settings::PlatformSpecific {
@@ -55,6 +56,7 @@ fn app_theme(app: &Cockpit) -> Theme {
 
 fn subscription(_app: &Cockpit) -> Subscription<Message> {
     event::listen_with(|evt, status, _id| match evt {
+        Event::Window(iced::window::Event::CloseRequested) => Some(Message::RequestExit),
         Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size.width, size.height))
         }

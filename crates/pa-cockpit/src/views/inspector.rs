@@ -8,7 +8,7 @@ use iced::{Alignment, Color, Element, Length};
 use pa_adapters::{DiscoveredComponent, adapter_for};
 use pa_core::{ComponentKind, ComponentOwnership, FolderRole, NativeComponentEntry, RiskTier};
 
-use crate::controls::{pill, segmented_switcher, source_tile};
+use crate::controls::{pill, source_tile, with_tooltip};
 use crate::icons;
 use crate::state::{
     Cockpit, ComponentSyncState, InspectedFileState, InspectedTarget, Message, RIGHT_SEARCH_ID,
@@ -318,10 +318,23 @@ pub(super) fn right_sidebar_home(app: &Cockpit) -> Element<'_, Message> {
 }
 
 pub(super) fn dirty_dialog(app: &Cockpit) -> Element<'_, Message> {
+    let exiting = matches!(
+        app.pending_inspector_nav,
+        Some(crate::state::PendingInspectorNav::Exit)
+    );
     let mut prompt = column![
-        text("Unsaved changes").size(18),
-        text("Save this draft before continuing? Discard Changes reloads the disk version.")
-            .size(13),
+        text(if exiting {
+            "Save changes before exiting?"
+        } else {
+            "Unsaved changes"
+        })
+        .size(18),
+        text(if exiting {
+            "Discard Changes exits Cockpit without saving this draft."
+        } else {
+            "Save this draft before continuing? Discard Changes reloads the disk version."
+        })
+        .size(13),
     ]
     .spacing(12);
     if let Some(err) = &app.panes.save_failure {
@@ -348,10 +361,14 @@ pub(super) fn dirty_dialog(app: &Cockpit) -> Element<'_, Message> {
                 .id("discard")
                 .style(theme::danger_button)
                 .on_press(Message::ConfirmPendingDiscardAndContinue),
-            button("Save & Continue")
-                .id("continue")
-                .style(theme::primary_button)
-                .on_press(Message::ConfirmPendingSaveAndContinue)
+            button(if exiting {
+                "Save & Exit"
+            } else {
+                "Save & Continue"
+            })
+            .id("continue")
+            .style(theme::primary_button)
+            .on_press(Message::ConfirmPendingSaveAndContinue)
         ]
         .spacing(8)
         .wrap(),
@@ -411,70 +428,53 @@ pub(super) fn file_ru_section<'a>(
         );
     }
 
-    let mut controls = row![].spacing(6).align_y(Alignment::Center);
-    let mut footer = row![].spacing(6).align_y(Alignment::Center);
-    if file.editable {
-        controls = controls.push(segmented_switcher(vec![
-            (
-                "Preview".into(),
-                !file.edit_mode,
-                if file.edit_mode {
-                    Message::ToggleEditMode
-                } else {
-                    Message::Noop
-                },
-            ),
-            (
-                "Source".into(),
-                file.edit_mode,
-                if file.edit_mode {
-                    Message::Noop
-                } else {
-                    Message::ToggleEditMode
-                },
-            ),
-        ]));
-        footer = footer
-            .push(
-                text(if file.dirty { "Unsaved" } else { "Saved" })
-                    .size(12)
-                    .color(theme::palette().fg_muted),
-            )
-            .push(Space::new().width(Length::Fill))
-            .push(
-                button(
-                    row![
-                        icons::icon(icons::ROLLBACK, 12., theme::palette().fg_muted),
-                        text("Revert").size(12)
-                    ]
-                    .spacing(4),
-                )
-                .style(theme::secondary_button)
-                .on_press_maybe(file.dirty.then_some(Message::RevertInspectedFile)),
-            )
-            .push(
-                button(text("Save · Ctrl+S").size(12))
-                    .style(theme::primary_button)
-                    .on_press_maybe(
-                        (file.dirty && file.validation_error.is_none() && !file.external_conflict)
-                            .then_some(Message::SaveInspectedFile),
-                    ),
-            );
-    } else {
-        controls = controls.push(text("Read-only preview").size(12));
-        footer = footer.push(
-            text(file.read_only_reason.as_deref().unwrap_or("Read-only"))
-                .size(11)
-                .color(theme::palette().fg_muted),
-        );
-    }
+    let mut controls = row![
+        text(if !file.editable {
+            "Read-only"
+        } else if file.edit_mode {
+            "Editing"
+        } else {
+            "Reading"
+        })
+        .size(12)
+        .color(theme::palette().fg_muted),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
     if app.active_project().is_some() {
-        controls = controls.push(Space::new().width(Length::Fill)).push(
+        controls = controls.push(
             button(text("Files").size(12))
                 .id("files-toggle")
                 .style(theme::segmented_item_button(app.files_visible()))
                 .on_press(Message::ToggleFiles),
         );
+    }
+    if file.editable {
+        let (icon, label, hint) = if file.edit_mode {
+            (
+                icons::BOOK_OPEN,
+                "Read",
+                "Save changes and switch to reading mode",
+            )
+        } else {
+            (icons::EDIT_PENCIL, "Edit", "Edit this document")
+        };
+        controls = controls.push(with_tooltip(
+            button(
+                row![
+                    icons::icon(icon, 15., theme::palette().fg),
+                    text(label).size(12)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .id("document-mode")
+            .style(theme::secondary_button)
+            .on_press(Message::ToggleEditMode),
+            hint,
+            iced::widget::tooltip::Position::Bottom,
+        ));
     }
     section = section.push(controls);
     section = section.push(
@@ -503,6 +503,17 @@ pub(super) fn file_ru_section<'a>(
         );
     }
 
+    if let Some(error) = &file.save_error
+        && !file.external_conflict
+        && file.validation_error.is_none()
+    {
+        section = section.push(
+            text(truncate(error, 140))
+                .size(12)
+                .color(theme::palette().danger_fg),
+        );
+    }
+
     let body_box: Element<'_, Message> = if file.editable && file.edit_mode {
         text_editor(&file.content)
             .id(iced::widget::Id::new("document"))
@@ -512,6 +523,12 @@ pub(super) fn file_ru_section<'a>(
             .padding(10)
             .size(12)
             .style(theme::text_editor_style)
+            .into()
+    } else if let Some(items) = &file.markdown {
+        let settings = iced::widget::markdown::Settings::with_text_size(14, crate::app_theme(app));
+        let content = iced::widget::markdown::view(items, settings).map(|_| Message::Noop);
+        scrollable(container(content).padding(10).width(Length::Fill))
+            .height(Length::Fill)
             .into()
     } else {
         scrollable(
@@ -529,7 +546,37 @@ pub(super) fn file_ru_section<'a>(
         .into()
     };
 
-    section = section.push(body_box).push(footer);
+    section = section.push(body_box);
+    if file.edit_mode && file.editable {
+        section = section.push(
+            row![
+                text(if file.dirty { "Unsaved" } else { "Saved" })
+                    .size(12)
+                    .color(theme::palette().fg_muted),
+                Space::new().width(Length::Fill),
+                button(
+                    row![
+                        icons::icon(icons::ROLLBACK, 12., theme::palette().fg_muted),
+                        text("Revert").size(12)
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                )
+                .style(theme::secondary_button)
+                .on_press_maybe(file.dirty.then_some(Message::RevertInspectedFile)),
+                button(text("Save · Ctrl+S").size(12))
+                    .style(theme::primary_button)
+                    .on_press_maybe(
+                        (file.dirty && file.validation_error.is_none() && !file.external_conflict)
+                            .then_some(Message::SaveInspectedFile)
+                    ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    } else if let Some(reason) = &file.read_only_reason {
+        section = section.push(text(reason).size(11).color(theme::palette().fg_muted));
+    }
     section.into()
 }
 

@@ -13,6 +13,14 @@ use crate::state::types::{InspectedTarget, Message, PendingInspectorNav};
 impl Cockpit {
     pub(super) fn handle_inspector_msg(&mut self, msg: Message) -> Task<Message> {
         match msg {
+            Message::RequestExit => {
+                if !self.guard_dirty_editor(PendingInspectorNav::Exit) {
+                    return iced::exit();
+                }
+                self.overlay = crate::state::OverlayModal::None;
+                self.panes.show_editor(self.viewport_size.0);
+                self.panes.split_files = false;
+            }
             Message::InspectComponent(id) => {
                 let target = InspectedTarget::Catalog(id);
                 if !self.guard_dirty_editor(PendingInspectorNav::InspectTarget(target.clone())) {
@@ -87,6 +95,13 @@ impl Cockpit {
                 }
             }
             Message::ToggleEditMode => {
+                let needs_save = self
+                    .inspected_file
+                    .as_ref()
+                    .is_some_and(|f| f.editable && f.edit_mode && f.dirty);
+                if needs_save && !self.save_inspected_file(false) {
+                    return Task::none();
+                }
                 if let Some(f) = self.inspected_file.as_mut() {
                     if f.editable {
                         f.edit_mode = !f.edit_mode;
@@ -101,9 +116,11 @@ impl Cockpit {
                 let is_edit = matches!(&action, text_editor::Action::Edit(_));
                 if let Some(f) = self.inspected_file.as_mut()
                     && f.editable
+                    && f.edit_mode
                 {
                     f.content.perform(action);
                     if is_edit {
+                        f.save_error = None;
                         let text = f.content.text();
                         let cur_hash = sha256_hex(text.as_bytes());
                         f.dirty = cur_hash != f.original_hash;
@@ -142,7 +159,7 @@ impl Cockpit {
                 if !self.save_inspected_file(false) {
                     self.panes.save_failure = Some(self.status_message.clone());
                 } else if let Some(nav) = self.pending_inspector_nav.take() {
-                    self.execute_pending_nav(nav);
+                    return self.execute_pending_nav(nav);
                 }
             }
             Message::ConfirmPendingDiscardAndContinue => {
@@ -161,7 +178,7 @@ impl Cockpit {
                             self.inspected_file = None;
                         }
                     }
-                    self.execute_pending_nav(nav);
+                    return self.execute_pending_nav(nav);
                 }
             }
             Message::CancelPendingNav => self.pending_inspector_nav = None,

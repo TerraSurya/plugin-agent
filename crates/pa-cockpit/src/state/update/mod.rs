@@ -114,7 +114,8 @@ impl Cockpit {
             | Message::ToggleNewSourceIsGit
             | Message::AddSource => self.handle_source_msg(msg),
 
-            Message::InspectComponent(..)
+            Message::RequestExit
+            | Message::InspectComponent(..)
             | Message::InspectInventory { .. }
             | Message::InspectFilePath(..)
             | Message::RightSearchChanged(..)
