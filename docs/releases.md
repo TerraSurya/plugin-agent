@@ -76,6 +76,8 @@ git push origin "refs/tags/$tag"
 
 ## Release Scope & Rust Binaries
 
+The [v0.9.0 release notes](releases/v0.9.0.md) cover responsive editing, keyboard navigation, theme contrast and host-specific inventory guidance.
+
 The [v0.8.1 release notes](releases/v0.8.1.md) cover OpenCode inventory fixes and read-only inspection in Cockpit on Linux.
 
 The [v0.8.0 release notes](releases/v0.8.0.md) explain how to replace the retired Python builder commands, inspect OpenCode registrations on Linux and switch Cockpit themes.
