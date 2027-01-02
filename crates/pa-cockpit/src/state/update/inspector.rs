@@ -6,7 +6,7 @@ use pa_core::{parse_skill_markdown, sha256_hex};
 
 use crate::config;
 use crate::state::Cockpit;
-use crate::state::inspector::compute_inspected_tokens;
+use crate::state::inspector::{compute_inspected_tokens, draft_size_error};
 use crate::state::os::{open_in_file_manager, pick_file_native, spawn_blocking_task};
 use crate::state::types::{InspectedTarget, Message, PendingInspectorNav};
 
@@ -120,8 +120,12 @@ impl Cockpit {
                 {
                     f.content.perform(action);
                     if is_edit {
+                        if f.size_error.as_ref() == Some(&self.status_message) {
+                            self.status_dismissed = true;
+                        }
                         f.save_error = None;
                         let text = f.content.text();
+                        f.size_error = draft_size_error(&text);
                         let cur_hash = sha256_hex(text.as_bytes());
                         f.dirty = cur_hash != f.original_hash;
                         f.line_count = text.lines().count();

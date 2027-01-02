@@ -88,6 +88,7 @@ Open **Files** and type immediately to filter the list without editing the docum
   - External catalog previews outside the active project.
   - Symlinked or non-regular files, binary files, or files exceeding `512 KiB`.
 - **Save Safety Gates:**
+  - The editor accepts up to and including 512 KiB (524,288 UTF-8 bytes). Some characters use several bytes. If the draft is too large, the editor shows how many bytes to remove. Save, Ctrl+S, Read, Overwrite, Save & Continue and Save & Exit all preserve the draft and leave the file untouched on rejection. Return to editing, shorten the draft until the warning clears, then retry.
   - `SKILL.md` YAML frontmatter (`name`, `description`, `paths`) is validated before saving when **Validate SKILL.md frontmatter on save** is enabled.
   - External disk changes since opening are detected via SHA-256 and surfaced with **Reload from Disk** / **Overwrite External Change** options instead of silent overwrites.
   - Writes are atomic (`<filename>.<pid>.tmp` + rename) and immediately refresh disk sync caches, `Conflict` / `Synced` status pills, and **Estimated Context Cost**.

@@ -129,6 +129,7 @@ pub struct InspectedFileState {
     pub read_only_reason: Option<String>,
     pub content: text_editor::Content,
     pub markdown: Option<Vec<iced::widget::markdown::Item>>,
+    pub size_error: Option<String>,
     pub save_error: Option<String>,
     pub original_hash: String,
     pub dirty: bool,

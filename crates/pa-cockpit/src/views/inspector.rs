@@ -477,16 +477,18 @@ pub(super) fn file_ru_section<'a>(
         ));
     }
     section = section.push(controls);
-    section = section.push(
+    // Keep the editor at a stable child index when warnings appear or clear.
+    let mut details = column![
         text(format!(
             "{} · {} lines · ~{} tok",
             file.source_label, file.line_count, file.token_count
         ))
         .size(10)
         .color(theme::palette().fg_muted),
-    );
+    ]
+    .spacing(8);
     if let Some(err) = &file.validation_error {
-        section = section.push(
+        details = details.push(
             container(
                 row![
                     icons::icon(icons::WARNING_TRIANGLE, 12.0, theme::palette().tier1_amber),
@@ -503,21 +505,24 @@ pub(super) fn file_ru_section<'a>(
         );
     }
 
-    if let Some(error) = &file.save_error
-        && !file.external_conflict
-        && file.validation_error.is_none()
-    {
-        section = section.push(
+    let save_error = file
+        .save_error
+        .as_ref()
+        .filter(|_| !file.external_conflict && file.validation_error.is_none());
+    if let Some(error) = file.size_error.as_ref().or(save_error) {
+        details = details.push(
             text(truncate(error, 140))
                 .size(12)
                 .color(theme::palette().danger_fg),
         );
     }
+    section = section.push(details);
 
     let body_box: Element<'_, Message> = if file.editable && file.edit_mode {
         text_editor(&file.content)
             .id(iced::widget::Id::new("document"))
             .font(iced::Font::MONOSPACE)
+            .wrapping(text::Wrapping::WordOrGlyph)
             .on_action(Message::EditorAction)
             .height(Length::Fill)
             .padding(10)

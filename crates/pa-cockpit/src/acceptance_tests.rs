@@ -2761,9 +2761,73 @@ fn reading_mode_preserves_oversized_draft_until_corrected() {
     let _ = app.update(Message::ToggleEditMode);
     let file = app.inspected_file.as_ref().unwrap();
     assert!(file.edit_mode && file.dirty && file.save_error.is_some());
+    assert!(file.size_error.as_deref().unwrap().contains("2 bytes"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "# Before");
     replace_editor_text(&mut app, &full);
     let _ = app.update(Message::ToggleEditMode);
     assert!(!app.inspected_file.as_ref().unwrap().edit_mode);
     assert_eq!(fs::read_to_string(path).unwrap(), full);
+}
+
+#[test]
+fn editor_save_paths_preserve_oversized_utf8_and_retry_at_the_limit() {
+    use crate::state::MAX_INSPECTED_FILE_BYTES;
+    let full = format!("{}a\n", "é".repeat(63)).repeat(MAX_INSPECTED_FILE_BYTES as usize / 128);
+    assert_eq!(full.len() as u64, MAX_INSPECTED_FILE_BYTES);
+    let oversized = format!("{full}x");
+    for action in [
+        Message::SaveInspectedFile,
+        Message::SaveShortcut,
+        Message::OverwriteExternalChange,
+        Message::RequestExit,
+        Message::CloseInspector,
+    ] {
+        let tmp = TempDir::new("save-size");
+        let (mut app, path) = open_note(tmp.path());
+        let _ = app.update(Message::ToggleEditMode);
+        let overwrite = matches!(action, Message::OverwriteExternalChange);
+        let prompt = matches!(action, Message::RequestExit | Message::CloseInspector);
+        if overwrite {
+            replace_editor_text(&mut app, "local");
+            fs::write(&path, "external").unwrap();
+            let _ = app.update(Message::SaveInspectedFile);
+            assert!(app.inspected_file.as_ref().unwrap().external_conflict);
+        }
+        replace_editor_text(&mut app, &oversized);
+        assert!(app.inspected_file.as_ref().unwrap().size_error.is_some());
+        let _ = app.update(action.clone());
+        if prompt {
+            let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+            assert!(app.pending_inspector_nav.is_some());
+            assert_eq!(app.panes.save_failure.as_ref(), Some(&app.status_message));
+            let _ = app.update(Message::CancelPendingNav);
+        }
+        let file = app.inspected_file.as_ref().unwrap();
+        assert!(file.dirty && file.edit_mode);
+        assert_eq!(file.external_conflict, overwrite);
+        assert_eq!(file.content.text(), oversized);
+        assert_eq!(file.save_error.as_ref(), Some(&app.status_message));
+        assert_eq!(file.size_error, file.save_error);
+        assert!(app.status_message.contains("512 KiB"));
+        assert!(app.status_message.contains("1 byte"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            if overwrite { "external" } else { "# Before" }
+        );
+
+        replace_editor_text(&mut app, &full);
+        let file = app.inspected_file.as_ref().unwrap();
+        assert!(file.size_error.is_none() && file.save_error.is_none());
+        assert!(app.status_dismissed);
+        let _ = app.update(action);
+        if prompt {
+            let _ = app.update(Message::ConfirmPendingSaveAndContinue);
+            assert!(app.pending_inspector_nav.is_none());
+            assert!(app.panes.save_failure.is_none());
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), full);
+        if let Some(file) = &app.inspected_file {
+            assert!(!file.dirty && !file.external_conflict && file.save_error.is_none());
+        }
+    }
 }
