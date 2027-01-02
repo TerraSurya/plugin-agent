@@ -103,6 +103,7 @@ pub enum PendingInspectorNav {
     Exit,
     Revert,
     InspectTarget(InspectedTarget),
+    WorkspaceFile(PathBuf),
     OpenProjectItem {
         project_idx: usize,
         target: InspectedTarget,

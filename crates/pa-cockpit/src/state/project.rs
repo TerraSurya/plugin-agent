@@ -328,6 +328,35 @@ impl ProjectEntry {
         config::expand_tilde(self.primary_folder.trim())
     }
 
+    /// Lexical match for labels. Prefer the deepest registered root for nested members.
+    pub(crate) fn workspace_root(&self, path: &Path) -> Option<(usize, PathBuf)> {
+        std::iter::once(self.primary_path())
+            .chain(self.member_paths())
+            .enumerate()
+            .filter(|(_, root)| !root.as_os_str().is_empty() && path.starts_with(root))
+            .max_by_key(|(index, root)| (root.components().count(), std::cmp::Reverse(*index)))
+    }
+
+    pub(super) fn workspace_display_path(&self, path: &Path) -> Option<String> {
+        let (index, root) = self.workspace_root(path)?;
+        let relative = path.strip_prefix(root).ok()?.display();
+        Some(if index == 0 {
+            relative.to_string()
+        } else {
+            format!("Member {index} / {relative}")
+        })
+    }
+
+    pub(super) fn checked_root(&self, path: &Path, canonical: &Path) -> Option<PathBuf> {
+        let (_, root) = self.workspace_root(path)?;
+        let relative = path.strip_prefix(&root).ok()?;
+        (root.is_dir()
+            && !root.is_symlink()
+            && super::os::has_no_symlink_components(&root, relative)
+            && canonical.starts_with(root.canonicalize().ok()?))
+        .then_some(root)
+    }
+
     pub fn member_paths(&self) -> Vec<PathBuf> {
         self.member_folders
             .iter()

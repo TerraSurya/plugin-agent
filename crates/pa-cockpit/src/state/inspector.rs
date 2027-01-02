@@ -74,6 +74,9 @@ impl Cockpit {
                     self.refresh_active_project_inventory();
                 }
             }
+            PendingInspectorNav::WorkspaceFile(path) => {
+                self.open_inspected_target(InspectedTarget::FilePath(path));
+            }
             PendingInspectorNav::InspectTarget(target) => {
                 self.open_inspected_target(target);
             }
@@ -166,7 +169,7 @@ impl Cockpit {
         iced::Task::none()
     }
 
-    fn is_inside_git_cache(&self, canon_path: &Path) -> bool {
+    pub(super) fn is_inside_git_cache(&self, canon_path: &Path) -> bool {
         if let Some(cache_root) = &self.cache_root
             && let Ok(canon_cache) = fs::canonicalize(cache_root)
             && canon_path.starts_with(&canon_cache)
@@ -267,20 +270,12 @@ impl Cockpit {
             );
         }
 
-        if let Some(project) = self.active_project() {
-            let primary = project.primary_path();
-            if let Ok(canon_primary) = fs::canonicalize(&primary)
-                && canon_path.starts_with(&canon_primary)
-            {
-                return (true, None);
-            }
-            for member in project.member_paths() {
-                if let Ok(canon_member) = fs::canonicalize(&member)
-                    && canon_path.starts_with(&canon_member)
-                {
-                    return (true, None);
-                }
-            }
+        if self
+            .active_project()
+            .and_then(|p| p.checked_root(&target_path, &canon_path))
+            .is_some()
+        {
+            return (true, None);
         }
 
         if let Some(standalone_dir) = self.standalone_skills_dir()
@@ -357,13 +352,7 @@ impl Cockpit {
                 };
                 let display = self
                     .active_project()
-                    .and_then(|p| {
-                        let primary = config::expand_tilde(p.primary_folder.trim());
-                        file_path
-                            .strip_prefix(&primary)
-                            .ok()
-                            .map(|rel| rel.to_string_lossy().into_owned())
-                    })
+                    .and_then(|p| p.workspace_display_path(&file_path))
                     .unwrap_or_else(|| file_path.display().to_string());
                 let source_label = if self
                     .standalone_skills_dir()
