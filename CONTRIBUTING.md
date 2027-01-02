@@ -23,6 +23,33 @@ git checkout -b feat/my-change
 
 ## 2. Standard Workflow with GitHub CLI (`gh`)
 
+### External Contributors (Fork & Pull Request)
+
+External contributors do not have direct push access to this repository or permission to set labels, milestones, or assignees.
+
+1. **Discuss first** — For new features or architecture changes, comment on an existing Issue or open a GitHub Discussion before writing code.
+2. **Fork** `TerraSurya/plugin-agent` to your own GitHub account, clone your fork, and add this repository as `upstream`:
+   ```bash
+   git clone https://github.com/<your-username>/plugin-agent.git
+   cd plugin-agent
+   git remote add upstream https://github.com/TerraSurya/plugin-agent.git
+   ```
+3. **Branch off latest `upstream/main`**, implement your change, and run the relevant local checks from Section 3.
+4. **Commit and push** to your fork (`origin`):
+   ```bash
+   git add <files>
+   git commit -m "Describe your change concisely"
+   git push -u origin <branch-name>
+   ```
+5. **Open a cross-repository Pull Request** targeting `TerraSurya:main` using `.github/PULL_REQUEST_TEMPLATE.md`. **Omit** `--milestone`, `--label`, and `--assignee` (GitHub returns `403` for non-collaborators — maintainers apply triage metadata during review):
+   ```bash
+   gh pr create --repo TerraSurya/plugin-agent --base main \
+     --template PULL_REQUEST_TEMPLATE.md
+   ```
+6. **CI approval & review** — Workflows on pull requests from external forks wait for a maintainer to inspect the diff and click **Approve and run**. Maintainers then review, assign labels/milestones, and merge with a merge commit once checks pass.
+
+### Maintainers (Direct Repository Branches)
+
 1. **Check status** before making edits:
    ```bash
    git status -sb
@@ -179,3 +206,7 @@ Use the [decision index](docs/decisions/README.md) and [template](docs/decisions
 - **Check existing labels first:** Run `gh label list --repo TerraSurya/plugin-agent` before labeling any Discussion, Issue, or PR.
 - **Existing labels only:** Attach only labels that already exist in the repository. Discussions should use existing repository labels (rather than ad-hoc tags or creating new discussion categories).
 - **Propose before creating new labels:** Never create a new label unilaterally (`gh label create`). If a relevant label does not exist, apply the closest existing label and **propose the new label** (`name`, `description`, `color`, and rationale) to the repository owner for approval first.
+
+## 5. Contribution Licensing
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in `plugin-agent` by you, as defined in the Apache-2.0 license, shall be dual licensed under `MIT OR Apache-2.0`, without any additional terms or conditions.
