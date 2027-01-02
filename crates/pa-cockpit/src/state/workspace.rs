@@ -1,5 +1,7 @@
 //! Transient pane layout, focus recovery and project-scoped quick actions.
-use super::{Cockpit, InspectedTarget, Message, OverlayModal, RIGHT_SEARCH_ID};
+use super::{
+    Cockpit, InspectedTarget, Message, OverlayModal, PendingInspectorNav, RIGHT_SEARCH_ID,
+};
 use iced::{
     Task,
     widget::{Id, operation},
@@ -125,34 +127,47 @@ impl Cockpit {
             }
     }
 
-    pub(super) fn refresh_files(&mut self) {
-        self.panes.filter.clear();
-        let Some(path) = self.inspected_file.as_ref().map(|f| f.path.clone()) else {
-            return;
-        };
-        let Some(root) = self.active_project().map(|p| p.primary_path()) else {
-            return;
-        };
-        let dir = path
-            .parent()
-            .filter(|d| d.starts_with(&root))
-            .unwrap_or(&root);
-        self.list_folder(dir);
+    fn checked_workspace_root(&self, path: &Path) -> Option<PathBuf> {
+        let canonical = path.canonicalize().ok()?;
+        if self.is_inside_git_cache(&canonical) {
+            return None;
+        }
+        self.active_project()?.checked_root(path, &canonical)
     }
 
-    fn list_folder(&mut self, path: &Path) {
+    pub(super) fn can_open_workspace_file(&self, path: &Path) -> bool {
+        self.checked_workspace_root(path).is_some() && path.is_file()
+    }
+
+    pub(super) fn refresh_files(&mut self) {
+        self.panes.filter.clear();
+        let dir = self
+            .inspected_file
+            .as_ref()
+            .and_then(|f| f.path.parent())
+            .map(Path::to_owned);
+        if let Some(dir) = dir {
+            self.list_folder(&dir);
+        } else {
+            self.panes.entries.clear();
+            self.panes.directory.clear();
+        }
+    }
+
+    fn list_folder(&mut self, dir: &Path) {
         self.panes.entries.clear();
+        self.panes.directory.clear();
         let Some(root) = self
-            .active_project()
-            .and_then(|p| p.primary_path().canonicalize().ok())
+            .inspected_file
+            .as_ref()
+            .and_then(|file| self.checked_workspace_root(&file.path))
         else {
             return;
         };
-        let Ok(dir) = path.canonicalize() else { return };
-        if !dir.starts_with(&root) {
+        if !dir.starts_with(&root) || !dir.is_dir() || self.checked_workspace_root(dir).is_none() {
             return;
         }
-        self.panes.directory = dir.clone();
+        self.panes.directory = dir.to_owned();
         if dir != root
             && let Some(parent) = dir.parent()
         {
@@ -186,6 +201,16 @@ impl Cockpit {
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         let pending = self.pending_inspector_nav.is_some();
         if pending {
+            // Revalidate before the prompt can save or clear the current draft.
+            if matches!(
+                msg,
+                Message::ConfirmPendingSaveAndContinue | Message::ConfirmPendingDiscardAndContinue
+            ) && let Some(PendingInspectorNav::WorkspaceFile(path)) = &self.pending_inspector_nav
+                && !self.can_open_workspace_file(path)
+            {
+                self.set_status("File no longer available. Your draft is unchanged.", true);
+                return self.update(Message::CancelPendingNav);
+            }
             match msg {
                 Message::DismissTop => return self.update(Message::CancelPendingNav),
                 Message::CycleFocus(reverse) => {
@@ -284,7 +309,7 @@ impl Cockpit {
             && project == self.active_project_idx
             && let Some(InspectedTarget::FilePath(path)) = &previous
         {
-            self.panes.previous = Some(path.clone());
+            self.panes.previous = self.can_open_workspace_file(path).then(|| path.clone());
         }
         if mode_change && self.inspected_file.as_ref().is_some_and(|f| !f.edit_mode) {
             return task.chain(focus("document-mode"));
@@ -359,14 +384,12 @@ impl Cockpit {
                 }
             }
             Message::OpenWorkspaceFile(path) => {
-                if let Some(file) = self
-                    .active_project()
-                    .and_then(|p| p.primary_path().canonicalize().ok())
-                    .and_then(|root| WorkspaceAction::project_file(&root, &path))
+                if !self.can_open_workspace_file(&path) {
+                    self.set_status("File unavailable. Choose a file inside this project.", true);
+                } else if !self.guard_dirty_editor(PendingInspectorNav::WorkspaceFile(path.clone()))
                 {
-                    return self.update(Message::InspectFilePath(file));
+                    self.open_inspected_target(InspectedTarget::FilePath(path));
                 }
-                self.set_status("File unavailable. Choose a file inside this project.", true);
             }
             Message::BrowseFolder(path) => {
                 self.panes.filter.clear();

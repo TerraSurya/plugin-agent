@@ -835,14 +835,46 @@ pub(super) fn file_path_inspector_panel<'a>(
     app: &'a Cockpit,
     path: &'a Path,
 ) -> Element<'a, Message> {
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let previous = app.panes.previous.as_deref().filter(|prev| *prev != path);
+    let matching_names = previous.is_some_and(|prev| prev.file_name() == path.file_name());
+    let tab_label = |file: &Path, other: Option<&Path>| {
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+        if matching_names
+            && let Some(other) = other
+            && let Some(project) = app.active_project()
+            && let Some((index, root)) = project.workspace_root(file)
+        {
+            if project
+                .workspace_root(other)
+                .is_some_and(|(_, other_root)| other_root == root)
+            {
+                // Start at the first different folder, even for deep sibling paths.
+                let common = file
+                    .ancestors()
+                    .find(|dir| other.starts_with(dir))
+                    .unwrap_or(&root);
+                return file
+                    .strip_prefix(common)
+                    .unwrap_or(file)
+                    .display()
+                    .to_string();
+            }
+            return if index == 0 {
+                format!("Primary · {name}")
+            } else {
+                format!("Member {index} · {name}")
+            };
+        }
+        name.to_owned()
+    };
+    let active = tab_label(path, previous);
     let containing_dir = path
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| path.to_path_buf());
 
     let mut tabs = row![
-        button(text(truncate(file_name, 24)).size(12))
+        button(text(truncate(&active, 24)).size(12))
             .tab(Message::CycleFocus)
             .id("file-tab")
             .style(theme::segmented_item_button(true))
@@ -857,24 +889,25 @@ pub(super) fn file_path_inspector_panel<'a>(
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    if let Some(prev) = &app.panes.previous
-        && prev != path
-        && let Some(name) = prev.file_name().and_then(|s| s.to_str())
-    {
-        tabs = tabs.push(
-            button(text(truncate(name, 16)).size(11))
+    if let Some(prev) = previous {
+        let label = tab_label(prev, Some(path));
+        tabs = tabs.push(with_tooltip(
+            button(text(truncate(&label, if matching_names { 24 } else { 16 })).size(11))
                 .tab(Message::CycleFocus)
                 .style(theme::ghost_button)
-                .on_press(Message::OpenWorkspaceFile(prev.clone())),
-        );
+                .on_press(Message::OpenWorkspaceFile(prev.to_owned())),
+            label,
+            iced::widget::tooltip::Position::Bottom,
+        ));
     }
-    let relative = app
-        .active_project()
-        .and_then(|p| path.strip_prefix(p.primary_path()).ok())
-        .unwrap_or(path);
+    let display_path = app
+        .inspected_file
+        .as_ref()
+        .map(|f| f.display_path.as_str())
+        .unwrap_or(&active);
     let mut body_col = column![
         tabs.wrap(),
-        text(truncate(&relative.display().to_string(), 85))
+        text(truncate(display_path, 85))
             .font(iced::Font::MONOSPACE)
             .size(11)
             .color(theme::palette().fg_subtle)

@@ -79,7 +79,9 @@ Documents open in reading mode. Cockpit renders Markdown locally and displays ot
 
 Open **Files** and type immediately to filter the list without editing the document. Press Escape or choose **Close** to return focus to **Files**. Press Enter or Space to reopen it.
 
-**Files** lists one folder at a time, skips symlinks and considers up to 1,000 directory entries. The tab strip offers the current document and a shortcut back to the previous project file.
+**Files** starts in the document’s folder. You can go up to its primary or registered member folder. The list skips symlinks and considers up to 1,000 entries per directory.
+
+Use the previous tab to return to a file in either folder. When filenames match, the tabs show **Primary** or the member number. Within the same root they show the differing folders instead. If a folder is removed while you are deciding whether to save or discard a draft, Cockpit cancels the switch and keeps the draft.
 
 ### Read & Update Authorization Rules
 - **Editable:** Regular, non-symlink UTF-8 files (`<= 512 KiB`) located inside the active project's **Primary Folder**, any registered **Member Folder**, or `<config_dir>/standalone-skills/` (detached standalone skills), provided **Allow editing project & detached files in Right Sidebar** is enabled in **Settings → Permissions & Tiers**.

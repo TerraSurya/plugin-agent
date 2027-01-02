@@ -2831,3 +2831,109 @@ fn editor_save_paths_preserve_oversized_utf8_and_retry_at_the_limit() {
         }
     }
 }
+
+fn member_tabs_fixture(root: &Path) -> (Cockpit, PathBuf, PathBuf) {
+    let primary = root.join("main/project");
+    let member = root.join("extra/project");
+    fs::create_dir_all(&primary).unwrap();
+    fs::create_dir_all(member.join("docs")).unwrap();
+    let mut app = boot_isolated(root);
+    let mut project = ProjectEntry::new("P", primary.to_string_lossy().into_owned(), false);
+    project
+        .member_folders
+        .push(member.to_string_lossy().into_owned());
+    app.projects.push(project);
+    let a = primary.join("README.md");
+    let b = member.join("docs/README.md");
+    fs::write(&a, "primary").unwrap();
+    fs::write(&b, "member").unwrap();
+    (app, a, b)
+}
+
+#[test]
+fn member_tabs_restore_matching_names_and_bound_files_to_the_member() {
+    let tmp = TempDir::new("member-tabs");
+    let (mut app, primary, member) = member_tabs_fixture(tmp.path());
+    app.allow_sidebar_file_edits = false;
+    for query in ["docs/README.md", "README.md"] {
+        let _ = app.update(Message::RightSearchChanged(query.into()));
+        let _ = app.update(Message::SubmitRightSearch);
+    }
+    assert_eq!(app.inspected_file.as_ref().unwrap().path, primary);
+    assert_eq!(app.panes.previous.as_ref(), Some(&member));
+    let _ = app.update(Message::ToggleFiles);
+    let _ = app.update(Message::OpenWorkspaceFile(
+        app.panes.previous.clone().unwrap(),
+    ));
+    let file = app.inspected_file.as_ref().unwrap();
+    assert_eq!(file.path, member);
+    assert!(!file.editable);
+    assert!(file.display_path.contains("Member 1"));
+    let docs = member.parent().unwrap();
+    let root = docs.parent().unwrap();
+    assert_eq!(app.panes.directory, docs);
+    assert!(app.panes.entries.contains(&(root.to_owned(), true)));
+    let _ = app.update(Message::BrowseFolder(root.to_owned()));
+    assert_eq!(app.panes.entries, vec![(docs.to_owned(), true)]);
+    let _ = app.update(Message::BrowseFolder(root.parent().unwrap().to_owned()));
+    assert!(app.panes.entries.is_empty());
+    let _ = app.update(Message::OpenWorkspaceFile(
+        app.panes.previous.clone().unwrap(),
+    ));
+    assert_eq!(app.panes.directory, primary.parent().unwrap());
+    assert_eq!(app.inspected_file.as_ref().unwrap().path, primary);
+    let _ = app.update(Message::RemoveMemberFolder(0));
+    assert!(app.panes.previous.is_none());
+    let _ = app.update(Message::OpenWorkspaceFile(member));
+    assert_eq!(app.inspected_file.as_ref().unwrap().path, primary);
+}
+
+#[test]
+fn member_tabs_recheck_access_before_discard_or_save() {
+    for confirm in [
+        Message::ConfirmPendingDiscardAndContinue,
+        Message::ConfirmPendingSaveAndContinue,
+    ] {
+        let tmp = TempDir::new("member-revoked");
+        let (mut app, primary, member) = member_tabs_fixture(tmp.path());
+        let _ = app.update(Message::InspectFilePath(primary.clone()));
+        let _ = app.update(Message::ToggleEditMode);
+        replace_editor_text(&mut app, "draft");
+        let _ = app.update(Message::OpenWorkspaceFile(member.clone()));
+        assert!(app.pending_inspector_nav.is_some());
+        let _ = app.update(Message::CancelPendingNav);
+        assert!(app.inspected_file.as_ref().unwrap().dirty);
+        let _ = app.update(Message::OpenWorkspaceFile(member));
+        let _ = app.update(Message::RemoveMemberFolder(0));
+        let _ = app.update(confirm);
+        let file = app.inspected_file.as_ref().unwrap();
+        assert_eq!(file.path, primary);
+        assert!(file.dirty && file.edit_mode);
+        assert_eq!(file.content.text(), "draft");
+        assert_eq!(fs::read_to_string(primary).unwrap(), "primary");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn member_tabs_reject_outside_paths_and_replaced_symlinks() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new("member-links");
+    let (mut app, primary, member) = member_tabs_fixture(tmp.path());
+    let _ = app.update(Message::InspectFilePath(member.clone()));
+    let _ = app.update(Message::OpenWorkspaceFile(primary.clone()));
+    let outside = tmp.path().join("outside.md");
+    fs::write(&outside, "other").unwrap();
+    let docs = member.parent().unwrap();
+    let link = docs.join("link.md");
+    symlink(&member, &link).unwrap();
+    for path in [outside, link, docs.join("../docs/README.md")] {
+        let _ = app.update(Message::OpenWorkspaceFile(path));
+        assert_eq!(app.inspected_file.as_ref().unwrap().path, primary);
+    }
+    fs::rename(docs, docs.with_file_name("moved")).unwrap();
+    symlink("moved", docs).unwrap();
+    let _ = app.update(Message::OpenWorkspaceFile(member.clone()));
+    assert_eq!(app.inspected_file.as_ref().unwrap().path, primary);
+    assert!(!app.authorize_file_edit(&member).0);
+}

@@ -7,7 +7,7 @@ use iced::Task;
 use crate::config;
 use crate::state::Cockpit;
 use crate::state::os::{pick_folder_native, spawn_blocking_task};
-use crate::state::types::{Message, OverlayModal};
+use crate::state::types::{InspectedTarget, Message, OverlayModal};
 
 impl Cockpit {
     pub(super) fn handle_project_msg(&mut self, msg: Message) -> Task<Message> {
@@ -146,6 +146,23 @@ impl Cockpit {
                     p.last_multi_report = None;
                     p.refresh_disk_sync_cache();
                 }
+                if self
+                    .panes
+                    .previous
+                    .as_ref()
+                    .is_some_and(|path| !self.can_open_workspace_file(path))
+                {
+                    self.panes.previous = None;
+                }
+                if let Some(project) = self.projects.get(self.active_project_idx)
+                    && let Some(file) = &mut self.inspected_file
+                    && matches!(self.inspected_id, Some(InspectedTarget::FilePath(_)))
+                {
+                    file.display_path = project
+                        .workspace_display_path(&file.path)
+                        .unwrap_or_else(|| file.path.display().to_string());
+                }
+                self.refresh_files();
                 self.inventory_folder_filter = None;
                 self.refresh_active_project_inventory();
                 self.persist();
